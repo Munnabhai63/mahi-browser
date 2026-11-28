@@ -1,5 +1,11 @@
 # Decisions Log
 
+## 2026-11-29 - Desktop License IPC Routing & Zero-Flicker State Stability (`v1.5.1`)
+- **Context**: Desktop v1.5.0 emitted `401 (Unauthorized)` requests to `http://127.0.0.1:32123/me/license` and `/api/v1/me/license` on startup (`CommercialUserModal` mounted while closed and `fetchMyLicense()` bypassed `window.mahiAPI`), while unconditional `broadcastAccountChanged()` events from `fetchAndCacheStatus()`, `force: true` refetches in `onAccountStatusChanged`, fresh Zustand `currentUser` references, non-silent background `loading` toggles, and synchronous `<Suspense>` switches caused a continuous ~1s blinking/buffering loop on `Profiles` and navigation.
+- **Decisions**:
+  - **Dedicated Desktop IPC Channel (`license:getMyLicense`)**: Added `license:getMyLicense` (`account-licensing-ipc.ts`, `account-service.ts`, `preload/index.ts`, `ipc.ts`) so desktop `fetchMyLicense()` resolves entitlement summaries over IPC with zero HTTP calls to `127.0.0.1:32123`, while web fallback skips requests without a stored token and does not retry `401`/`403`/`404` on non-existent `/me/license`.
+  - **Change-Gated Broadcasts, Reference Preservation & `startTransition` Navigation**: Broadcast `account:statusChanged` only when cached plan/limit/expiry fields change, respond in `App.tsx` with `{ force: false, skipServer: true }` + `fetchProfiles({ silent: true })`, switch `App.tsx` to granular selectors + identity-diff profile refresh, preserve unchanged `useAccountStore` objects, avoid background `loading: true` flashes on cached/silent `useProfileStore` / `useProxyStore` fetches, and wrap route transitions in `startTransition`.
+
 ## 2026-11-28 - Phase 9 Supply Chain Upgrades, React 19 + Tailwind v4 & Headless CI E2E/Stress Gates (P2)
 - **Context**: Root dependencies carried `2` critical (`vitest`/`tinypool`) and `6` high (`electron`, `extract-zip`, `vite`, `prisma`/`@prisma/config`/`effect`) advisories, desktop + `landing/` ran React `18.3.1` (triggering Next.js 16 deprecation warnings) + Tailwind `3.4`, workflow actions targeted Node 20 runners, and `11_TESTS/e2e` + `11_TESTS/stress` were not wired into CI.
 - **Decisions**:

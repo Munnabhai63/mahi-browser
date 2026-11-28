@@ -19,9 +19,9 @@ function generateReleaseManifest(options = {}) {
   const pkgPath = path.join(__dirname, '..', 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 
-  const version = options.version || pkg.version || '1.5.0';
+  const version = options.version || pkg.version || '1.5.1';
   const channel = options.channel || (version.includes('beta') ? 'BETA' : 'STABLE');
-  const releaseNotes = options.releaseNotes || 'MAHI Browser v1.5.0: Enterprise upgrade featuring Electron 45.5, React 19, Tailwind CSS v4, faster startup & code-splitting, stricter security (HttpOnly web auth & strict CSP), and stability fixes.';
+  const releaseNotes = options.releaseNotes || 'MAHI Browser v1.5.1: Patch release routing desktop license lookups via native Electron IPC (fixing 127.0.0.1:32123 401 errors), eliminating background 1s status/profile flicker, and smoothing route navigation.';
 
   if (!fs.existsSync(releaseDir)) {
     fs.mkdirSync(releaseDir, { recursive: true });
