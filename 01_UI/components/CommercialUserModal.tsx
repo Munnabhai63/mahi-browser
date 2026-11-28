@@ -21,10 +21,27 @@ export const CommercialUserModal: React.FC<CommercialUserModalProps> = ({ isOpen
   const [myLicense, setMyLicense] = useState<MyLicenseResponse | null>(null);
 
   useEffect(() => {
-    // Fetch HWID on mount
-    window.mahiAPI.getHwid().then((res: string) => setHwid(res)).catch((err: unknown) => { console.debug('[CommercialUserModal] getHwid probe failed', err); });
-    fetchMyLicense().then(setMyLicense).catch(() => setMyLicense(null));
-  }, []);
+    if (!isOpen) return;
+    let active = true;
+    window.mahiAPI
+      .getHwid()
+      .then((res: string) => {
+        if (active) setHwid(res);
+      })
+      .catch((err: unknown) => {
+        console.debug('[CommercialUserModal] getHwid probe failed', err);
+      });
+    fetchMyLicense()
+      .then((lic) => {
+        if (active) setMyLicense(lic);
+      })
+      .catch(() => {
+        if (active) setMyLicense(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (commercialUser && onClose) {

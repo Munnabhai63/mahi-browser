@@ -46,13 +46,13 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
   useEffect(() => {
     if (!isOpen) return;
 
-    fetchProfiles();
+    fetchProfiles({ silent: true });
     loadStatus();
 
     const interval = setInterval(() => {
-      fetchProfiles();
+      fetchProfiles({ silent: true });
       loadStatus();
-    }, 1200);
+    }, 2000);
 
     return () => clearInterval(interval);
   }, [isOpen, fetchProfiles]);
@@ -61,14 +61,16 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
   useEffect(() => {
     if (runningProfiles.length >= 2) {
       if (!masterId || !runningProfiles.some((p) => p.id === masterId)) {
-        const newMaster = runningProfiles[0].id;
-        setMasterId(newMaster);
-        setSelectedSlaves(runningProfiles.filter((p) => p.id !== newMaster).map((p) => p.id));
+        const newMaster = runningProfiles[0]?.id;
+        if (newMaster) {
+          setMasterId(newMaster);
+          setSelectedSlaves(runningProfiles.filter((p) => p.id !== newMaster).map((p) => p.id));
+        }
       } else if (selectedSlaves.length === 0) {
         setSelectedSlaves(runningProfiles.filter((p) => p.id !== masterId).map((p) => p.id));
       }
     }
-  }, [masterId, runningProfiles[0].id, selectedSlaves.length, runningProfiles.some, runningProfiles.length, runningProfiles.filter]);
+  }, [masterId, runningProfiles, selectedSlaves.length]);
 
   const loadStatus = async () => {
     try {

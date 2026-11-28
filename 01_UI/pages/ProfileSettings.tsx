@@ -50,11 +50,11 @@ export const ProfileSettingsPage: React.FC<ProfileSettingsProps> = ({ onNavigate
       setDescription(profile.description);
       setFolder(profile.folder);
       setNotes(profile.notes);
-      setTags([...profile.tags]);
+      setTags([...(profile.tags || [])]);
       setSettings(JSON.parse(JSON.stringify(profile.settings)));
       setIsDirty(false);
     }
-  }, [profile?.id, profile.tags, profile.name, profile]);
+  }, [profile]);
 
   if (!profile || !settings) {
     return (

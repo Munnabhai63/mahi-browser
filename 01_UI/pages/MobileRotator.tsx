@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Smartphone,
   RefreshCw,
@@ -51,6 +51,8 @@ export const MobileRotator: React.FC = () => {
 
   // Persisted history log
   const [rotationHistory, setRotationHistory] = useState<MobileRotationHistoryEntry[]>([]);
+  const selectedDeviceRef = useRef(selectedDevice);
+  selectedDeviceRef.current = selectedDevice;
 
   const checkIp = useCallback(async () => {
     setIsCheckingIp(true);
@@ -84,7 +86,7 @@ export const MobileRotator: React.FC = () => {
       const list: AdbDeviceItem[] = Array.isArray(devices) ? devices : [];
       setAdbDevices(list);
 
-      const currentTarget = preferredDeviceId ?? selectedDevice;
+      const currentTarget = preferredDeviceId ?? selectedDeviceRef.current;
       if (currentTarget && list.some((d) => d.id === currentTarget)) {
         setSelectedDevice(currentTarget);
       } else {
@@ -98,7 +100,7 @@ export const MobileRotator: React.FC = () => {
     } finally {
       setIsRefreshingDevices(false);
     }
-  }, [selectedDevice]);
+  }, []);
 
   useEffect(() => {
     let active = true;

@@ -6,7 +6,7 @@ interface ProxyState {
   proxies: ProxyItem[];
   loading: boolean;
   testingProxyId: string | null;
-  fetchProxies: () => Promise<void>;
+  fetchProxies: (options?: { silent?: boolean }) => Promise<void>;
   createProxy: (dto: CreateProxyDTO) => Promise<ProxyItem | null>;
   parseAndCreateProxy: (rawString: string, customName?: string) => Promise<{ proxy: ProxyItem; testResult: ProxyTestResult } | null>;
   updateProxy: (id: string, dto: UpdateProxyDTO) => Promise<ProxyItem | null>;
@@ -19,8 +19,11 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
   loading: false,
   testingProxyId: null,
 
-  fetchProxies: async () => {
-    set({ loading: true });
+  fetchProxies: async (options?: { silent?: boolean }) => {
+    const showLoadingSpinner = !options?.silent && get().proxies.length === 0;
+    if (showLoadingSpinner) {
+      set({ loading: true });
+    }
     try {
       if (window.mahiAPI) {
         const proxies = await window.mahiAPI.getProxies();
@@ -34,6 +37,10 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
         title: 'Failed to load proxies',
         message: msg,
       });
+    } finally {
+      if (showLoadingSpinner || get().loading) {
+        set({ loading: false });
+      }
     }
   },
 

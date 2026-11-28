@@ -1,4 +1,4 @@
-import type { MahiBrowserAPI } from '../10_CONFIG/shared/types/ipc.js';
+import type { MahiBrowserAPI, MyLicenseSummary } from '../10_CONFIG/shared/types/ipc.js';
 import type { ProfileAuditReport } from '../10_CONFIG/shared/types/diagnostics.js';
 import type { ExtensionItem } from '../10_CONFIG/shared/types/extension.js';
 import type { Profile } from '../10_CONFIG/shared/types/profile.js';
@@ -28,11 +28,19 @@ const authHeaders = (extra?: Record<string, string>): Record<string, string> => 
   ...(extra || {}),
 });
 
+type ApiHttpError = Error & { status?: number };
+
+function createApiHttpError(status: number, statusText: string, body: { error?: string; message?: string }): ApiHttpError {
+  const err = new Error(body.error || body.message || `API ${status}: ${statusText}`) as ApiHttpError;
+  err.status = status;
+  return err;
+}
+
 async function apiGet(path: string, extraHeaders?: Record<string, string>) {
   const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders(extraHeaders) });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || body.message || `API ${res.status}: ${res.statusText}`);
+    throw createApiHttpError(res.status, res.statusText, body);
   }
   return res.json();
 }
@@ -45,7 +53,7 @@ async function apiPost(path: string, body?: unknown) {
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.error || errBody.message || `API ${res.status}: ${res.statusText}`);
+    throw createApiHttpError(res.status, res.statusText, errBody);
   }
   return res.json();
 }
@@ -58,7 +66,7 @@ async function apiPut(path: string, body: unknown) {
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.error || errBody.message || `API ${res.status}: ${res.statusText}`);
+    throw createApiHttpError(res.status, res.statusText, errBody);
   }
   return res.json();
 }
@@ -70,42 +78,43 @@ async function apiDelete(path: string) {
   });
   if (!res.ok) {
     const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.error || errBody.message || `API ${res.status}: ${res.statusText}`);
+    throw createApiHttpError(res.status, res.statusText, errBody);
   }
   return res.json();
 }
 
-export interface MyLicenseResponse {
-  hasLicense: boolean;
-  keyMasked: string | null;
-  planId: string;
-  planName: string;
-  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'SUSPENDED' | 'NOT_ACTIVATED' | null;
-  deviceLimit: number;
-  devicesUsed: number;
-  validUntil: string | null;
-  createdAt: string | null;
-}
+export type MyLicenseResponse = MyLicenseSummary;
 
 export async function fetchMyLicense(): Promise<MyLicenseResponse | null> {
-  try {
-    let res: { success?: boolean; data?: MyLicenseResponse } | null = null;
-    try {
-      res = await apiGet('/me/license');
-    } catch (err: unknown) {
-      const apiErr = err as { message?: string; status?: number } | null;
-      if (apiErr?.message?.includes('NO_LICENSE') || apiErr?.status === 404) {
+  if (typeof window !== 'undefined' && window.mahiAPI?.isDesktop) {
+    if (typeof window.mahiAPI.getMyLicense === 'function') {
+      try {
+        return await window.mahiAPI.getMyLicense();
+      } catch {
         return null;
       }
-      res = await apiGet('/api/v1/me/license');
     }
+    return null;
+  }
+
+  if (!getAuthToken()) {
+    return null;
+  }
+
+  try {
+    const res = (await apiGet('/api/v1/me/license')) as { success?: boolean; data?: MyLicenseResponse } | null;
     if (res?.success && res.data) {
       return res.data;
     }
     return null;
   } catch (err: unknown) {
-    const apiErr = err as { message?: string; status?: number } | null;
-    if (apiErr?.message?.includes('NO_LICENSE') || apiErr?.status === 404) {
+    const apiErr = err as ApiHttpError | null;
+    if (
+      apiErr?.status === 401 ||
+      apiErr?.status === 403 ||
+      apiErr?.status === 404 ||
+      apiErr?.message?.includes('NO_LICENSE')
+    ) {
       return null;
     }
     return null;
@@ -749,6 +758,7 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     },
 
     // Central Entitlements & Capabilities
+    getMyLicense: async () => fetchMyLicense(),
     getEntitlements: async () => null,
     checkCapability: async () => ({ entitled: false, reason: 'DESKTOP_OR_LICENSE_REQUIRED' }),
     getHwid: async () => {

@@ -16,6 +16,7 @@ import {
   createDesktopOAuthRequest,
   exchangeDesktopAuthCode,
   fetchAndCacheStatus as accountFetchStatus,
+  fetchMyLicenseFromServer,
   fetchPaymentStatusFromServer,
   fetchPricingCatalogFromServer,
   forgotPassword as accountForgotPassword,
@@ -167,6 +168,43 @@ export function registerAccountAndLicensingIpcHandlers(): void {
       return validateCurrentLicense();
     } catch (err) {
       throw new Error(sanitizeError(err));
+    }
+  });
+
+  ipcMain.handle('license:getMyLicense', async () => {
+    try {
+      if (process.env.MAHI_LOCAL_COMMERCIAL_MODE !== 'true') {
+        const remoteLicense = await fetchMyLicenseFromServer();
+        if (remoteLicense) {
+          return remoteLicense;
+        }
+      }
+
+      const localStatus = validateCurrentLicense();
+      if (localStatus?.license) {
+        return {
+          hasLicense: localStatus.isValid,
+          keyMasked: localStatus.license.keyMasked || null,
+          planId: localStatus.isValid ? 'pro' : 'free',
+          planName: localStatus.isValid ? 'MAHI Pro' : 'Free',
+          status:
+            localStatus.status === 'ACTIVE' ||
+            localStatus.status === 'EXPIRED' ||
+            localStatus.status === 'REVOKED' ||
+            localStatus.status === 'NOT_ACTIVATED'
+              ? localStatus.status
+              : null,
+          deviceLimit: localStatus.license.maxDevices || 1,
+          devicesUsed: localStatus.license.activeDevicesCount || 0,
+          validUntil: localStatus.license.expiresAt || null,
+          createdAt: null,
+        };
+      }
+
+      return null;
+    } catch (err) {
+      log.debug('license:getMyLicense fell back cleanly', { err: toErrMsg(err) });
+      return null;
     }
   });
 
@@ -663,8 +701,8 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   ipcMain.handle('account:getSession', async () => {
     return getAccountSession();
   });
-  ipcMain.handle('account:getPlanLimits', async (_e, dto?: { force?: boolean }) => {
-    return refreshAccountPlanLimits(dto?.force);
+  ipcMain.handle('account:getPlanLimits', async (_e, dto?: { force?: boolean; skipServer?: boolean }) => {
+    return refreshAccountPlanLimits(Boolean(dto?.force), Boolean(dto?.skipServer));
   });
   ipcMain.handle('account:refreshPlanLimits', async () => {
     return refreshAccountPlanLimits(true);

@@ -114,6 +114,7 @@ const api: MahiBrowserAPI = {
   // Licensing & MAHI Pro
   getDynamicPrice: () => ipcRenderer.invoke('app:getDynamicPrice'),
   getLicenseStatus: () => ipcRenderer.invoke('license:getStatus'),
+  getMyLicense: () => ipcRenderer.invoke('license:getMyLicense'),
   getOnlineLicenseStatus: () => ipcRenderer.invoke('license:getOnlineStatus'),
   checkOnlineLicenseNow: () => ipcRenderer.invoke('license:checkOnlineNow'),
   activateLicense: (dto) => ipcRenderer.invoke('license:activate', dto),

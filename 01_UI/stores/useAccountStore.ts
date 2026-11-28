@@ -78,7 +78,7 @@ interface AccountState {
   addWorkspace: (name: string) => void;
   setRememberMe: (val: boolean) => void;
 
-  fetchPlanLimits: (dto?: { force?: boolean }) => Promise<void>;
+  fetchPlanLimits: (dto?: { force?: boolean; skipServer?: boolean }) => Promise<void>;
   fetchPaymentInfo: () => Promise<void>;
   fetchPricingCatalog: () => Promise<AccountPricingCatalog | null>;
   createCheckoutSession: (payload: AccountCheckoutPayload) => Promise<{ success: boolean; session?: AccountCheckoutSession; error?: string }>;
@@ -180,33 +180,71 @@ export const useAccountStore = create<AccountState>()(
       closeAccountModal: () => set({ isAccountModalOpen: false, pendingProfileDto: null, selectedPlanTier: null }),
       clearPendingProfileDto: () => set({ pendingProfileDto: null }),
 
-      fetchPlanLimits: async (dto?: { force?: boolean }) => {
+      fetchPlanLimits: async (dto?: { force?: boolean; skipServer?: boolean }) => {
         if (!window.mahiAPI) return;
         try {
           const limits = await window.mahiAPI.accountGetPlanLimits(dto);
-          set({ planLimits: limits });
           const sess = await window.mahiAPI.accountGetSession();
-          set({ accountSession: sess });
+          const ent = window.mahiAPI.getEntitlements ? await window.mahiAPI.getEntitlements() : null;
+
+          const prevState = get();
+          const prevLimits = prevState.planLimits;
+          const limitsChanged =
+            !prevLimits ||
+            prevLimits.isPro !== limits.isPro ||
+            prevLimits.plan !== limits.plan ||
+            prevLimits.maxProfiles !== limits.maxProfiles ||
+            prevLimits.expiresAt !== limits.expiresAt;
+
+          const nextPlanName = limits.plan.toUpperCase();
+          const prevUser = prevState.currentUser;
+          let nextCurrentUser = prevState.currentUser;
+          let shouldProbeSessionExtras = false;
+
           if (sess) {
-            set({
-              currentUser: {
+            const userChanged =
+              !prevUser ||
+              prevUser.email !== sess.email ||
+              prevUser.planName !== nextPlanName ||
+              prevUser.maxProfiles !== limits.maxProfiles ||
+              prevUser.createdAt !== sess.saved_at;
+            if (userChanged) {
+              nextCurrentUser = {
                 email: sess.email,
                 displayName: sess.email,
                 avatarLetter: sess.email[0].toUpperCase(),
                 avatarColor: getRandomColor(sess.email),
-                planName: limits.plan.toUpperCase(),
+                planName: nextPlanName,
                 maxProfiles: limits.maxProfiles,
                 createdAt: sess.saved_at,
-              }
-            });
+              };
+            }
+            shouldProbeSessionExtras =
+              Boolean(dto?.force) ||
+              prevState.accountSession?.token !== sess.token ||
+              prevState.trialStatus === null;
+          } else if (!prevState.commercialUser) {
+            nextCurrentUser = null;
+          }
+
+          const updates: Partial<AccountState> = {};
+          if (limitsChanged) updates.planLimits = limits;
+          if ((prevState.accountSession?.token ?? null) !== (sess?.token ?? null) || prevState.accountSession?.email !== sess?.email || prevState.accountSession?.plan !== sess?.plan) {
+            updates.accountSession = sess;
+          }
+          if (nextCurrentUser !== prevState.currentUser) {
+            updates.currentUser = nextCurrentUser;
+          }
+          if (ent && JSON.stringify(ent) !== JSON.stringify(prevState.entitlements)) {
+            updates.entitlements = ent;
+          }
+          if (Object.keys(updates).length > 0) {
+            set(updates);
+          }
+
+          if (shouldProbeSessionExtras) {
             get().checkUnassignedGuestProfiles().catch((err) => { console.debug('[useAccountStore] guest profiles probe failed', err); });
             get().fetchTrialStatus().catch((err) => { console.debug('[useAccountStore] trial status fetch failed', err); });
-          } else if (!get().commercialUser) {
-            set({ currentUser: null, accountSession: null });
-          }
-          if (window.mahiAPI?.getEntitlements) {
-            const ent = await window.mahiAPI.getEntitlements();
-            if (ent) set({ entitlements: ent });
           }
         } catch (err) {
           console.debug('[useAccountStore] fetchPlanLimits failed', err);

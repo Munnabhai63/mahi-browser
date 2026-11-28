@@ -11,6 +11,7 @@ import { CONTACT_CONFIG } from '../10_CONFIG/contact-config.js';
 import { getWritableUserDataDir } from '../07_BACKEND/utils/runtime-paths.js';
 import { getCanonicalPlan, legacyPlanIdToCanonical } from '../07_BACKEND/commercial/canonical-plan-catalog.js';
 import { cleanUrl, getSiteConfig } from '../10_CONFIG/shared/site-config.js';
+import type { MyLicenseSummary } from '../10_CONFIG/shared/types/ipc.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 const log = createLogger('account-service');
 
@@ -1319,12 +1320,67 @@ export async function fetchPaymentStatusFromServer(): Promise<{
   }
 }
 
+/** Fetches the signed-in user's issued license metadata directly via main-process TLS. */
+export async function fetchMyLicenseFromServer(): Promise<MyLicenseSummary | null> {
+  const session = await loadEncryptedSessionAsync();
+  const token = session?.token || '';
+  if (!token) {
+    return null;
+  }
+
+  const requestWithToken = (bearerToken: string) =>
+    makeRequest(`${getAdminApiBaseUrl()}/api/v1/me/license`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        'x-mahi-token': bearerToken,
+      },
+    });
+
+  try {
+    let res = await requestWithToken(token);
+    if (res.statusCode === 401 && session?.refreshToken) {
+      const refreshed = await refreshAccountTokenWithMutex();
+      if (refreshed) {
+        const newSession = await loadEncryptedSessionAsync();
+        if (newSession?.token) {
+          res = await requestWithToken(newSession.token);
+        }
+      }
+    }
+
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.body?.success && res.body?.data && typeof res.body.data === 'object') {
+      const data = res.body.data as Partial<MyLicenseSummary>;
+      if (typeof data.hasLicense === 'boolean') {
+        return {
+          hasLicense: data.hasLicense,
+          keyMasked: data.keyMasked ?? null,
+          planId: data.planId || 'free',
+          planName: data.planName || data.planId || 'Free',
+          status: data.status ?? null,
+          deviceLimit: typeof data.deviceLimit === 'number' ? data.deviceLimit : 1,
+          devicesUsed: typeof data.devicesUsed === 'number' ? data.devicesUsed : 0,
+          validUntil: data.validUntil ?? null,
+          createdAt: data.createdAt ?? null,
+        };
+      }
+    }
+    return null;
+  } catch (err: unknown) {
+    log.debug('Failed fetching user license from server', { err: errMsg(err) });
+    return null;
+  }
+}
+
 // ============================================================================
 // STATUS CHECK & PLAN RESOLUTION
 // ============================================================================
 export async function fetchAndCacheStatus(): Promise<CachedAccountStatus | null> {
   const session = await loadEncryptedSessionAsync();
   if (!session?.token) return null;
+
+  const prevCached = await readCachedStatusAsync();
+  const prevSyncKey = session.sync_key ?? null;
 
   const hwid = getHWID();
   let res: AccountHttpResponse;
@@ -1420,7 +1476,17 @@ export async function fetchAndCacheStatus(): Promise<CachedAccountStatus | null>
   };
 
   await writeCachedStatusAsync(cached);
-  broadcastAccountChanged();
+  const statusChanged =
+    !prevCached ||
+    prevCached.account_id !== cached.account_id ||
+    prevCached.plan !== cached.plan ||
+    prevCached.profile_limit !== cached.profile_limit ||
+    prevCached.sync_allowed !== cached.sync_allowed ||
+    (prevCached.expires_at ?? null) !== (cached.expires_at ?? null) ||
+    prevSyncKey !== (session.sync_key ?? null);
+  if (statusChanged) {
+    broadcastAccountChanged();
+  }
   return cached;
 }
 
@@ -1566,7 +1632,13 @@ export function getAccountPlanLimits(): {
 /**
  * Revalidates account status against authoritative server if cache is stale (>30s) or forced.
  */
-export async function refreshAccountPlanLimits(force = false): Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }> {
+export async function refreshAccountPlanLimits(
+  force = false,
+  skipServer = false
+): Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }> {
+  if (skipServer) {
+    return getAccountPlanLimits();
+  }
   const session = loadEncryptedSession();
   const cached = readCachedStatus();
   const isStale = !cached || (Date.now() - cached.verified_at > 30000);

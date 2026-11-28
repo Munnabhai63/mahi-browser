@@ -308,6 +308,7 @@ export interface MahiBrowserAPI {
   // Licensing & MAHI Pro
   getDynamicPrice: () => Promise<number>;
   getLicenseStatus: () => Promise<LicenseValidationResult>;
+  getMyLicense?: () => Promise<MyLicenseSummary | null>;
   getOnlineLicenseStatus: () => Promise<{ verified: boolean; revoked: boolean; graceExpired: boolean; offlineDaysLeft: number; statusText: string }>;
   checkOnlineLicenseNow: () => Promise<{ success: boolean; status?: string; error?: string }>;
   activateLicense: (dto: ActivateLicenseDTO) => Promise<{ success: boolean; status: LicenseStatus; license?: LicenseRecord; message?: string }>;
@@ -509,7 +510,7 @@ export interface MahiBrowserAPI {
   accountSubmitManualCryptoPayment?: (payload: { plan_id: string; tx_hash: string; network?: string; proof_asset?: string; billing_cycle?: string; extra_members?: number; extra_proxy_gb?: number }) => Promise<{ success: boolean; payment_id?: string; status?: string; tx_hash?: string; message?: string; error?: string }>;
   accountGetPaymentStatus?: () => Promise<{ success: boolean; payments?: AccountPaymentRecord[]; error?: string }>;
   accountGetSession: () => Promise<AccountSession | null>;
-  accountGetPlanLimits: (dto?: { force?: boolean }) => Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }>;
+  accountGetPlanLimits: (dto?: { force?: boolean; skipServer?: boolean }) => Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }>;
   accountRefreshPlanLimits: () => Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }>;
 
   accountVerifyEmail: (dto: { token: string }) => Promise<{ success: boolean; error?: string }>;
@@ -559,6 +560,18 @@ export interface ManagedEngineStatus {
   downloadedBytes: number;
   totalBytes: number;
   error?: string;
+}
+
+export interface MyLicenseSummary {
+  hasLicense: boolean;
+  keyMasked: string | null;
+  planId: string;
+  planName: string;
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'SUSPENDED' | 'NOT_ACTIVATED' | null;
+  deviceLimit: number;
+  devicesUsed: number;
+  validUntil: string | null;
+  createdAt: string | null;
 }
 
 declare global {

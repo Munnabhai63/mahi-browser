@@ -17,7 +17,7 @@ interface ProfileState {
   selectedProfileId: string | null;
   filter: ProfileFilterOptions;
   viewMode: 'table' | 'grid';
-  fetchProfiles: () => Promise<void>;
+  fetchProfiles: (options?: { silent?: boolean }) => Promise<void>;
   setSelectedProfileId: (id: string | null) => void;
   setFilter: (filter: Partial<ProfileFilterOptions>) => void;
   setViewMode: (mode: 'table' | 'grid') => void;
@@ -83,8 +83,11 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
   },
   viewMode: 'table',
 
-  fetchProfiles: async () => {
-    set({ loading: true });
+  fetchProfiles: async (options?: { silent?: boolean }) => {
+    const showLoadingSpinner = !options?.silent && get().profiles.length === 0;
+    if (showLoadingSpinner) {
+      set({ loading: true });
+    }
     try {
       if (window.mahiAPI) {
         const profiles = await window.mahiAPI.getProfiles(get().filter);
@@ -98,7 +101,9 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
         message: msg,
       });
     } finally {
-      set({ loading: false });
+      if (showLoadingSpinner || get().loading) {
+        set({ loading: false });
+      }
     }
   },
 

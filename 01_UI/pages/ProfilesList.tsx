@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useState, useMemo, useCallback, Suspense, lazy } from 'react';
+import { useEffect, useState, useMemo, useCallback, startTransition, Suspense, lazy } from 'react';
 import { useProfileStore } from '../stores/useProfileStore.js';
 import { useProxyStore } from '../stores/useProxyStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
@@ -181,10 +181,18 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
   useEffect(() => {
     if (window.mahiAPI) {
       window.mahiAPI.getFleetResources().then((summary) => {
-        if (summary?.profiles) setFleetResources(summary.profiles);
+        if (summary?.profiles) {
+          setFleetResources((prev) =>
+            Object.keys(prev).length === 0 && Object.keys(summary.profiles).length === 0 ? prev : summary.profiles
+          );
+        }
       });
       const unsub = window.mahiAPI.onFleetResourceUsage((summary) => {
-        if (summary?.profiles) setFleetResources(summary.profiles);
+        if (summary?.profiles) {
+          setFleetResources((prev) =>
+            Object.keys(prev).length === 0 && Object.keys(summary.profiles).length === 0 ? prev : summary.profiles
+          );
+        }
       });
       return () => unsub();
     }
@@ -215,8 +223,8 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
   }, []);
 
   useEffect(() => {
-    fetchProfiles();
-    fetchProxies();
+    fetchProfiles({ silent: useProfileStore.getState().profiles.length > 0 });
+    fetchProxies({ silent: useProxyStore.getState().proxies.length > 0 });
     refreshMobileModeStatus();
 
     const checkSync = async () => {
@@ -856,6 +864,60 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
     [proxyMap, showToast]
   );
 
+  const handleRefreshProfiles = useCallback(() => {
+    void fetchProfiles();
+  }, [fetchProfiles]);
+
+  const handleSelectFolderTab = useCallback((folder: string) => {
+    startTransition(() => {
+      setActiveFolderTab(folder);
+    });
+  }, []);
+
+  const handleToggleFolderOverflow = useCallback((e: React.MouseEvent) => {
+    e.stopPropagation();
+    setIsFolderOverflowOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseFolderOverflow = useCallback(() => {
+    setIsFolderOverflowOpen(false);
+  }, []);
+
+  const handleClearFilter = useCallback(() => {
+    setFilter({ searchQuery: '' });
+    startTransition(() => {
+      setActiveFolderTab('ALL');
+    });
+  }, [setFilter]);
+
+  const handlePrevPage = useCallback(() => {
+    setCurrentPage((p) => Math.max(1, p - 1));
+  }, []);
+
+  const handleNextPage = useCallback(() => {
+    setCurrentPage((p) => Math.min(totalPages, p + 1));
+  }, [totalPages]);
+
+  const handleOpenSettings = useCallback(
+    (id: string) => {
+      setSelectedProfileId(id);
+      onNavigate('profile-settings');
+    },
+    [setSelectedProfileId, onNavigate]
+  );
+
+  const handleCloseContextMenu = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  const handleExportCookies = useCallback(
+    (id: string) => {
+      setSelectedProfileId(id);
+      onNavigate('cookies');
+    },
+    [setSelectedProfileId, onNavigate]
+  );
+
   return (
     <div className="h-full flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden font-sans">
       <ProfileToolbar
@@ -866,13 +928,10 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         onDismissGuestBanner={dismissGuestProfilesBanner}
         folders={folders}
         activeFolderTab={activeFolderTab}
-        onSelectFolderTab={setActiveFolderTab}
+        onSelectFolderTab={handleSelectFolderTab}
         isFolderOverflowOpen={isFolderOverflowOpen}
-        onToggleFolderOverflow={(e) => {
-          e.stopPropagation();
-          setIsFolderOverflowOpen((prev) => !prev);
-        }}
-        onCloseFolderOverflow={() => setIsFolderOverflowOpen(false)}
+        onToggleFolderOverflow={handleToggleFolderOverflow}
+        onCloseFolderOverflow={handleCloseFolderOverflow}
         onNavigate={onNavigate}
         mobileModeEnabled={mobileModeEnabled}
         isTogglingMobileMode={isTogglingMobileMode}
@@ -882,7 +941,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         searchQuery={filter.searchQuery || ''}
         onSearchChange={(q) => setFilter({ searchQuery: q })}
         loading={loading}
-        onRefreshProfiles={fetchProfiles}
+        onRefreshProfiles={handleRefreshProfiles}
         onOpenQuickCreate={() => setIsQuickCreateOpen(true)}
         onOpenBulkCreate={() => setIsBulkModalOpen(true)}
         onOpenUniversalImport={() => setIsUniversalImportOpen(true)}
@@ -914,7 +973,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
       {activeFolderTab === 'CLOUD_SYNC' ? (
         <div className="flex-1 overflow-auto bg-slate-50 dark:bg-slate-950">
           <Suspense fallback={<PageLoadingFallback label="Loading Cloud Sync..." />}>
-            <CloudSyncSection onNavigate={onNavigate} onProfileRestored={fetchProfiles} />
+            <CloudSyncSection onNavigate={onNavigate} onProfileRestored={handleRefreshProfiles} />
           </Suspense>
         </div>
       ) : activeFolderTab === 'STARTER_TEMPLATES' || profiles.length === 0 ? (
@@ -924,7 +983,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
               onNavigate={onNavigate}
               onOpenUniversalImport={() => setIsUniversalImportOpen(true)}
               isStandaloneTab={profiles.length > 0 && activeFolderTab === 'STARTER_TEMPLATES'}
-              onSwitchToAllProfiles={() => setActiveFolderTab('ALL')}
+              onSwitchToAllProfiles={() => handleSelectFolderTab('ALL')}
             />
           </Suspense>
         </div>
@@ -944,10 +1003,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           pingingProxyIds={pingingProxyIds}
           searchQuery={filter.searchQuery || ''}
           activeFolderTab={activeFolderTab}
-          onClearFilter={() => {
-            setFilter({ searchQuery: '' });
-            setActiveFolderTab('ALL');
-          }}
+          onClearFilter={handleClearFilter}
           onToggleSelectAll={handleToggleSelectAll}
           onToggleSelect={handleToggleSelect}
           instantCreating={instantCreating}
@@ -955,8 +1011,8 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           currentPage={currentPage}
           pageSize={pageSize}
           totalPages={totalPages}
-          onPrevPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
-          onNextPage={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+          onPrevPage={handlePrevPage}
+          onNextPage={handleNextPage}
           onContextMenu={handleRowContextMenu}
           onRunOrStop={handleRunOrStop}
           onPingProxy={handlePingProxy}
@@ -965,21 +1021,15 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           onOpenWarmer={setWarmerTargetProfile}
           onOpenStealthTest={setStealthTestProfile}
           onBackupToCloud={handleBackupToCloud}
-          onOpenSettings={(id) => {
-            setSelectedProfileId(id);
-            onNavigate('profile-settings');
-          }}
+          onOpenSettings={handleOpenSettings}
           onTestProxyForProfile={handleTestProxyForProfile}
           onClone={handleClone}
           onDelete={setDeleteTargetId}
           contextMenu={contextMenu}
-          onCloseContextMenu={() => setContextMenu(null)}
+          onCloseContextMenu={handleCloseContextMenu}
           onStopProfile={stopProfile}
           onCopyProxy={handleCopyProxy}
-          onExportCookies={(id) => {
-            setSelectedProfileId(id);
-            onNavigate('cookies');
-          }}
+          onExportCookies={handleExportCookies}
         />
       )}
 

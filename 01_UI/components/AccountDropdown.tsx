@@ -97,7 +97,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
   // Refresh session when dropdown opens
   useEffect(() => {
     if (isOpen) {
-      fetchPlanLimits({ force: true }).catch((err) => { console.debug('[AccountDropdown] dropdown plan limits refresh failed', err); });
+      fetchPlanLimits({ force: false }).catch((err) => { console.debug('[AccountDropdown] dropdown plan limits refresh failed', err); });
     }
   }, [isOpen, fetchPlanLimits]);
 

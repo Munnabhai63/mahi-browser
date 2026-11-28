@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useState, useEffect, Suspense, lazy } from 'react';
+import { useState, useEffect, useRef, useCallback, startTransition, Suspense, lazy } from 'react';
 import { Sidebar, type NavigationPage } from './components/Sidebar.js';
 import { Header } from './components/Header.js';
 import { ToastContainer } from './components/ToastContainer.js';
@@ -93,12 +93,24 @@ import { useToastStore } from './stores/useToastStore.js';
 export const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<NavigationPage>('profiles');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const lastAuthIdentityRef = useRef<string | undefined>(undefined);
 
-  const { fetchProfiles, handleStatusChange } = useProfileStore();
-  const { fetchLogs, addLog } = useLogStore();
-  const { fetchSettings } = useSettingsStore();
+  const fetchProfiles = useProfileStore((state) => state.fetchProfiles);
+  const handleStatusChange = useProfileStore((state) => state.handleStatusChange);
+  const fetchLogs = useLogStore((state) => state.fetchLogs);
+  const addLog = useLogStore((state) => state.addLog);
+  const fetchSettings = useSettingsStore((state) => state.fetchSettings);
 
-  const { currentUser, commercialUser, isAccountModalOpen, closeAccountModal } = useAccountStore();
+  const currentUser = useAccountStore((state) => state.currentUser);
+  const commercialUser = useAccountStore((state) => state.commercialUser);
+  const isAccountModalOpen = useAccountStore((state) => state.isAccountModalOpen);
+  const closeAccountModal = useAccountStore((state) => state.closeAccountModal);
+
+  const handleNavigate = useCallback((page: NavigationPage) => {
+    startTransition(() => {
+      setCurrentPage(page);
+    });
+  }, []);
 
   useEffect(() => {
     // 1. Immediately restore desktop account session and plan limits from persistent storage
@@ -163,14 +175,17 @@ export const App: React.FC = () => {
       });
 
       const unsubAccount = window.mahiAPI.onAccountStatusChanged?.(() => {
-        useAccountStore.getState().fetchPlanLimits({ force: true }).catch((err) => {
-          console.debug('[App] Account limits sync notice:', err);
-        });
-        fetchProfiles();
+        useAccountStore
+          .getState()
+          .fetchPlanLimits({ force: false, skipServer: true })
+          .catch((err) => {
+            console.debug('[App] Account limits sync notice:', err);
+          });
+        fetchProfiles({ silent: true });
       });
 
       const handleWindowFocus = () => {
-        useAccountStore.getState().fetchPlanLimits({ force: true }).catch((err) => {
+        useAccountStore.getState().fetchPlanLimits({ force: false }).catch((err) => {
           console.debug('[App] Focus limits sync notice:', err);
         });
       };
@@ -187,13 +202,19 @@ export const App: React.FC = () => {
     }
   }, [addLog, fetchLogs, fetchProfiles, fetchSettings, handleStatusChange]);
 
+  const authIdentity = `${currentUser?.email ?? ''}|${commercialUser?.id ?? ''}`;
 
-  // When user auth state changes, refresh profiles
+  // When user auth identity changes after mount, refresh profiles silently
   useEffect(() => {
-    if (currentUser !== undefined || commercialUser !== undefined) {
-      fetchProfiles();
+    if (lastAuthIdentityRef.current === undefined) {
+      lastAuthIdentityRef.current = authIdentity;
+      return;
     }
-  }, [currentUser, commercialUser, fetchProfiles]);
+    if (lastAuthIdentityRef.current !== authIdentity) {
+      lastAuthIdentityRef.current = authIdentity;
+      fetchProfiles({ silent: true });
+    }
+  }, [authIdentity, fetchProfiles]);
 
   const [isSynchronizerOpen, setIsSynchronizerOpen] = useState(false);
 
@@ -329,61 +350,61 @@ export const App: React.FC = () => {
       <AppLockModal />
 
       {/* Navigation Sidebar */}
-      <Sidebar currentPage={currentPage} onNavigate={setCurrentPage} />
+      <Sidebar currentPage={currentPage} onNavigate={handleNavigate} />
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col h-screen overflow-hidden">
         <Header
           currentPage={currentPage}
-          onNavigate={setCurrentPage}
+          onNavigate={handleNavigate}
           onOpenSearch={() => setIsSearchOpen(true)}
         />
 
         <main className="flex-1 overflow-hidden bg-slate-50/50 dark:bg-slate-950/60">
           <Suspense fallback={<PageLoadingFallback />}>
-            {currentPage === 'dashboard' && <Dashboard onNavigate={setCurrentPage} />}
-            {currentPage === 'profiles' && <ProfilesList onNavigate={setCurrentPage} />}
+            {currentPage === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
+            {currentPage === 'profiles' && <ProfilesList onNavigate={handleNavigate} />}
             {currentPage === 'diagnostics' && <Diagnostics />}
             {currentPage === 'workspaces' && <WorkspacesPage />}
             {currentPage === 'captcha' && <CaptchaSettings />}
-            {currentPage === 'trash-bin' && <TrashBin onNavigate={setCurrentPage} />}
+            {currentPage === 'trash-bin' && <TrashBin onNavigate={handleNavigate} />}
 
-            {currentPage === 'create-profile' && <CreateProfileWizard onNavigate={setCurrentPage} />}
+            {currentPage === 'create-profile' && <CreateProfileWizard onNavigate={handleNavigate} />}
 
-            {currentPage === 'profile-settings' && <ProfileSettingsPage onNavigate={setCurrentPage} />}
-            {currentPage === 'browser-environment' && <BrowserEnvironmentPage onNavigate={setCurrentPage} />}
+            {currentPage === 'profile-settings' && <ProfileSettingsPage onNavigate={handleNavigate} />}
+            {currentPage === 'browser-environment' && <BrowserEnvironmentPage onNavigate={handleNavigate} />}
             {currentPage === 'mobile-rotator' && <MobileRotator />}
-            {currentPage === 'cloud-phone' && <CloudPhoneManager onNavigate={setCurrentPage} />}
-            {currentPage === 'proxies' && <ProxyManagerPage onNavigate={setCurrentPage} />}
+            {currentPage === 'cloud-phone' && <CloudPhoneManager onNavigate={handleNavigate} />}
+            {currentPage === 'proxies' && <ProxyManagerPage onNavigate={handleNavigate} />}
 
-            {currentPage === 'cookies' && <CookieManagerPage onNavigate={setCurrentPage} />}
-            {currentPage === 'history' && <HistoryManagerPage onNavigate={setCurrentPage} />}
-            {currentPage === 'extensions' && <ExtensionManagerPage onNavigate={setCurrentPage} />}
-            {currentPage === 'automation' && <AutomationListPage onNavigate={setCurrentPage} />}
-            {currentPage === 'workflow-builder' && <WorkflowBuilderPage onNavigate={setCurrentPage} />}
-            {currentPage === 'import' && <ImportProfilePage onNavigate={setCurrentPage} />}
-            {currentPage === 'export' && <ExportProfilePage onNavigate={setCurrentPage} />}
-            {currentPage === 'settings' && <AppSettingsPage onNavigate={setCurrentPage} />}
+            {currentPage === 'cookies' && <CookieManagerPage onNavigate={handleNavigate} />}
+            {currentPage === 'history' && <HistoryManagerPage onNavigate={handleNavigate} />}
+            {currentPage === 'extensions' && <ExtensionManagerPage onNavigate={handleNavigate} />}
+            {currentPage === 'automation' && <AutomationListPage onNavigate={handleNavigate} />}
+            {currentPage === 'workflow-builder' && <WorkflowBuilderPage onNavigate={handleNavigate} />}
+            {currentPage === 'import' && <ImportProfilePage onNavigate={handleNavigate} />}
+            {currentPage === 'export' && <ExportProfilePage onNavigate={handleNavigate} />}
+            {currentPage === 'settings' && <AppSettingsPage onNavigate={handleNavigate} />}
 
-            {currentPage === 'license' && <MahiProLicensePage onNavigate={setCurrentPage} />}
-            {currentPage === 'logs' && <ActivityLogsPage onNavigate={setCurrentPage} />}
+            {currentPage === 'license' && <MahiProLicensePage onNavigate={handleNavigate} />}
+            {currentPage === 'logs' && <ActivityLogsPage onNavigate={handleNavigate} />}
 
-            {currentPage === 'help' && <HelpAboutPage onNavigate={setCurrentPage} />}
+            {currentPage === 'help' && <HelpAboutPage onNavigate={handleNavigate} />}
           </Suspense>
         </main>
       </div>
 
       {/* Global Modals & Notifications */}
       <Suspense fallback={null}>
-        <WelcomeWizardModal onNavigate={setCurrentPage} />
+        <WelcomeWizardModal onNavigate={handleNavigate} />
         <UpdateModal />
         <EngineDownloadModal />
         {isSearchOpen && (
           <CommandPaletteModal
             isOpen={isSearchOpen}
             onClose={() => setIsSearchOpen(false)}
-            onNavigate={setCurrentPage}
-            onOpenCreateProfile={() => setCurrentPage('create-profile')}
+            onNavigate={handleNavigate}
+            onOpenCreateProfile={() => handleNavigate('create-profile')}
             onOpenSynchronizer={() => setIsSynchronizerOpen(true)}
           />
         )}

@@ -37,11 +37,24 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
 
   useEffect(() => {
     fetchCurrentStatus();
-    fetchPlanLimits({ force: true }).catch((err) => { console.debug('[StudentWorkspaceDashboard] plan limits refresh failed', err); });
+    fetchPlanLimits({ force: false }).catch((err) => { console.debug('[StudentWorkspaceDashboard] plan limits refresh failed', err); });
 
     if (window.mahiAPI) {
       window.mahiAPI.getFleetResources().then(setFleetUsage);
-      const unsub = window.mahiAPI.onFleetResourceUsage(setFleetUsage);
+      const unsub = window.mahiAPI.onFleetResourceUsage((summary) => {
+        setFleetUsage((prev) => {
+          if (
+            prev &&
+            prev.activeProfilesCount === 0 &&
+            summary.activeProfilesCount === 0 &&
+            prev.totalMemoryMB === 0 &&
+            summary.totalMemoryMB === 0
+          ) {
+            return prev;
+          }
+          return summary;
+        });
+      });
       return () => unsub();
     }
   }, [fetchCurrentStatus, fetchPlanLimits]);
