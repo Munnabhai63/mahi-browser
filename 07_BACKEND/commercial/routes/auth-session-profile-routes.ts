@@ -147,7 +147,9 @@ export async function handleAuthSessionAndProfileRoutes(
       sendJSON(res, 404, { success: false, error: 'User not found.' });
       return true;
     }
-    const effectivePlanId = entitlements?.planId || commUser?.planId || centralUser?.planId || 'plan_free';
+    // PG centralUser.planId is authoritative when non-free (may differ from stale SQLite entitlements)
+    const pgPlanNonFree = centralUser?.planId && centralUser.planId !== 'plan_free' && centralUser.planId !== 'free';
+    const effectivePlanId = pgPlanNonFree ? centralUser!.planId : (entitlements?.planId || commUser?.planId || centralUser?.planId || 'plan_free');
     const isFree = effectivePlanId === 'plan_free' || effectivePlanId === 'free';
     const user = {
       ...(commUser || {}),
@@ -159,8 +161,8 @@ export async function handleAuthSessionAndProfileRoutes(
       status: centralUser?.status || commUser?.status || 'ACTIVE',
       planId: effectivePlanId,
       profileQuota: isFree
-        ? Math.max(15, entitlements?.maxProfiles || 15)
-        : (entitlements?.maxProfiles || centralUser?.profileQuota || 15),
+        ? Math.max(15, entitlements?.maxProfiles || 15, centralUser?.profileQuota || 0)
+        : (centralUser?.profileQuota || entitlements?.maxProfiles || 15),
     };
     sendJSON(res, 200, { success: true, user, trialStatus, entitlements });
     return true;

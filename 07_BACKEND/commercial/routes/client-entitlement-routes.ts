@@ -94,8 +94,13 @@ export async function handleClientEntitlementRoutes(
       });
     }
 
-    // 2. Resolve Plan
-    let rawPlan = entitlements?.planId || entitlements?.plan?.id || centralUser?.planId || 'free';
+    // 2. Resolve Plan — PG centralUser.planId is authoritative when non-free.
+    // SQLite-based entitlements are secondary and may be stale when PG was updated
+    // by the admin console (OWNER_SET_PLAN) without an in-process SQLite sync.
+    const pgPlanId = centralUser?.planId;
+    const sqlitePlanId = entitlements?.planId || entitlements?.plan?.id;
+    const pgIsNonFree = pgPlanId && pgPlanId !== 'plan_free' && pgPlanId !== 'free';
+    let rawPlan = pgIsNonFree ? pgPlanId : (sqlitePlanId || pgPlanId || 'free');
     if (rawPlan === 'plan_free') rawPlan = 'free';
 
     // 3. User status check (Banned / Suspended accounts are immediately demoted)
@@ -123,7 +128,8 @@ export async function handleClientEntitlementRoutes(
       );
     }
 
-    const sync_allowed = !isBannedOrSuspended && (entitlements?.features?.['cloud.sync'] ?? (plan !== 'free'));
+    // For paid plans, always allow cloud sync regardless of stale SQLite entitlement features
+    const sync_allowed = !isBannedOrSuspended && (plan !== 'free' ? true : (entitlements?.features?.['cloud.sync'] ?? false));
 
     // 5. Expiration time from entitlement or Postgres license
     const rawSubExpires: unknown = entitlements?.subscription?.expiresAt ?? null;

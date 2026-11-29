@@ -32,10 +32,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const currentPlan = (planLimits?.plan || currentUser?.planName || (isPro ? 'pro' : 'free')).toLowerCase();
 
   const isBusiness = Boolean(
+    planLimits?.tier === 'BUSINESS' ||  // tier from API (most reliable)
     currentPlan === 'business' ||
     currentPlan?.startsWith('business_') ||
     currentPlan === 'team' ||
-    currentPlan === 'enterprise'
+    currentPlan === 'enterprise' ||
+    currentPlan === 'mahi_ultimate' ||
+    currentPlan === 'ultimate'
   );
   const isProfessional = Boolean(
     isPro ||

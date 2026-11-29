@@ -181,6 +181,22 @@ export async function reconcileUserPlanOnLogin(
     });
 
     if (expiredSub && currentPlan !== 'plan_free') {
+      // Guard: when PG is configured and PG already has a non-free plan, that plan was set
+      // by the admin console / payment webhook independently of the SQLite subscription row.
+      // Trust PG — do NOT downgrade the user based on a stale/expired SQLite subscription.
+      if (isPostgresConfigured() && currentPlan !== 'free') {
+        log.warn('[Reconcile] SQLite subscription expired but PG plan is non-free; skipping downgrade', {
+          userId,
+          currentPlan,
+          expiredSubId: expiredSub.id,
+        });
+        // Mark the SQLite sub as expired but leave plan_id alone
+        try {
+          db.prepare("UPDATE commercial_subscriptions SET status = 'EXPIRED' WHERE id = ?").run(expiredSub.id);
+        } catch (_) { /* non-fatal */ }
+        return { reconciled: false, planId: currentPlan };
+      }
+
       log.warn('[Reconcile][EXPIRED] Active subscription expired for user', userId, 'resetting to plan_free');
       const freeQuota = getProfileQuotaForPlan('plan_free');
 
