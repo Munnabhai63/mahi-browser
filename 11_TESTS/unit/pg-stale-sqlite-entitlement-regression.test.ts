@@ -503,4 +503,66 @@ describe('PG-authoritative plan — stale SQLite plan_free regression', () => {
     expect(statusRes.body?.sync_allowed).toBe(true);
     expect(statusRes.body?.expires_at).toBeNull();
   });
+
+  // ── Scenario 9: Active SQLite trial_50 does NOT cap /api/v1/auth/me capabilities when PG is mahi_ultimate ──
+  it('overrides active SQLite trial_50 entitlements in /api/v1/auth/me when PG has mahi_ultimate', async () => {
+    const reg = registerUser({
+      email: `pg_ultimate_over_active_trial_${Date.now()}@example.com`,
+      password: 'StrongPassword123!',
+      name: 'Upgraded From Active Trial',
+    });
+    expect(reg.success).toBe(true);
+    const userId = reg.user!.id;
+
+    // Seed active 7-day SQLite trial (like pranayop12345 / homeisji01 in production)
+    const { activateUserTrial } = await import('../../07_BACKEND/commercial/commercial-entitlement-service.js');
+    expect(activateUserTrial(userId, 'professional_50').success).toBe(true);
+
+    const repoMod = await import('../../06_DATABASE/central-repository.js');
+    vi.spyOn(repoMod, 'isPostgresConfigured').mockReturnValue(true);
+    const prismaMod = await import('../../06_DATABASE/prisma-client.js');
+    vi.spyOn(prismaMod, 'isPostgresConfigured').mockReturnValue(true);
+
+    const futureSubExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    setPrismaClientForTest({
+      commercial_subscriptions: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'sub_pg_ult_override',
+            user_id: userId,
+            plan_id: 'mahi_ultimate',
+            status: 'ACTIVE',
+            billing_cycle: 'ANNUAL',
+            starts_at: new Date().toISOString(),
+            expires_at: futureSubExpiry,
+          },
+        ]),
+      },
+      licenses: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never);
+
+    const centralRepo = await import('../../05_AUTH/central/auth-sessions.js');
+    vi.spyOn(centralRepo, 'getCentralUserByIdAsync').mockResolvedValue({
+      id: userId,
+      email: reg.user!.email,
+      name: 'Upgraded From Active Trial',
+      planId: 'mahi_ultimate',
+      profileQuota: 1000000,
+      status: 'ACTIVE',
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    } as Awaited<ReturnType<typeof centralRepo.getCentralUserByIdAsync>>);
+
+    const token = signToken({ userId, email: reg.user!.email, role: 'USER', plan: 'mahi_ultimate' });
+    const meRes = await callGatewayRoute(port, '/api/v1/auth/me', token);
+
+    expect(meRes.statusCode).toBe(200);
+    const meUser = meRes.body?.user as Record<string, unknown>;
+    const meEnt = meRes.body?.entitlements as { maxProfiles?: number; capabilities?: Record<string, boolean> };
+    expect(meUser?.planId).toBe('mahi_ultimate');
+    expect(meUser?.profileQuota).toBe(1000000);
+    expect(meEnt?.maxProfiles).toBe(1000000);
+    expect(meEnt?.capabilities?.['workspace.team']).toBe(true);
+  });
 });

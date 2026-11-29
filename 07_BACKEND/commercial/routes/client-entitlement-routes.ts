@@ -101,8 +101,8 @@ export async function handleClientEntitlementRoutes(
       ? (pgAuthIsPaid ? pgAuthPlan : pgEntitlement.authoritativePlanId) || null
       : null;
 
-    const sqlitePlanId = entitlements?.planId || entitlements?.plan?.id;
-    const rawPlanBeforeAlias = pgPaidPlan || sqlitePlanId || pgAuthPlan || 'free';
+    const sqlitePlanId = expiredTrialNoPaidPg ? 'free' : (entitlements?.planId || entitlements?.plan?.id);
+    const rawPlanBeforeAlias = pgPaidPlan || sqlitePlanId || (expiredTrialNoPaidPg ? 'free' : pgAuthPlan) || 'free';
     let rawPlan = rawPlanBeforeAlias;
     if (rawPlan === 'plan_free') rawPlan = 'free';
     else if (rawPlan === 'plan_enterprise') rawPlan = 'enterprise';

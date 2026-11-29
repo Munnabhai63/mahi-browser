@@ -266,13 +266,8 @@ export function evaluateUserEntitlements(
     );
 
     if (isExpired) {
-      // Only persist the downgrade to SQLite when PG is NOT the authority.
-      // When PG is configured, the plan_id in PG auth_users is managed by the
-      // admin console / payment webhook and SQLite is a local cache — do not
-      // overwrite SQLite with 'plan_free' just because the SQLite subscription
-      // row expired; the route layer will read PG for the authoritative plan.
+      const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
       if (!isPostgresConfigured()) {
-        const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
         try {
           db.prepare("UPDATE commercial_subscriptions SET status = 'EXPIRED' WHERE id = ?").run(subRow.id);
           db.prepare("UPDATE auth_users SET plan_id = 'plan_free', profile_quota = ? WHERE id = ?").run(
@@ -287,16 +282,16 @@ export function evaluateUserEntitlements(
             err: downgradeErr instanceof Error ? downgradeErr.message : String(downgradeErr),
           });
         }
-        user.planId = 'plan_free';
-        user.profileQuota = revertedFreeQuota;
       } else {
-        // PG mode: just mark the SQLite sub as EXPIRED without touching plan_id
+        // PG mode: just mark the SQLite sub as EXPIRED without touching SQLite auth_users.plan_id
         try {
           db.prepare("UPDATE commercial_subscriptions SET status = 'EXPIRED' WHERE id = ?").run(subRow.id);
         } catch (expireErr) {
           log.debug('Failed marking SQLite subscription EXPIRED (PG mode)', { userId: user.id, err: expireErr });
         }
       }
+      user.planId = 'plan_free';
+      user.profileQuota = revertedFreeQuota;
     }
 
     subscription = {
@@ -351,18 +346,15 @@ export function evaluateUserEntitlements(
       user.planId = licPlanId;
     }
   } else if (!subRow && !activeLicRow && user.trialExpiresAt && new Date(user.trialExpiresAt).getTime() <= Date.now() && user.planId !== 'plan_free') {
-    // Only downgrade to plan_free in SQLite-only mode.
-    // In PG mode the route layer reads centralUser.planId from PG which is authoritative.
+    const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
+    // Only persist the downgrade to SQLite when PG is NOT configured; always reflect expiry in memory.
     if (!isPostgresConfigured()) {
-      const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
       try {
         db.prepare("UPDATE auth_users SET plan_id = 'plan_free', profile_quota = ? WHERE id = ?").run(
           revertedFreeQuota,
           user.id,
         );
         syncCommercialMirrorFromAuthSqlite(db, user.id);
-        user.planId = 'plan_free';
-        user.profileQuota = revertedFreeQuota;
       } catch (downgradeErr) {
         log.warn('Failed downgrading expired trial user to plan_free', {
           userId: user.id,
@@ -370,6 +362,8 @@ export function evaluateUserEntitlements(
         });
       }
     }
+    user.planId = 'plan_free';
+    user.profileQuota = revertedFreeQuota;
   }
 
   // 5. Check License Binding (if any)

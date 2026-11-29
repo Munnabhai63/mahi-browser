@@ -1,5 +1,11 @@
 # Decisions Log
 
+## 2026-11-29 - PostgreSQL-Authoritative Entitlement Resolution Over Stale SQLite Caches
+- **Context**: In production, Admin `OWNER_SET_PLAN`, `OWNER_GRANT`, and billing webhooks persist active paid plans (`mahi_ultimate`, `plan_enterprise`), `profile_quota`, `commercial_subscriptions`, and `licenses` in PostgreSQL while VPS SQLite (`mahi_browser.sqlite`) retains stale `plan_free` or historical `EXPIRED` `GOOGLE_OAUTH_TRIAL` rows. Flipping `/v1/account/status` and `/api/v1/auth/me` in `fa5acfa` to prefer `entitlements?.planId` over `centralUser?.planId` downgraded active Business/Ultimate users (`munaffyt`, `plan_enterprise` cohort) to `FREE`, and stale SQLite `EXPIRED` trial `expiresAt` values also invalidated `hasValidAccountSubscription()` on Desktop v1.5.2.
+- **Decisions**:
+  - **Shared PG Entitlement Resolver (`07_BACKEND/commercial/pg-entitlement-resolver.ts`)**: Query active non-expired PG `commercial_subscriptions` and `licenses` directly and prioritize PG over stale SQLite in `/v1/account/status`, `/api/v1/auth/me`, and `reconcileUserPlanOnLogin`, while still reverting unbacked expired `professional_50` trials (`isCentralUserExpiredTrialWithoutPaidPg` using `trialExpiresAt`/`trialUsed` added to `AuthUser`) cleanly to Free (`15`/`20`).
+  - **Expiry Isolation & Desktop v1.5.2 Plan Aliases (`client-entitlement-routes.ts`, `auth-session-profile-routes.ts`, `08_SECURITY/`, `01_UI/`)**: Never propagate stale `EXPIRED` SQLite trial timestamps onto paid accounts (use PG subscription/license expiry or `null` for LIFETIME), preserve active SQLite trial `maxProfiles` when PG `centralUser` is still in trial-only mode, normalize `plan_enterprise`/`plan_business` to `enterprise`/`business` on `/v1/account/status` for shipped Desktop v1.5.2 compatibility while keeping PG `profile_quota` (`2500`/`1000000`), and guard `evaluateUserEntitlements` against mutating SQLite `plan_id` when `isPostgresConfigured()` is true.
+
 ## 2026-11-29 - Policy-Safe Trustpilot Review & Reward System (`review_reward_claims`)
 
 - **Decisions**:

@@ -38,6 +38,7 @@ import { resolveCommercialPlan } from '../payment-service.js';
 import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
 import {
   fetchActivePgEntitlementAsync,
+  getEntitlementPlanRank,
   isCentralUserExpiredTrialWithoutPaidPg,
 } from '../pg-entitlement-resolver.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
@@ -167,7 +168,8 @@ export async function handleAuthSessionAndProfileRoutes(
       ? (pgAuthIsPaid ? pgAuthPlan : pgEntitlement.authoritativePlanId) || null
       : null;
 
-    const effectivePlanId = pgPaidPlan || entitlements?.planId || commUser?.planId || centralUser?.planId || 'plan_free';
+    const sqlitePlanOrFree = expiredTrialNoPaidPg ? 'plan_free' : (entitlements?.planId || commUser?.planId || centralUser?.planId || 'plan_free');
+    const effectivePlanId = pgPaidPlan || sqlitePlanOrFree;
     const isFree = effectivePlanId === 'plan_free' || effectivePlanId === 'free';
     const pgPlanSpec = pgPaidPlan ? resolveCommercialPlan(pgPaidPlan) : null;
     const resolvedQuota = isFree
@@ -177,8 +179,14 @@ export async function handleAuthSessionAndProfileRoutes(
         : (entitlements?.maxProfiles || centralUser?.profileQuota || 15);
 
     let effectiveEntitlements = entitlements;
-    const sqlitePlanIsFree = !entitlements?.planId || entitlements.planId === 'free' || entitlements.planId === 'plan_free';
-    if (pgPaidPlan && pgPlanSpec && sqlitePlanIsFree) {
+    const entitlementsNeedPgSync = Boolean(
+      pgPaidPlan &&
+      pgPlanSpec &&
+      (entitlements?.planId !== pgPlanSpec.id ||
+        (entitlements?.maxProfiles || 0) < resolvedQuota ||
+        getEntitlementPlanRank(pgPaidPlan) > getEntitlementPlanRank(entitlements?.planId))
+    );
+    if (entitlementsNeedPgSync && pgPlanSpec) {
       const capabilities = resolveCapabilitiesForPlan(pgPlanSpec);
       effectiveEntitlements = {
         ...entitlements,
