@@ -577,4 +577,41 @@ describe('ChainPayments Automated Crypto Gateway & Dynamic DB Pricing', () => {
     ).c;
     expect(after - before).toBe(1);
   });
+
+  it('attaches AbortSignal timeout to ChainPayments requests and returns clean 404 on unknown order probes', async () => {
+    process.env.CHAINPAYMENTS_API_KEY = 'cp_test_key_timeout_check';
+    let capturedInit: RequestInit | undefined;
+    globalThis.fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      capturedInit = init;
+      return new Response(
+        JSON.stringify({
+          id: 'cmx_timeout_check',
+          checkoutUrl: 'https://chainpayments.io/checkout/cmx_timeout_check',
+          status: 'PENDING',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as unknown as typeof fetch;
+
+    const checkoutRes = await invokeRoute(
+      'POST',
+      '/api/v1/billing/checkout',
+      { Authorization: `Bearer ${userAToken}` },
+      {
+        planId: 'starter',
+        billingCycle: 'MONTHLY',
+        provider: 'chainpayments',
+        currency: 'USD',
+      }
+    );
+    expect(checkoutRes.status).toBe(200);
+    expect(capturedInit?.signal).toBeInstanceOf(AbortSignal);
+
+    const probeRes = await invokeRoute(
+      'GET',
+      '/api/v1/billing/status?orderId=missing_orphan_order_123',
+      { Authorization: `Bearer ${userAToken}` }
+    );
+    expect(probeRes.status).toBe(404);
+  });
 });

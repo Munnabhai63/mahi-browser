@@ -20,7 +20,7 @@ import { normalizeBillingCycle } from '../canonical-plan-catalog.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
 import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
-import { evaluateUserEntitlements } from '../commercial-entitlement-service.js';
+import { evaluateUserEntitlementsAsync } from '../commercial-entitlement-service.js';
 import { rejectIfEmergencyFrozen } from '../../services/kill-switch-service.js';
 import { createLogger } from '../../utils/logger.js';
 
@@ -402,7 +402,7 @@ export async function handlePaymentRoutes(
       return true;
     }
     if (pending.status === 'SUCCEEDED') {
-      const existingSub = paymentService.getUserSubscription(auth.userId);
+      const existingSub = await paymentService.getUserSubscriptionAsync(auth.userId);
       sendJSON(res, 200, {
         success: true,
         message: 'Payment already verified and subscription activated.',
@@ -592,7 +592,7 @@ export async function handlePaymentRoutes(
       return true;
     }
     const sub = await paymentService.getUserSubscriptionAsync(auth.userId);
-    const entitlements = evaluateUserEntitlements(auth.userId);
+    const entitlements = await evaluateUserEntitlementsAsync(auth.userId);
     sendJSON(res, 200, {
       success: true,
       subscription: sub,

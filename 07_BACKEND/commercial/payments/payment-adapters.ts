@@ -801,6 +801,7 @@ export class ChainPaymentsAdapter implements PaymentProvider {
         Authorization: `Bearer ${this.apiKey}`,
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!response.ok) {
@@ -856,6 +857,7 @@ export class ChainPaymentsAdapter implements PaymentProvider {
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
       },
+      signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) return null;
     const rawData: unknown = await res.json();

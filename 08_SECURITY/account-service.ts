@@ -764,7 +764,7 @@ export async function signup(
     role: user?.role,
     status: user?.status,
     plan: user?.planId || 'free',
-    profile_quota: user?.profileQuota || 10,
+    profile_quota: user?.profileQuota || 15,
     sync_key: null,
     saved_at: new Date().toISOString()
   });
@@ -821,7 +821,7 @@ export async function login(
     role: user?.role,
     status: user?.status,
     plan: user?.planId || 'free',
-    profile_quota: user?.profileQuota || 10,
+    profile_quota: user?.profileQuota || 15,
     sync_key: null,
     saved_at: new Date().toISOString(),
   });

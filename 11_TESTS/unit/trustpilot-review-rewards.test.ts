@@ -574,6 +574,92 @@ describe('Trustpilot Review & Reward System (E2E Backend, Entitlements, Admin & 
       expect(store.user.profile_quota).toBe(20);
       expect(store.auditLogs).toHaveLength(1);
     });
+
+    it('computes accurate total PG pendingCount even when paginated with limit/offset', async () => {
+      const pendingRows = [
+        {
+          id: 'claim_pg_p1',
+          user_id: 'u_pg_1',
+          platform: 'trustpilot',
+          reviewer_name_or_url: 'Alice Reviewer',
+          reward_type: 'PROFILE_QUOTA_5',
+          reward_amount: 5,
+          status: 'PENDING',
+          reviewed_by_admin_id: null,
+          reviewed_at: null,
+          rejection_reason: null,
+          ip_address: null,
+          created_at: '2026-11-29T10:00:00.000Z',
+          updated_at: '2026-11-29T10:00:00.000Z',
+        },
+        {
+          id: 'claim_pg_p2',
+          user_id: 'u_pg_2',
+          platform: 'trustpilot',
+          reviewer_name_or_url: 'Bob Reviewer',
+          reward_type: 'PROFILE_QUOTA_5',
+          reward_amount: 5,
+          status: 'PENDING',
+          reviewed_by_admin_id: null,
+          reviewed_at: null,
+          rejection_reason: null,
+          ip_address: null,
+          created_at: '2026-11-29T09:00:00.000Z',
+          updated_at: '2026-11-29T09:00:00.000Z',
+        },
+      ];
+
+      const pgPaginatedMock = {
+        $transaction: async <T>(fn: (tx: PgReviewTxClient) => Promise<T>) =>
+          fn({
+            $queryRawUnsafe: async () => [],
+            review_reward_claims: {
+              findUnique: async () => null,
+              findMany: async () => [],
+              create: async (args) => args.data,
+              update: async (args) => ({ ...pendingRows[0], ...args.data }),
+            },
+            auth_users: {
+              findUnique: async () => null,
+              findMany: async () => [],
+              update: async () => undefined,
+            },
+            commercial_subscriptions: {
+              findFirst: async () => null,
+              update: async () => ({ id: 's', expires_at: null }),
+            },
+            licenses: { findFirst: async () => null },
+            commercial_audit_logs: { create: async (args) => args.data },
+          }),
+        review_reward_claims: {
+          findUnique: async () => null,
+          findMany: async (args?: { take?: number; skip?: number }) => {
+            if (typeof args?.take === 'number') {
+              const start = args.skip ?? 0;
+              return pendingRows.slice(start, start + args.take);
+            }
+            return pendingRows;
+          },
+          create: async (args) => args.data,
+          update: async (args) => ({ ...pendingRows[0], ...args.data }),
+        },
+        auth_users: {
+          findUnique: async () => null,
+          findMany: async () => [
+            { id: 'u_pg_1', email: 'alice@example.com', name: 'Alice', plan_id: 'plan_free' },
+            { id: 'u_pg_2', email: 'bob@example.com', name: 'Bob', plan_id: 'plan_free' },
+          ],
+          update: async () => undefined,
+        },
+      };
+
+      const paged = await listReviewClaimsAdmin(
+        { status: 'PENDING', limit: 1, offset: 0 },
+        { pgClientOverride: pgPaginatedMock },
+      );
+      expect(paged.items).toHaveLength(1);
+      expect(paged.pendingCount).toBe(2);
+    });
   });
 
   describe('5. HTTP Endpoints, Admin Controls, CSP & Support Feedback Flow', () => {

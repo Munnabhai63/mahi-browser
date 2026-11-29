@@ -500,6 +500,7 @@ describe('PG-authoritative plan — stale SQLite plan_free regression', () => {
 
     expect(statusRes.statusCode).toBe(200);
     expect(statusRes.body?.plan).toBe('enterprise');
+    expect(statusRes.body?.profile_limit).toBe(2500);
     expect(statusRes.body?.sync_allowed).toBe(true);
     expect(statusRes.body?.expires_at).toBeNull();
   });
@@ -564,5 +565,126 @@ describe('PG-authoritative plan — stale SQLite plan_free regression', () => {
     expect(meUser?.profileQuota).toBe(1000000);
     expect(meEnt?.maxProfiles).toBe(1000000);
     expect(meEnt?.capabilities?.['workspace.team']).toBe(true);
+  });
+
+  // ── Scenario 10: /api/v1/entitlements/check & /api/v1/billing/subscription honor PG over SQLite ──
+  it('returns PG-authoritative mahi_ultimate across /api/v1/entitlements/check and /api/v1/billing/subscription', async () => {
+    const reg = registerUser({
+      email: `pg_billing_ent_check_${Date.now()}@example.com`,
+      password: 'StrongPassword123!',
+      name: 'PG Billing Check User',
+    });
+    expect(reg.success).toBe(true);
+    const userId = reg.user!.id;
+
+    const repoMod = await import('../../06_DATABASE/central-repository.js');
+    vi.spyOn(repoMod, 'isPostgresConfigured').mockReturnValue(true);
+    const prismaMod = await import('../../06_DATABASE/prisma-client.js');
+    vi.spyOn(prismaMod, 'isPostgresConfigured').mockReturnValue(true);
+
+    const futureSubExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const pgSub = {
+      id: 'sub_pg_billing_check',
+      user_id: userId,
+      plan_id: 'mahi_ultimate',
+      status: 'ACTIVE',
+      billing_cycle: 'ANNUAL',
+      starts_at: new Date().toISOString(),
+      expires_at: futureSubExpiry,
+      payment_provider: 'chainpayments',
+    };
+    setPrismaClientForTest({
+      commercial_subscriptions: {
+        findMany: vi.fn().mockResolvedValue([pgSub]),
+        findFirst: vi.fn().mockResolvedValue(pgSub),
+      },
+      licenses: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never);
+
+    const centralRepo = await import('../../05_AUTH/central/auth-sessions.js');
+    vi.spyOn(centralRepo, 'getCentralUserByIdAsync').mockResolvedValue({
+      id: userId,
+      email: reg.user!.email,
+      name: 'PG Billing Check User',
+      planId: 'mahi_ultimate',
+      profileQuota: 1000000,
+      status: 'ACTIVE',
+      emailVerified: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    } as Awaited<ReturnType<typeof centralRepo.getCentralUserByIdAsync>>);
+
+    const token = signToken({ userId, email: reg.user!.email, role: 'USER', plan: 'mahi_ultimate' });
+
+    const entRes = await callGatewayRoute(port, '/api/v1/entitlements/check?deviceId=dev_pg_test', token);
+    expect(entRes.statusCode).toBe(200);
+    const entData = entRes.body?.data as { planId?: string; maxProfiles?: number; capabilities?: Record<string, boolean> };
+    expect(entData?.planId).toBe('mahi_ultimate');
+    expect(entData?.maxProfiles).toBe(1000000);
+    expect(entData?.capabilities?.['workspace.team']).toBe(true);
+
+    const subRes = await callGatewayRoute(port, '/api/v1/billing/subscription', token);
+    expect(subRes.statusCode).toBe(200);
+    const subObj = subRes.body?.subscription as { planId?: string; maxProfiles?: number } | null;
+    const subEnt = subRes.body?.entitlements as { planId?: string; maxProfiles?: number };
+    expect(subObj?.planId).toBe('mahi_ultimate');
+    expect(subEnt?.planId).toBe('mahi_ultimate');
+    expect(subEnt?.maxProfiles).toBe(1000000);
+  });
+
+  // ── Scenario 11: cloud-profile-access treats PG plan_free (+5 bonus = 20) as Free, not Paid ──
+  it('treats PG plan_free with profile_quota=20 as FREE in getUserSyncUsageAsync without misclassifying as paid', async () => {
+    const reg = registerUser({
+      email: `pg_plan_free_cloud_quota_${Date.now()}@example.com`,
+      password: 'StrongPassword123!',
+      name: 'PG Plan Free Quota',
+    });
+    expect(reg.success).toBe(true);
+    const userId = reg.user!.id;
+
+    // Seed expired SQLite trial (50 profiles) that must NOT override PG plan_free (20 review-bonus quota)
+    const pastTrialExpiry = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    const db = getDatabase();
+    db.prepare("UPDATE auth_users SET plan_id = 'professional_50', profile_quota = 50, trial_used = 1, trial_expires_at = ? WHERE id = ?")
+      .run(pastTrialExpiry, userId);
+    db.prepare(`
+      INSERT INTO commercial_subscriptions (id, user_id, plan_id, status, billing_cycle, starts_at, expires_at, payment_provider, created_at)
+      VALUES (?, ?, 'professional_50', 'EXPIRED', 'TRIAL', ?, ?, 'DIRECT_TRIAL', ?)
+    `).run(`sub_exp_cloud_free_${Date.now()}`, userId, pastTrialExpiry, pastTrialExpiry, pastTrialExpiry);
+
+    const repoMod = await import('../../06_DATABASE/central-repository.js');
+    vi.spyOn(repoMod, 'isPostgresConfigured').mockReturnValue(true);
+    const prismaMod = await import('../../06_DATABASE/prisma-client.js');
+    vi.spyOn(prismaMod, 'isPostgresConfigured').mockReturnValue(true);
+    setPrismaClientForTest({
+      commercial_subscriptions: { findMany: vi.fn().mockResolvedValue([]) },
+      licenses: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never);
+    const centralRepo = await import('../../05_AUTH/central/auth-sessions.js');
+    vi.spyOn(centralRepo, 'getCentralUserByIdAsync').mockResolvedValue({
+      id: userId,
+      email: reg.user!.email,
+      name: 'PG Plan Free Quota',
+      planId: 'plan_free',
+      profileQuota: 20,
+      status: 'ACTIVE',
+      emailVerified: true,
+      createdAt: pastTrialExpiry,
+      updatedAt: pastTrialExpiry,
+    } as Awaited<ReturnType<typeof centralRepo.getCentralUserByIdAsync>>);
+    vi.spyOn(repoMod, 'getCentralRepository').mockReturnValue({
+      listCloudProfiles: vi.fn().mockResolvedValue([]),
+      findAuthUserById: vi.fn().mockResolvedValue({
+        id: userId,
+        email: reg.user!.email,
+        plan_id: 'plan_free',
+        profile_quota: 20,
+        status: 'ACTIVE',
+      }),
+    } as never);
+
+    const { getUserSyncUsageAsync } = await import('../../07_BACKEND/services/cloud-profile/cloud-profile-access.js');
+    const usage = await getUserSyncUsageAsync(userId);
+    expect(usage.max_profiles).toBe(20);
   });
 });

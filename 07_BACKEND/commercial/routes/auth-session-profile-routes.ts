@@ -25,22 +25,12 @@ import {
   listUserSessionsAsync,
   revokeUserSessionAsync,
   revokeAllUserSessionsAsync,
-  getCentralUserByIdAsync,
 } from '../../../05_AUTH/central-auth-service.js';
-import { getUserById } from '../commercial-auth-service.js';
 import {
-  evaluateUserEntitlements,
   activateUserTrial,
   getUserTrialStatus,
-  resolveCapabilitiesForPlan,
+  resolveAuthoritativeEntitlementsAsync,
 } from '../commercial-entitlement-service.js';
-import { resolveCommercialPlan } from '../payment-service.js';
-import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
-import {
-  fetchActivePgEntitlementAsync,
-  getEntitlementPlanRank,
-  isCentralUserExpiredTrialWithoutPaidPg,
-} from '../pg-entitlement-resolver.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
 import { recordFunnelEvent } from '../funnel-service.js';
 import { createLogger } from '../../utils/logger.js';
@@ -147,56 +137,11 @@ export async function handleAuthSessionAndProfileRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized. Valid Bearer token required.' });
       return true;
     }
-    const entitlements = evaluateUserEntitlements(auth.userId);
-    const trialStatus = getUserTrialStatus(auth.userId);
-    const centralUser = await getCentralUserByIdAsync(auth.userId);
-    const commUser = getUserById(auth.userId);
+    const resolved = await resolveAuthoritativeEntitlementsAsync(auth.userId);
+    const { centralUser, commUser, trialStatus, effectivePlanId, resolvedQuota } = resolved;
     if (!centralUser && !commUser) {
       sendJSON(res, 404, { success: false, error: 'User not found.' });
       return true;
-    }
-    const pgEntitlement = await fetchActivePgEntitlementAsync(auth.userId);
-    const expiredTrialNoPaidPg = isCentralUserExpiredTrialWithoutPaidPg(centralUser, pgEntitlement, entitlements);
-    const pgAuthPlan = centralUser?.planId;
-    const pgAuthIsPaid = Boolean(pgAuthPlan && pgAuthPlan !== 'plan_free' && pgAuthPlan !== 'free');
-    const isTrialWithUnbumpedQuota = Boolean(
-      (trialStatus.isTrialActive || entitlements?.isTrialActive) &&
-      !pgEntitlement.hasAuthoritativePaid &&
-      (pgAuthPlan === 'professional_50' || pgAuthPlan === 'trial_50' || pgAuthPlan === 'trial')
-    );
-    const pgPaidPlan = !expiredTrialNoPaidPg && !isTrialWithUnbumpedQuota
-      ? (pgAuthIsPaid ? pgAuthPlan : pgEntitlement.authoritativePlanId) || null
-      : null;
-
-    const sqlitePlanOrFree = expiredTrialNoPaidPg ? 'plan_free' : (entitlements?.planId || commUser?.planId || centralUser?.planId || 'plan_free');
-    const effectivePlanId = pgPaidPlan || sqlitePlanOrFree;
-    const isFree = effectivePlanId === 'plan_free' || effectivePlanId === 'free';
-    const pgPlanSpec = pgPaidPlan ? resolveCommercialPlan(pgPaidPlan) : null;
-    const resolvedQuota = isFree
-      ? Math.max(15, entitlements?.maxProfiles || 15, isPostgresConfigured() && !expiredTrialNoPaidPg ? (centralUser?.profileQuota || 0) : 0)
-      : pgPaidPlan
-        ? (centralUser?.profileQuota || pgPlanSpec?.limits?.maxProfiles || entitlements?.maxProfiles || 15)
-        : (entitlements?.maxProfiles || centralUser?.profileQuota || 15);
-
-    let effectiveEntitlements = entitlements;
-    const entitlementsNeedPgSync = Boolean(
-      pgPaidPlan &&
-      pgPlanSpec &&
-      (entitlements?.planId !== pgPlanSpec.id ||
-        (entitlements?.maxProfiles || 0) < resolvedQuota ||
-        getEntitlementPlanRank(pgPaidPlan) > getEntitlementPlanRank(entitlements?.planId))
-    );
-    if (entitlementsNeedPgSync && pgPlanSpec) {
-      const capabilities = resolveCapabilitiesForPlan(pgPlanSpec);
-      effectiveEntitlements = {
-        ...entitlements,
-        planId: pgPlanSpec.id,
-        maxProfiles: resolvedQuota,
-        plan: pgPlanSpec,
-        limits: { ...pgPlanSpec.limits, maxProfiles: resolvedQuota },
-        capabilities,
-        features: { ...capabilities },
-      };
     }
 
     const user = {
@@ -210,7 +155,7 @@ export async function handleAuthSessionAndProfileRoutes(
       planId: effectivePlanId,
       profileQuota: resolvedQuota,
     };
-    sendJSON(res, 200, { success: true, user, trialStatus, entitlements: effectiveEntitlements });
+    sendJSON(res, 200, { success: true, user, trialStatus, entitlements: resolved.entitlements });
     return true;
   }
 

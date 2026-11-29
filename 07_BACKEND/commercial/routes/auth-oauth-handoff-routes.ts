@@ -40,7 +40,7 @@ import {
   type GoogleClaims,
   type OAuthStateRecord,
 } from '../google-oauth-service.js';
-import { evaluateUserEntitlements, getUserTrialStatus } from '../commercial-entitlement-service.js';
+import { evaluateUserEntitlementsAsync, getUserTrialStatus } from '../commercial-entitlement-service.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
 import { isPostgresConfigured, getCentralRepository } from '../../../06_DATABASE/central-repository.js';
 import type { WebHandoffUserPayload } from '../../../06_DATABASE/central-repository-types.js';
@@ -629,7 +629,7 @@ export async function handleAuthOAuthAndHandoffRoutes(
       return true;
     }
 
-    const entitlements = evaluateUserEntitlements(authResult.user.id);
+    const entitlements = await evaluateUserEntitlementsAsync(authResult.user.id);
     const trialStatus = getUserTrialStatus(authResult.user.id);
 
     if (authResult.token) {

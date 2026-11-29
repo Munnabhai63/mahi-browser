@@ -27,7 +27,7 @@ import {
   getCentralUserByEmail,
 } from '../../../05_AUTH/central-auth-service.js';
 import { registerUser, loginUser, getUserById } from '../commercial-auth-service.js';
-import { evaluateUserEntitlements, getUserTrialStatus } from '../commercial-entitlement-service.js';
+import { evaluateUserEntitlementsAsync, getUserTrialStatus } from '../commercial-entitlement-service.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import { isPostgresConfigured, getCentralRepository } from '../../../06_DATABASE/central-repository.js';
@@ -259,7 +259,7 @@ export async function handleAuthCredentialRoutes(
 
     const registeredUserId = registeredUser?.id || result.user?.id;
     const trialStatus = registeredUserId ? getUserTrialStatus(registeredUserId) : { isTrialActive: isTrial, daysRemaining: isTrial ? 7 : 0, isEligibleForTrial: !isTrial };
-    const entitlements = registeredUserId ? evaluateUserEntitlements(registeredUserId) : null;
+    const entitlements = registeredUserId ? await evaluateUserEntitlementsAsync(registeredUserId) : null;
 
     const authCookieToken = result.tokens?.accessToken || token;
     if (authCookieToken) {
@@ -360,7 +360,7 @@ export async function handleAuthCredentialRoutes(
       }
       const commUser = getUserById(centralRes.user.id);
       const isTrial = Boolean(commUser?.trialExpiresAt && new Date(commUser.trialExpiresAt).getTime() > Date.now());
-      const entitlements = evaluateUserEntitlements(centralRes.user.id, body.deviceId, body.deviceName);
+      const entitlements = await evaluateUserEntitlementsAsync(centralRes.user.id, body.deviceId, body.deviceName);
       appendSetCookies(
         res,
         buildWebAuthCookies({
@@ -400,7 +400,7 @@ export async function handleAuthCredentialRoutes(
         } catch (err) {
           log.error('[Login] Reconcile error:', err);
         }
-        const entitlements = evaluateUserEntitlements(legacyResult.user.id, body.deviceId, body.deviceName);
+        const entitlements = await evaluateUserEntitlementsAsync(legacyResult.user.id, body.deviceId, body.deviceName);
         if (legacyResult.token) {
           appendSetCookies(
             res,

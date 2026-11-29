@@ -2,14 +2,16 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import type { PlanTier } from './pricing-data';
 import { getPricingFaqs } from './pricing-data';
 
 interface PricingFaqProps {
   upiId: string;
+  plans?: PlanTier[];
   onDownloadClick: (source: string) => void;
 }
 
-export function PricingFaq({ upiId, onDownloadClick }: PricingFaqProps) {
+export function PricingFaq({ upiId, plans, onDownloadClick }: PricingFaqProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   return (
@@ -46,7 +48,7 @@ export function PricingFaq({ upiId, onDownloadClick }: PricingFaqProps) {
 
           {/* Right Accordion Column */}
           <div className="lg:col-span-7 divide-y divide-[#e6e3e3] border-y border-[#e6e3e3]">
-            {getPricingFaqs(upiId).map((faq, idx) => {
+            {getPricingFaqs(upiId, plans).map((faq, idx) => {
               const isOpen = openFaq === idx;
               return (
                 <div key={faq.question} className="py-4">

@@ -135,7 +135,8 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
                     )}
                   </div>
                   <div className="text-[11px] text-slate-400 mt-0.5">
-                    {p.profiles >= 100000 ? 'Unlimited Profiles' : `${p.profiles} Profiles`} • {p.rateSubtext}
+                    {p.profiles >= 100000 ? 'Unlimited Profiles' : `${p.profiles} Profiles`} •{' '}
+                    {paymentMethod === 'crypto' ? p.rateSubtextUsd : p.rateSubtext}
                   </div>
                 </div>
                 <div className="shrink-0 text-right">

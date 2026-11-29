@@ -15,7 +15,11 @@ import {
   submitReviewClaim,
 } from '../review-reward-service.js';
 import { getCentralUserByIdAsync, verifyAccessToken, type AuthUser } from '../../../05_AUTH/central-auth-service.js';
-import { evaluateUserEntitlements, activateCommercialLicenseForUser } from '../commercial-entitlement-service.js';
+import {
+  evaluateUserEntitlements,
+  evaluateUserEntitlementsAsync,
+  activateCommercialLicenseForUser,
+} from '../commercial-entitlement-service.js';
 import { createDemoRequest } from '../demo-service.js';
 import { recordFunnelEvent } from '../funnel-service.js';
 import { getUserDevices, revokeCommercialDevice, registerOrUpdateDevice } from '../commercial-device-service.js';
@@ -124,7 +128,9 @@ export async function handleClientEntitlementRoutes(
       profile_limit = 0;
     } else if (plan !== 'free') {
       if (pgPaidPlan) {
-        profile_limit = centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || 100;
+        profile_limit = pgAuthIsPaid
+          ? centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || 100
+          : targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || centralUser?.profileQuota || 100;
       } else {
         profile_limit = entitlements?.maxProfiles || centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || 50;
       }
@@ -312,7 +318,7 @@ export async function handleClientEntitlementRoutes(
     const deviceId = parsedUrl.searchParams.get('deviceId') || undefined;
     const deviceName = parsedUrl.searchParams.get('deviceName') || undefined;
     const legacyDeviceId = parsedUrl.searchParams.get('legacyDeviceId') || undefined;
-    const entitlements = evaluateUserEntitlements(auth.userId, deviceId, deviceName, legacyDeviceId);
+    const entitlements = await evaluateUserEntitlementsAsync(auth.userId, deviceId, deviceName, legacyDeviceId);
     sendJSON(res, 200, { success: true, data: entitlements });
     return true;
   }

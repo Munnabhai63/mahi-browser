@@ -180,6 +180,19 @@ export function cancelSubscriptionImpl(userId: string): boolean {
   return res.changes > 0;
 }
 
+export async function cancelSubscriptionAsyncImpl(userId: string): Promise<boolean> {
+  const sqliteCancelled = cancelSubscriptionImpl(userId);
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (prisma?.commercial_subscriptions && typeof prisma.commercial_subscriptions.updateMany === 'function') {
+    const res = await prisma.commercial_subscriptions.updateMany({
+      where: { user_id: userId, status: 'ACTIVE' },
+      data: { status: 'CANCELLED', updated_at: new Date().toISOString() },
+    });
+    return sqliteCancelled || res.count > 0;
+  }
+  return sqliteCancelled;
+}
+
 function mapPaymentRow(r: CommercialPaymentRow): PaymentRecordSummary {
   let metadata: Record<string, unknown> = {};
   try {

@@ -243,22 +243,14 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     // CRITICAL: startProfile and stopProfile must go through REST API
     // so the main process actually spawns/kills the browser
     startProfile: async (id) => {
-      console.log('[Fallback] startProfile called for:', id);
-      const r = await apiPost(`/profiles/${id}/start`);
-      console.log('[Fallback] startProfile result:', r);
-      return r;
+      return await apiPost(`/profiles/${id}/start`);
     },
     stopProfile: async (id) => {
-      console.log('[Fallback] stopProfile called for:', id);
-      const r = await apiPost(`/profiles/${id}/stop`);
-      console.log('[Fallback] stopProfile result:', r);
-      return r;
+      return await apiPost(`/profiles/${id}/stop`);
     },
 
     quickSwitchProfile: async (number) => {
-      console.log('[Fallback] quickSwitchProfile called for number:', number);
-      const r = await apiPost('/profiles/quick-switch', { number });
-      return r;
+      return await apiPost('/profiles/quick-switch', { number });
     },
     getProfileStats: async (id) => {
       try {

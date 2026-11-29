@@ -1,5 +1,8 @@
 import { getDatabase } from '../../../06_DATABASE/connection.js';
-import { evaluateUserEntitlements } from '../../commercial/commercial-entitlement-service.js';
+import {
+  evaluateUserEntitlements,
+  evaluateUserEntitlementsAsync,
+} from '../../commercial/commercial-entitlement-service.js';
 import { type TeamRole, type TeamPermission, ROLE_PERMISSIONS } from '../../../10_CONFIG/shared/types/workspace.js';
 import {
   isPostgresConfigured,
@@ -190,22 +193,26 @@ export async function getUserSyncUsageAsync(userId: string) {
       log.error('[CloudProfileService] Failed to load central user for quota:', errMsg(e));
     }
 
-    const entitlements = evaluateUserEntitlements(userId);
+    const entitlements = await evaluateUserEntitlementsAsync(userId);
     const planLimits = entitlements?.plan?.limits;
+    const normalizedCentralPlan = centralUser?.plan_id ? String(centralUser.plan_id).toLowerCase().trim() : '';
     const hasLocalPaid = Boolean(entitlements?.plan?.tier && entitlements.plan.tier !== 'FREE');
     const hasPgPaid = Boolean(
-      centralUser?.plan_id && centralUser.plan_id !== 'free' && (centralUser.profile_quota || 0) > 1
+      normalizedCentralPlan &&
+        normalizedCentralPlan !== 'free' &&
+        normalizedCentralPlan !== 'plan_free' &&
+        (centralUser?.profile_quota || 0) > 1
     );
     const hasPaidUpgrade = hasLocalPaid || hasPgPaid;
 
     const isFreePlan =
       !hasPaidUpgrade &&
       (entitlements?.plan?.tier === 'FREE' ||
-        centralUser?.plan_id === 'free' ||
+        normalizedCentralPlan === 'free' ||
+        normalizedCentralPlan === 'plan_free' ||
         centralUser?.profile_quota === 1);
 
     const cloudCap = hasLocalPaid ? planLimits?.maxCloudBackupProfiles : undefined;
-    const normalizedCentralPlan = centralUser?.plan_id ? String(centralUser.plan_id).toLowerCase().trim() : '';
     let localMax = 0;
     if (!isFreePlan && planLimits) {
       if (typeof cloudCap === 'number') {

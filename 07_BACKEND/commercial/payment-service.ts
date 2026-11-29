@@ -40,6 +40,7 @@ import {
 } from './payments/manual-payment-handlers.js';
 import {
   type PaymentRecordSummary,
+  cancelSubscriptionAsyncImpl,
   cancelSubscriptionImpl,
   getUserInvoicesAsyncImpl,
   getUserInvoicesImpl,
@@ -194,6 +195,10 @@ export class PaymentService {
 
   public cancelSubscription(userId: string): boolean {
     return cancelSubscriptionImpl(userId);
+  }
+
+  public cancelSubscriptionAsync(userId: string): Promise<boolean> {
+    return cancelSubscriptionAsyncImpl(userId);
   }
 
   public submitManualUpiPayment(params: Parameters<typeof submitManualUpiPaymentImpl>[0]) {

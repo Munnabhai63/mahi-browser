@@ -158,7 +158,12 @@ export const COMPARISON_CATEGORIES = [
   },
 ];
 
-export function getPricingFaqs(upiId: string) {
+export function getPricingFaqs(upiId: string, plans: PlanTier[] = PRICING_PLANS) {
+  const starterPlan = plans.find((p) => p.id === 'starter') ?? PRICING_PLANS[0];
+  const growthPlan = plans.find((p) => p.id === 'growth') ?? PRICING_PLANS[1];
+  const ultimatePlan = plans.find((p) => p.id === 'ultimate') ?? PRICING_PLANS[2];
+  const growthMonthly = Math.round((growthPlan?.priceINR ?? 999) / 6);
+  const ultimateMonthly = Math.round((ultimatePlan?.priceINR ?? 1499) / 12);
   return [
     {
       question: 'How are browser profiles stored and isolated in MAHI Browser?',
@@ -168,7 +173,7 @@ export function getPricingFaqs(upiId: string) {
     {
       question: 'What is the difference between Starter (1M), Growth (6M), and Ultimate (1Y)?',
       answer:
-        'Starter (₹599) includes 25 air-gapped profiles for 1 month. Growth (₹999) provides 6 months of access (effective ₹166/month) with 100 profiles and unlimited proxy slots. Ultimate (₹1,499) provides 1 full year of access (effective ₹125/month) with unlimited offline profiles, 2 device workspaces, and 24/7 dedicated VIP WhatsApp support.',
+        `Starter (₹${(starterPlan?.priceINR ?? 599).toLocaleString('en-IN')}) includes 25 air-gapped profiles for 1 month. Growth (₹${(growthPlan?.priceINR ?? 999).toLocaleString('en-IN')}) provides 6 months of access (effective ₹${growthMonthly.toLocaleString('en-IN')}/month) with 100 profiles and unlimited proxy slots. Ultimate (₹${(ultimatePlan?.priceINR ?? 1499).toLocaleString('en-IN')}) provides 1 full year of access (effective ₹${ultimateMonthly.toLocaleString('en-IN')}/month) with unlimited offline profiles, 2 device workspaces, and 24/7 dedicated VIP WhatsApp support.`,
     },
     {
       question: 'How does 0% fee Indian UPI payment work?',

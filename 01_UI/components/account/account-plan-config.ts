@@ -13,6 +13,7 @@ export interface DesktopPlanOption {
   billingCycle: CanonicalBillingCycle;
   durationLabel: string;
   rateSubtext: string;
+  rateSubtextUsd: string;
   badge?: string;
 }
 
@@ -27,6 +28,7 @@ export const DESKTOP_PLANS: DesktopPlanOption[] = [
     billingCycle: 'MONTHLY',
     durationLabel: '1 Month',
     rateSubtext: '₹599/mo • 25 Proxy Slots',
+    rateSubtextUsd: '$9/mo • 25 Proxy Slots',
   },
   {
     id: 'mahi_growth',
@@ -38,6 +40,7 @@ export const DESKTOP_PLANS: DesktopPlanOption[] = [
     billingCycle: 'SEMI_ANNUAL',
     durationLabel: '6 Months',
     rateSubtext: '₹166/mo (Save 72%) • 25 Cloud Backups',
+    rateSubtextUsd: '$2.50/mo (Save 72%) • 25 Cloud Backups',
     badge: 'Popular',
   },
   {
@@ -50,6 +53,7 @@ export const DESKTOP_PLANS: DesktopPlanOption[] = [
     billingCycle: 'ANNUAL',
     durationLabel: '1 Year',
     rateSubtext: '₹125/mo (Save 79%) • Unlimited Backup & 2 Devices',
+    rateSubtextUsd: '$2/mo (Save 78%) • Unlimited Backup & 2 Devices',
     badge: 'Best Value',
   },
 ];
@@ -109,6 +113,12 @@ export function formatAuthError(err: unknown): string {
   return msg || 'Authentication request failed. Please try again.';
 }
 
+function formatUsdMonthlySubtext(priceUsd: number, months: number, savePct: number, suffix: string): string {
+  const monthlyUsd = months === 1 ? priceUsd : Number((priceUsd / months).toFixed(2));
+  const formatted = Number.isInteger(monthlyUsd) ? String(monthlyUsd) : monthlyUsd.toFixed(2);
+  return `$${formatted}/mo${savePct > 0 ? ` (Save ${savePct}%)` : ''} • ${suffix}`;
+}
+
 export function mergeDynamicPlans(pricingCatalog: AccountPricingCatalog | null): DesktopPlanOption[] {
   if (!pricingCatalog) return DESKTOP_PLANS;
   const remoteRows = [
@@ -121,7 +131,7 @@ export function mergeDynamicPlans(pricingCatalog: AccountPricingCatalog | null):
   const starterMonthlyInr = starterRow
     ? (typeof starterRow.priceInr === 'number' && starterRow.priceInr > 0
         ? starterRow.priceInr
-        : Math.round(((starterRow.annualPricePaise ?? starterRow.monthlyPricePaise ?? 0) / 100)))
+        : Math.round(((starterRow.monthlyPricePaise ?? starterRow.annualPricePaise ?? 0) / 100)))
     : (DESKTOP_PLANS.find((p) => p.id === 'mahi_starter')?.priceInr || 599);
 
   return DESKTOP_PLANS.map((basePlan) => {
@@ -166,6 +176,7 @@ export function mergeDynamicPlans(pricingCatalog: AccountPricingCatalog | null):
       priceInr: remotePriceInr,
       priceUsd: remotePriceUsd,
       rateSubtext: `₹${monthlyEq}/mo${savePct > 0 ? ` (Save ${savePct}%)` : ''} • ${suffix}`,
+      rateSubtextUsd: formatUsdMonthlySubtext(remotePriceUsd, months, savePct, suffix),
     };
   });
 }

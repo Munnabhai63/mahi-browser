@@ -649,11 +649,11 @@ export async function listReviewClaimsAdmin(
         : [];
     const userMap = new Map(users.map((u) => [u.id, u]));
     const items = rows.map((r) => mapClaimRow(r, userMap.get(r.user_id) ?? null));
-    const pendingRows =
-      normalizedStatus === 'PENDING'
-        ? rows
-        : await reviewClaims.findMany({ where: { status: 'PENDING' }, orderBy: { created_at: 'desc' } });
-    return { items, pendingCount: pendingRows.length };
+    const pendingCount =
+      normalizedStatus === 'PENDING' && rows.length < limit && offset === 0
+        ? rows.length
+        : (await reviewClaims.findMany({ where: { status: 'PENDING' }, orderBy: { created_at: 'desc' } })).length;
+    return { items, pendingCount };
   }
 
   const db = getDatabase();

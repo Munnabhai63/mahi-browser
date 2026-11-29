@@ -553,6 +553,7 @@ export default function PricingView() {
 
       <PricingFaq
         upiId={upiId}
+        plans={plans}
         onDownloadClick={(source) => trackFunnel('download_started', { source })}
       />
 

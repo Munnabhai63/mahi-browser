@@ -153,19 +153,19 @@ export async function handleRemoteBillingRoutes(ctx: RemoteRouteContext): Promis
   }
 
   if (route === 'billing/subscription' && method === 'GET') {
-    const sub = paymentService.getUserSubscription(auth.userId);
+    const sub = await paymentService.getUserSubscriptionAsync(auth.userId);
     sendRemoteJSON(req, res, 200, { success: true, data: { subscription: sub } }, requestId, rateLimit);
     return true;
   }
 
   if (route === 'billing/invoices' && method === 'GET') {
-    const invoices = paymentService.getUserInvoices(auth.userId);
+    const invoices = await paymentService.getUserInvoicesAsync(auth.userId);
     sendRemoteJSON(req, res, 200, { success: true, data: { invoices } }, requestId, rateLimit);
     return true;
   }
 
   if (route === 'billing/cancel' && method === 'POST') {
-    const cancelled = paymentService.cancelSubscription(auth.userId);
+    const cancelled = await paymentService.cancelSubscriptionAsync(auth.userId);
     sendRemoteJSON(req, res, 200, { success: true, data: { cancelled } }, requestId, rateLimit);
     return true;
   }
