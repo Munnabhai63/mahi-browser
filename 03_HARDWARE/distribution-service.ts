@@ -203,9 +203,6 @@ export async function fixDesktopShortcuts(): Promise<{ success: boolean; message
       ? unpackedExe
       : (fs.existsSync(legacyUnpackedExe) ? legacyUnpackedExe : path.join(cwd, '12_SCRIPTS', 'start-app.bat'));
 
-    const superAdminBat = path.join(cwd, '12_SCRIPTS', 'Start-Super-Admin.bat');
-    const webAdminBat = path.join(cwd, '12_SCRIPTS', 'Start-Web-Admin.bat');
-
     const psScript = `
 $desktop = [System.Environment]::GetFolderPath('Desktop')
 $WshShell = New-Object -ComObject WScript.Shell
@@ -213,8 +210,6 @@ $created = @()
 $appExe = ${psB64(appExe)}
 $cwdPath = ${psB64(cwd)}
 $iconFile = ${psB64(iconPath)}
-$superBat = ${psB64(superAdminBat)}
-$webBat = ${psB64(webAdminBat)}
 
 # 1. Main App Shortcut
 $appLnk = Join-Path $desktop "MAHI BROWSER.lnk"
@@ -231,11 +226,7 @@ $created += "MAHI BROWSER.lnk"
 # 2. Super Admin Shortcut
 $superLnk = Join-Path $desktop "MAHI Super Admin Console.lnk"
 $s2 = $WshShell.CreateShortcut($superLnk)
-if (Test-Path -LiteralPath $superBat) {
-  $s2.TargetPath = $superBat
-} else {
-  $s2.TargetPath = "http://127.0.0.1:32123/super-admin"
-}
+$s2.TargetPath = "http://127.0.0.1:32123/super-admin"
 $s2.WorkingDirectory = $cwdPath
 $s2.Description = "MAHI BROWSER Secret Super Admin Console"
 if (Test-Path -LiteralPath $iconFile) {
@@ -247,11 +238,7 @@ $created += "MAHI Super Admin Console.lnk"
 # 3. Web Admin Shortcut
 $webLnk = Join-Path $desktop "MAHI Web Admin.lnk"
 $s3 = $WshShell.CreateShortcut($webLnk)
-if (Test-Path -LiteralPath $webBat) {
-  $s3.TargetPath = $webBat
-} else {
-  $s3.TargetPath = "http://127.0.0.1:32123/admin"
-}
+$s3.TargetPath = "http://127.0.0.1:32123/admin"
 $s3.WorkingDirectory = $cwdPath
 $s3.Description = "MAHI BROWSER Enterprise Web Admin Control Center"
 if (Test-Path -LiteralPath $iconFile) {

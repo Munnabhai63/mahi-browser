@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { BRAND } from '../../landing/lib/brand.js';
-import { PUBLIC_PLANS } from '../../landing/lib/plans.js';
+import { PRICING_PLANS } from '../../landing/components/pricing/pricing-data.js';
+import { DEFAULT_COMMERCIAL_PLANS } from '../../07_BACKEND/commercial/commercial-plan-service.js';
 import { getAllDocs, getDocBySlug, getAllBlogPosts, getBlogPostBySlug } from '../../landing/lib/mdx.js';
 import { WebApiClient } from '../../01_UI/web/api/api-client.js';
 
@@ -37,11 +37,11 @@ describe('Phase 5: Next.js 14 Landing, Docs & Blog Portal + Web Cloud Console Pr
       expect(stat.size).toBe(735223);
     });
 
-    it('should preserve Next.js static styles/scripts while retiring stale root legacy HTML and content.json copies', () => {
-      const hasCss = fs.existsSync(path.join(landingDir, 'public', 'assets', 'css', 'styles.css')) || fs.existsSync(path.join(landingDir, 'assets', 'css', 'styles.css'));
-      const hasJs = fs.existsSync(path.join(landingDir, 'public', 'assets', 'js', 'main.js')) || fs.existsSync(path.join(landingDir, 'assets', 'js', 'main.js'));
-      expect(hasCss).toBe(true);
-      expect(hasJs).toBe(true);
+    it('should preserve active Next.js global styles & Framer homepage CSS while retiring stale root legacy HTML and content.json copies', () => {
+      const hasGlobalsCss = fs.existsSync(path.join(landingDir, 'app', 'globals.css'));
+      const hasFramerCss = fs.existsSync(path.join(landingDir, 'public', 'assets', 'css', 'framer-theme.css'));
+      expect(hasGlobalsCss).toBe(true);
+      expect(hasFramerCss).toBe(true);
       expect(fs.existsSync(path.join(landingDir, 'content.json'))).toBe(false);
       expect(fs.existsSync(path.join(landingDir, 'index.html'))).toBe(false);
       expect(fs.existsSync(path.join(landingDir, 'download.html'))).toBe(false);
@@ -51,27 +51,26 @@ describe('Phase 5: Next.js 14 Landing, Docs & Blog Portal + Web Cloud Console Pr
   });
 
   describe('2. Pricing Catalog Coherence', () => {
-    it('should define canonical personal and business tiers with 15 free starter profiles', () => {
-      const freePlan = PUBLIC_PLANS.find((p) => p.id === 'free');
+    it('should define canonical free baseline and live Starter / Growth / Ultimate tiers', () => {
+      const freePlan = DEFAULT_COMMERCIAL_PLANS.find((p) => p.id === 'plan_free');
       expect(freePlan).toBeDefined();
-      expect(freePlan?.profileLimit).toBe(15);
-      expect(freePlan?.monthlyPrice.INR).toBe(0);
-      expect(freePlan?.monthlyPrice.USD).toBe(0);
+      expect(freePlan?.limits.maxProfiles).toBe(15);
+      expect(freePlan?.priceMonthly).toBe(0);
 
-      const pro100 = PUBLIC_PLANS.find((p) => p.id === 'professional_100');
-      expect(pro100).toBeDefined();
-      expect(pro100?.profileLimit).toBe(100);
-      expect(pro100?.monthlyPrice.INR).toBe(5999);
-      expect(pro100?.annualPrice.INR).toBe(2999);
+      const starter = PRICING_PLANS.find((p) => p.id === 'starter');
+      expect(starter).toBeDefined();
+      expect(starter?.priceINR).toBe(599);
+      expect(starter?.priceUSD).toBe(9);
 
-      const team200 = PUBLIC_PLANS.find((p) => p.id === 'business_scale');
-      expect(team200).toBeDefined();
-      expect(team200?.profileLimit).toBe(200);
-      expect(team200?.seatLimit).toBe(20);
+      const growth = PRICING_PLANS.find((p) => p.id === 'growth');
+      expect(growth).toBeDefined();
+      expect(growth?.priceINR).toBe(999);
+      expect(growth?.priceUSD).toBe(15);
 
-      const enterprise = PUBLIC_PLANS.find((p) => p.id === 'enterprise_custom');
-      expect(enterprise).toBeDefined();
-      expect(enterprise?.profileLimit).toBe(500);
+      const ultimate = PRICING_PLANS.find((p) => p.id === 'ultimate');
+      expect(ultimate).toBeDefined();
+      expect(ultimate?.priceINR).toBe(1499);
+      expect(ultimate?.priceUSD).toBe(24);
     });
   });
 
@@ -215,18 +214,13 @@ describe('Phase 5: Next.js 14 Landing, Docs & Blog Portal + Web Cloud Console Pr
     });
   });
 
-  describe('5. Electron Packaging ExtraResources Filter Safeguards', () => {
-    it('should protect desktop installers by excluding node_modules and .next from landing', () => {
+  describe('5. Electron Packaging ExtraResources Bloat Prevention', () => {
+    it('should omit the landing portal folder from desktop extraResources', () => {
       const electronBuilderPath = path.join(rootDir, 'electron-builder.json');
       const config = JSON.parse(fs.readFileSync(electronBuilderPath, 'utf8'));
       const landingResource = config.extraResources.find((r: any) => r.from === 'landing');
 
-      expect(landingResource).toBeDefined();
-      expect(Array.isArray(landingResource.filter)).toBe(true);
-      expect(landingResource.filter).toContain('!node_modules/**');
-      expect(landingResource.filter).toContain('!.next/**');
-      expect(landingResource.filter).toContain('!out/**');
-      expect(landingResource.filter).toContain('!public/**');
+      expect(landingResource).toBeUndefined();
     });
   });
 

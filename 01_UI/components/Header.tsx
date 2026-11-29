@@ -42,7 +42,6 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
     import: { title: 'Import Profile', subtitle: 'Restore profile from encrypted .mahi-profile archive' },
     export: { title: 'Export Profile', subtitle: 'Create secure encrypted .mahi-profile backup' },
     settings: { title: 'Application Settings', subtitle: 'Configure general, security, and performance rules' },
-    license: { title: 'MAHI Pro Licensing', subtitle: 'Manage software activation, license keys, and connected devices' },
     logs: { title: 'Activity Logs', subtitle: 'Real-time security and operational audit trail' },
     help: { title: 'Help & Documentation', subtitle: 'Guides, diagnostics, shortcuts, and limits' },
   };

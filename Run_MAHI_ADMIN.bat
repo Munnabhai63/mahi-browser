@@ -1,3 +1,2 @@
 @echo off
-cd /d "%~dp0"
-call "12_SCRIPTS\Start-Super-Admin.bat"
+start http://127.0.0.1:32123/super-admin

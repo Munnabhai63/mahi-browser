@@ -36,7 +36,7 @@ if exist "release\MAHI-Browser-Portable-%APP_VER%.exe" (
 
 echo.
 echo Step 4: Updating Desktop Shortcuts...
-call "%~dp0Fix-Desktop-Shortcuts.bat"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0create-desktop-shortcut.ps1"
 
 echo.
 echo ===================================================

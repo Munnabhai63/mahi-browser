@@ -2,7 +2,7 @@
  * MAHI BROWSER — Landing Page & Release Assets Version Synchronization
  *
  * Synchronizes landing/package.json, landing/lib/brand.ts,
- * landing/public/assets/js/main.js, and brand-assets.json
+ * and brand-assets.json
  * with package.json version as single source of truth.
  */
 
@@ -48,22 +48,6 @@ if (fs.existsSync(brandTsPath)) {
   const prev = fs.readFileSync(brandTsPath, 'utf8');
   const next = prev.replace(/version:\s*'[^']+'/g, `version: '${version}'`);
   writeIfChanged(brandTsPath, next, `v${version}`);
-}
-
-// 4. landing/assets/js/main.js and landing/public/assets/js/main.js
-const mainJsPaths = [
-  path.join(rootDir, 'landing', 'assets', 'js', 'main.js'),
-  path.join(rootDir, 'landing', 'public', 'assets', 'js', 'main.js'),
-];
-for (const mainJsPath of mainJsPaths) {
-  if (fs.existsSync(mainJsPath)) {
-    const prev = fs.readFileSync(mainJsPath, 'utf8');
-    const next = prev.replace(
-      /MAHI-Browser-Setup-[0-9]+\.[0-9]+\.[0-9]+\.exe \(v[0-9]+\.[0-9]+\.[0-9]+\)/g,
-      `MAHI-Browser-Setup-${version}.exe (v${version})`
-    );
-    writeIfChanged(mainJsPath, next, `v${version}`);
-  }
 }
 
 console.log('[SYNC_LANDING] Complete.');

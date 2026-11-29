@@ -64,16 +64,16 @@ describe('Step 7: Packaged Desktop App Hardening & Writable Paths', () => {
     }
   });
 
-  it('electron-builder.json includes landing and retains electron-updater', () => {
+  it('electron-builder.json omits bloated landing resource and retains electron-updater', () => {
     const builderJsonPath = path.resolve(process.cwd(), 'electron-builder.json');
     expect(fs.existsSync(builderJsonPath)).toBe(true);
     const builderConfig = JSON.parse(fs.readFileSync(builderJsonPath, 'utf8'));
 
-    // Check extraResources includes landing and bundled ADB platform-tools
+    // Desktop installer should not bundle the Next.js landing website
     const hasLanding = builderConfig.extraResources.some(
       (r: any) => (r.from === 'landing' && r.to === 'landing')
     );
-    expect(hasLanding).toBe(true);
+    expect(hasLanding).toBe(false);
 
     const hasPlatformTools = builderConfig.extraResources.some(
       (r: any) => (r.from === '.mahi_data/platform-tools' && r.to === 'platform-tools')

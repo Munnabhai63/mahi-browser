@@ -160,7 +160,6 @@ export default function RootLayout({
         <Navbar />
         <main className="flex-1 w-full">{children}</main>
         <Footer />
-        {/* ChatWidget disabled on landing pages */}
       </body>
     </html>
   );

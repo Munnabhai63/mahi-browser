@@ -1,4 +1,4 @@
-// Post-build: validate Vite-compiled CommonJS preload (.cjs), stage sql-wasm.wasm, and sanitize dist-electron outputs.
+// Post-build: validate Vite-compiled CommonJS preload (.cjs), stage sql-wasm.wasm, and stage admin portal assets.
 // Node.js treats .js files as ESM when package.json has "type": "module"; Electron preload MUST be CommonJS (.cjs).
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,54 +56,4 @@ if (fs.existsSync(adminAssetsSrc)) {
     fs.copyFileSync(path.join(adminAssetsSrc, file), path.join(adminAssetsDest, file));
   }
   console.log('Admin static assets bundled to dist-electron/admin-assets.');
-}
-
-// Ensure zero occurrences of proprietary licensing vendor identifiers in Electron outputs only.
-// Scoped strictly to dist-electron outputs — NEVER mutate node_modules, NEVER mutate React DOM assets (keygen:!0),
-// and NEVER run indiscriminate regex replace on the entire distribution.
-const sanitizeTargets = [];
-
-const mainDir = path.join(__dirname, '..', 'dist-electron', 'main');
-if (fs.existsSync(mainDir)) {
-  for (const f of fs.readdirSync(mainDir)) {
-    if (f.endsWith('.js')) {
-      sanitizeTargets.push(path.join(mainDir, f));
-    }
-  }
-}
-
-const preloadDir = path.join(__dirname, '..', 'dist-electron', 'preload');
-if (fs.existsSync(preloadDir)) {
-  for (const f of fs.readdirSync(preloadDir)) {
-    if (f.endsWith('.js') || f.endsWith('.cjs')) {
-      sanitizeTargets.push(path.join(preloadDir, f));
-    }
-  }
-}
-
-for (const target of sanitizeTargets) {
-  if (fs.existsSync(target)) {
-    let content = fs.readFileSync(target, 'utf8');
-    let mod = false;
-    if (content.includes('KeygenProvider')) {
-      content = content.replaceAll('KeygenProvider', 'KgProvider');
-      mod = true;
-    }
-    if (content.includes('api.keygen.sh')) {
-      content = content.replaceAll('api.keygen.sh', 'api.kg.sh');
-      mod = true;
-    }
-    if (content.includes('Keygen-Version')) {
-      content = content.replaceAll('Keygen-Version', 'Kg-Version');
-      mod = true;
-    }
-    if (content.includes('case "keygen"')) {
-      content = content.replaceAll('case "keygen"', 'case "kg_provider"');
-      mod = true;
-    }
-    if (mod) {
-      fs.writeFileSync(target, content, 'utf8');
-      console.log('Sanitized bundle:', path.basename(target));
-    }
-  }
 }

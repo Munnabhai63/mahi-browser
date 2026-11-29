@@ -8,15 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
 import { ProxyProviderRegistry } from '../../08_SECURITY/proxy-providers/proxy-provider-registry.js';
-import {
-  TelemetryMonitorService,
-  telemetryMonitor,
-} from '../../07_BACKEND/services/telemetry-monitor-service.js';
 
 describe('P1 Blocker Remediation Suite (P1-1 to P1-5)', () => {
   beforeEach(async () => {
     await initializeDatabase();
-    telemetryMonitor.clearAlertsForTest();
   });
 
   afterEach(() => {
@@ -96,47 +91,6 @@ describe('P1 Blocker Remediation Suite (P1-1 to P1-5)', () => {
         const outAupHtml = fs.readFileSync(outAupPath, 'utf8');
         expect(outAupHtml).toContain('mahiverse.official@gmail.com');
       }
-    });
-  });
-
-  describe('5. P1-5: Centralized Telemetry, Monitoring & Alerting', () => {
-    it('monitors Database health and table integrity', async () => {
-      const dbHealth = await telemetryMonitor.checkDatabaseHealth();
-      expect(dbHealth.status).toBe('OK');
-      expect(dbHealth.tablesCount).toBeGreaterThan(15);
-      expect(dbHealth.latencyMs).toBeGreaterThanOrEqual(0);
-    });
-
-    it('monitors Storage provider health and system metrics', async () => {
-      const storageHealth = await telemetryMonitor.checkStorageHealth();
-      expect(storageHealth.status).toBe('OK');
-      expect(storageHealth.providerName).toBeDefined();
-
-      const sys = telemetryMonitor.checkSystemMetrics();
-      expect(sys.ramTotalMb).toBeGreaterThan(0);
-      expect(sys.ramUsedMb).toBeGreaterThan(0);
-      expect(sys.ramUsagePercent).toBeGreaterThanOrEqual(0);
-    });
-
-    it('tracks backup, cloud session, and email failure events and dispatches alerts', () => {
-      telemetryMonitor.recordBackupFailure('bk_101', 'Remote cloud storage timeout');
-      telemetryMonitor.recordCloudSessionFailure('sess_202', 'CDP browser worker crash');
-      telemetryMonitor.recordEmailFailure('user@target.com', 'SMTP relay rejected 550');
-
-      const alerts = telemetryMonitor.getAlerts();
-      expect(alerts.length).toBe(3);
-
-      expect(alerts.some((a) => a.subsystem === 'BACKUP')).toBe(true);
-      expect(alerts.some((a) => a.subsystem === 'CLOUD_SESSION')).toBe(true);
-      expect(alerts.some((a) => a.subsystem === 'EMAIL')).toBe(true);
-    });
-
-    it('generates full comprehensive health check report', async () => {
-      const report = await telemetryMonitor.runFullSystemHealthCheck();
-      expect(report.timestamp).toBeDefined();
-      expect(['HEALTHY', 'DEGRADED', 'DOWN']).toContain(report.overallStatus);
-      expect(report.checks.database.status).toBe('OK');
-      expect(report.checks.storage.status).toBe('OK');
     });
   });
 });

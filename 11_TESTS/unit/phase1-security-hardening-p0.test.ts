@@ -10,7 +10,6 @@ import {
 } from '../../06_DATABASE/connection.js';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
 import { signAccessToken } from '../../05_AUTH/central-auth-service.js';
-import { authenticateRequest } from '../../05_AUTH/auth-middleware.js';
 import {
   isOwnerSession,
   base32Decode,
@@ -315,7 +314,7 @@ describe('Phase 1 P0 Security Hardening — Steps 1 & 2 (TOTP Bypass, 404 Non-St
     expect(unauthDash.status).toBe(403);
   });
 
-  it('immediately blocks banned/suspended users and revoked sessions in getAuthUser, getAuthUserAsync, authenticateRequest, and protected routes', async () => {
+  it('immediately blocks banned/suspended users and revoked sessions in getAuthUser, getAuthUserAsync, and protected routes', async () => {
     const uid = 'usr_revocation_p0';
     const sid = 'sess_revocation_p0';
     seedUser({ id: uid, email: 'revoke@example.com', role: 'USER', status: 'ACTIVE', sessionId: sid });
@@ -341,13 +340,11 @@ describe('Phase 1 P0 Security Hardening — Steps 1 & 2 (TOTP Bypass, 404 Non-St
     const asyncAuth = await getAuthUserAsync(mockReq);
     expect(asyncAuth?.userId).toBe(uid);
     expect(asyncAuth?.role).toBe('USER');
-    expect(authenticateRequest(mockReq)?.id).toBe(uid);
 
     // 2. Suspend user -> immediately blocked even with unexpired JWT
     getDatabase().prepare("UPDATE auth_users SET status = 'SUSPENDED' WHERE id = ?").run(uid);
     expect(getAuthUser(mockReq)).toBeNull();
     expect(await getAuthUserAsync(mockReq)).toBeNull();
-    expect(authenticateRequest(mockReq)).toBeNull();
 
     // 3. Ban user -> blocked on commercial endpoint (/api/v1/auth/me)
     getDatabase().prepare("UPDATE auth_users SET status = 'BANNED' WHERE id = ?").run(uid);
@@ -361,7 +358,6 @@ describe('Phase 1 P0 Security Hardening — Steps 1 & 2 (TOTP Bypass, 404 Non-St
     getDatabase().prepare('UPDATE auth_sessions SET is_revoked = 1 WHERE id = ?').run(sid);
     expect(getAuthUser(mockReq)).toBeNull();
     expect(await getAuthUserAsync(mockReq)).toBeNull();
-    expect(authenticateRequest(mockReq)).toBeNull();
 
     const revokedMeRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },

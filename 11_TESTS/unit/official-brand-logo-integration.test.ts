@@ -15,8 +15,8 @@ describe('Official MAHI Browser Brand Logo Integration Suite', () => {
     });
 
     it('verifies horizontal full logo variants exist for light and dark backgrounds', () => {
-      const lightLogo = path.resolve(root, '13_ASSETS/brand/mahi-browser-logo-horizontal.png');
-      const darkLogo = path.resolve(root, '13_ASSETS/brand/mahi-browser-logo-dark.png');
+      const lightLogo = path.resolve(root, '13_ASSETS/brand/approved/mahi-browser-logo-primary.png');
+      const darkLogo = path.resolve(root, '13_ASSETS/brand/approved/mahi-browser-mark-dark.png');
       expect(fs.existsSync(lightLogo)).toBe(true);
       expect(fs.existsSync(darkLogo)).toBe(true);
       expect(fs.statSync(lightLogo).size).toBeGreaterThan(10_000);
@@ -24,15 +24,15 @@ describe('Official MAHI Browser Brand Logo Integration Suite', () => {
     });
 
     it('verifies dragon brand mark variants exist with clean transparent alpha', () => {
-      const mark = path.resolve(root, '13_ASSETS/brand/mahi-browser-mark.png');
+      const mark = path.resolve(root, '13_ASSETS/brand/approved/mahi-browser-mark-red.png');
       const mono = path.resolve(root, '13_ASSETS/brand/mahi-browser-mark-mono.png');
       expect(fs.existsSync(mark)).toBe(true);
       expect(fs.existsSync(mono)).toBe(true);
       expect(fs.statSync(mark).size).toBeGreaterThan(10_000);
     });
 
-    it('verifies high-resolution 512x512 app icon squircle exists', () => {
-      const iconPath = path.resolve(root, '13_ASSETS/brand/mahi-browser-icon.png');
+    it('verifies high-resolution app icon squircle exists', () => {
+      const iconPath = path.resolve(root, '13_ASSETS/brand/approved/mahi-browser-app-icon.png');
       const resIconPath = path.resolve(root, '13_ASSETS/resources/icon.png');
       expect(fs.existsSync(iconPath)).toBe(true);
       expect(fs.existsSync(resIconPath)).toBe(true);
@@ -83,7 +83,7 @@ describe('Official MAHI Browser Brand Logo Integration Suite', () => {
     it('verifies web favicon sets exist at root, public, and landing targets', () => {
       expect(fs.existsSync(path.resolve(root, 'favicon.ico'))).toBe(true);
       expect(fs.existsSync(path.resolve(root, 'public/favicon.ico'))).toBe(true);
-      expect(fs.existsSync(path.resolve(root, 'public/brand/mahi-browser-mark.png'))).toBe(true);
+      expect(fs.existsSync(path.resolve(root, 'public/brand/mahi-browser-mark-red.png'))).toBe(true);
       const favExists = fs.existsSync(path.resolve(root, 'landing/public/assets/img/favicon.ico')) || fs.existsSync(path.resolve(root, 'landing/assets/img/favicon.ico'));
       const logoExists = fs.existsSync(path.resolve(root, 'landing/public/assets/img/logo.png')) || fs.existsSync(path.resolve(root, 'landing/assets/img/logo.png'));
       expect(favExists).toBe(true);
@@ -126,7 +126,7 @@ describe('Official MAHI Browser Brand Logo Integration Suite', () => {
       expect(BRAND_CONFIG.productName).toBe('MAHI Browser');
       expect(BRAND_CONFIG.brandName).toBe('MAHI Browser');
       expect(BRAND_CONFIG.assets.master).toBe('13_ASSETS/brand/mahi-browser-logo-master.png');
-      expect(BRAND_CONFIG.assets.mark).toBe('/brand/mahi-browser-mark.png');
+      expect(BRAND_CONFIG.assets.mark).toBe('/brand/mahi-browser-mark-red.png');
       expect(BRAND_CONFIG.colors.primaryCrimson).toBe('#B91C1C');
     });
 

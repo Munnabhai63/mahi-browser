@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import { initSqlEngine } from '../../06_DATABASE/connection.js';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
 import { MobileCompanionService } from '../../07_BACKEND/services/mobile-companion-service.js';
-import { MobileSecureStorage } from '../../01_UI/mobile/storage/mobile-secure-storage.js';
 import {
   browserWorkerManager,
   sessionGateway,
@@ -27,26 +26,6 @@ describe.skipIf(!process.env.MAHI_E2E)('Phase 11 — Mobile Cloud Companion E2E 
   afterAll(async () => {
     await browserWorkerManager.terminateAll();
     workerProfileLoader.cleanWorkerDirectory(testRuntimeDir);
-  });
-
-  it('Step 1: Mobile authenticates and stores tokens in platform-backed secure storage', async () => {
-    const storage = MobileSecureStorage.getInstance();
-    await storage.clearTokens();
-
-    const tokens = {
-      accessToken: `jwt_header.payload_${testUserId}.sig`,
-      refreshToken: `refresh_${testUserId}_keystore_secure`,
-      userId: testUserId,
-      email: 'mobile.operator@mahibrowser.com',
-      storedAt: new Date().toISOString(),
-    };
-
-    await storage.saveTokens(tokens);
-
-    const saved = await storage.getTokens();
-    expect(saved).not.toBeNull();
-    expect(saved?.userId).toBe(testUserId);
-    expect(saved?.email).toBe('mobile.operator@mahibrowser.com');
   });
 
   it('Step 2: Registers mobile device push token with Android hardware metadata', async () => {

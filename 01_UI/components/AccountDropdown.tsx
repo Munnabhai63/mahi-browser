@@ -15,7 +15,6 @@ import { useAccountStore } from '../stores/useAccountStore.js';
 import { useProfileStore } from '../stores/useProfileStore.js';
 import { useLicenseStore } from '../stores/useLicenseStore.js';
 import type { NavigationPage } from './Sidebar.js';
-import { CommercialUserModal } from './CommercialUserModal.js';
 
 interface AccountDropdownProps {
   onNavigate: (page: NavigationPage) => void;
@@ -26,9 +25,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
   const [isAddingWorkspace, setIsAddingWorkspace] = useState(false);
   const [newWsName, setNewWsName] = useState('');
   const [isLoadingSession, setIsLoadingSession] = useState(false);
-  
-  const [isCommercialModalOpen, setIsCommercialModalOpen] = useState(false);
-  
+
   const dropdownRef = useRef<HTMLDivElement>(null);
   
   const {
@@ -436,12 +433,6 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
 
         </div>
       )}
-
-      {/* Commercial Account & Device Management Modal (only if manually opened) */}
-      <CommercialUserModal
-        isOpen={isCommercialModalOpen}
-        onClose={() => setIsCommercialModalOpen(false)}
-      />
     </div>
   );
 };

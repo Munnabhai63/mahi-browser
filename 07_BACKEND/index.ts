@@ -209,7 +209,6 @@ function resolveAppIconPath(): string | undefined {
   const iconFileName = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
   return (
     getBundledResourcePath(iconFileName) ||
-    getBundledResourcePath('13_ASSETS', 'brand', process.platform === 'win32' ? 'mahi-browser.ico' : 'mahi-browser-icon.png') ||
     getBundledResourcePath('13_ASSETS', 'resources', iconFileName) ||
     getBundledResourcePath('resources', iconFileName) ||
     getBundledResourcePath('icon.ico') ||

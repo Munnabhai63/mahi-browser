@@ -1,17 +1,12 @@
 import type { Metadata } from 'next';
-import CompanyView from '../../components/CompanyView';
+import CanonicalRedirect from '../../components/CanonicalRedirect';
 
 export const metadata: Metadata = {
-  title: 'Careers at MAHI Browser — Help Build the Future of Anti-Detect',
-  description:
-    'Join our engineering and research team building undetectable browser automation. Open roles in Chromium, C++, and anti-detect research.',
-  openGraph: {
-    title: 'Careers at MAHI Browser — Help Build the Future of Anti-Detect',
-    description:
-      'Join our engineering and research team building undetectable browser automation. Open roles in Chromium, C++, and anti-detect research.',
-  },
+  title: 'Careers at MAHI Browser — Engineering & Security Research',
+  alternates: { canonical: '/company#careers' },
+  robots: { index: false, follow: true },
 };
 
-export default function CareersPage() {
-  return <CompanyView />;
+export default function CareersRedirectPage() {
+  return <CanonicalRedirect to="/company#careers" label="Careers at MAHI Browser" />;
 }

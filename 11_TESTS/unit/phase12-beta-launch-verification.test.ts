@@ -17,7 +17,6 @@ import {
   calculateFileHash,
   verifyFileIntegrity,
 } from '../../07_BACKEND/services/updater-validator.js';
-import { telemetryMonitor } from '../../07_BACKEND/services/telemetry-monitor-service.js';
 
 describe('Beta Launch Execution & GA Gate Verification Suite', () => {
   let tempDir: string;
@@ -28,7 +27,6 @@ describe('Beta Launch Execution & GA Gate Verification Suite', () => {
 
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mahi-beta-drill-'));
-    telemetryMonitor.clearAlertsForTest();
   });
 
   afterEach(() => {

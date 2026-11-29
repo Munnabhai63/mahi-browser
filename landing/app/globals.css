@@ -80,6 +80,11 @@
 
 /* Strict Non-Draggable Brand Asset Invariant */
 .brand-logo-clean img,
+.footer-brand-logo-img {
+  object-fit: contain;
+}
+
+.brand-logo-clean img,
 .footer-brand-logo-img,
 img.brand-logo-img,
 img[alt*="MAHI"] {

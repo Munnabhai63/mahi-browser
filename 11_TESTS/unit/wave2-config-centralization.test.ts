@@ -15,7 +15,7 @@ import { CONTACT_CONFIG, APP_AUTHOR } from '../../10_CONFIG/contact-config.js';
 import { handleCommercialAPIRequest } from '../../07_BACKEND/commercial/commercial-api-router.js';
 import { isTrustedOrigin } from '../../07_BACKEND/server/cloud-gateway.js';
 import { fallbackMahiAPI } from '../../01_UI/api-fallback.js';
-import { PUBLIC_PLANS } from '../../landing/lib/plans.js';
+import { PRICING_PLANS } from '../../landing/components/pricing/pricing-data.js';
 
 function mockHttpRequest(method: string, url: string, headers: Record<string, string> = {}) {
   const req = Object.assign(new http.IncomingMessage(null as any), {
@@ -264,27 +264,26 @@ describe('Wave 2: Configuration & Business Info Centralization', () => {
       expect(headers['access-control-allow-headers']).toContain('Content-Type');
     });
 
-    it('verifies landing/public/assets/js/main.js contains dynamic hydration and silent fallback logic', () => {
-      const mainJsPath = path.resolve(__dirname, '../../landing/public/assets/js/main.js');
-      expect(fs.existsSync(mainJsPath)).toBe(true);
+    it('verifies landing PricingView.tsx uses dynamic pricing catalog and gateways with config fallbacks', () => {
+      const pricingViewPath = path.resolve(__dirname, '../../landing/components/PricingView.tsx');
+      expect(fs.existsSync(pricingViewPath)).toBe(true);
 
-      const mainJs = fs.readFileSync(mainJsPath, 'utf8');
-      expect(mainJs).toContain('getGatewayApiBaseUrl');
-      expect(mainJs).toContain('fetchWithTimeout');
-      expect(mainJs).toContain('fetchLivePaymentInfo');
-      expect(mainJs).toContain('fetchLivePricingCatalog');
-      expect(mainJs).toContain('/api/v1/commercial/payment-info');
-      expect(mainJs).toContain('/api/v1/pricing/catalog');
-      expect(mainJs).toContain('6375823589@slc'); // Immediate fallback default preserved
-      expect(mainJs).toContain('MAHI Browser Commercial'); // Immediate fallback default preserved
-      expect(mainJs).toContain('a[href^="https://wa.me/"]'); // WhatsApp dynamic link hydration selector
+      const pricingView = fs.readFileSync(pricingViewPath, 'utf8');
+      expect(pricingView).toContain('/api/v1/pricing/catalog');
+      expect(pricingView).toContain('/api/v1/billing/gateways');
+      expect(pricingView).toContain('getRuntimePaymentMetadata');
     });
 
-    it('verifies landing/lib/plans.ts business_scale plan pricing matches canonical catalog', () => {
-      const team200 = PUBLIC_PLANS.find((p) => p.id === 'business_scale');
-      expect(team200).toBeDefined();
-      expect(team200?.monthlyPrice.INR).toBe(4999);
-      expect(team200?.annualPrice.INR).toBe(2499);
+    it('verifies landing/components/pricing/pricing-data.ts defines Starter, Growth, and Ultimate plans', () => {
+      const starter = PRICING_PLANS.find((p) => p.id === 'starter');
+      const growth = PRICING_PLANS.find((p) => p.id === 'growth');
+      const ultimate = PRICING_PLANS.find((p) => p.id === 'ultimate');
+      expect(starter?.priceINR).toBe(599);
+      expect(starter?.priceUSD).toBe(9);
+      expect(growth?.priceINR).toBe(999);
+      expect(growth?.priceUSD).toBe(15);
+      expect(ultimate?.priceINR).toBe(1499);
+      expect(ultimate?.priceUSD).toBe(24);
     });
   });
 });

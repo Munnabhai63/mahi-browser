@@ -1,6 +1,6 @@
 /**
  * Pre-Packaging Staging Script for Electron Builder
- * Ensures that extraResources targets (.mahi_data/engines/<version>, .mahi_data/platform-tools, landing, sql-wasm.wasm)
+ * Ensures that extraResources targets (.mahi_data/engines/<version>, .mahi_data/platform-tools, sql-wasm.wasm)
  * exist prior to electron-builder execution, preventing ENOENT failures during local or CI builds.
  */
 
@@ -218,41 +218,31 @@ async function stagePackagingResources() {
   // 2. Stage Android Platform Tools (ADB + DLL dependencies) for out-of-the-box Mobile IP Rotator
   await stageAdbPlatformTools();
 
-  // 3. Synchronize public/ static favicons & brand assets from canonical 13_ASSETS/brand
+  // 3. Synchronize runtime public/ & public/brand/ assets from canonical 13_ASSETS/ (no duplicate copies)
   const brandSrcDir = path.join(rootDir, '13_ASSETS', 'brand');
   const approvedSrcDir = path.join(brandSrcDir, 'approved');
+  const resourcesSrcDir = path.join(rootDir, '13_ASSETS', 'resources');
   const publicDir = path.join(rootDir, 'public');
   const publicBrandDir = path.join(publicDir, 'brand');
   if (fs.existsSync(brandSrcDir)) {
     fs.mkdirSync(publicBrandDir, { recursive: true });
-    for (const fileName of ['favicon.ico', 'favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png']) {
-      const srcFile = path.join(brandSrcDir, fileName);
-      if (fs.existsSync(srcFile)) {
-        syncFileIfChanged(srcFile, path.join(publicDir, fileName));
-        syncFileIfChanged(srcFile, path.join(publicBrandDir, fileName));
-      }
-    }
-    for (const entry of fs.readdirSync(brandSrcDir, { withFileTypes: true })) {
-      if (entry.isFile() && /\.(png|ico)$/i.test(entry.name)) {
-        syncFileIfChanged(path.join(brandSrcDir, entry.name), path.join(publicBrandDir, entry.name));
-      }
+    syncFileIfChanged(path.join(resourcesSrcDir, 'icon.ico'), path.join(publicDir, 'favicon.ico'));
+    for (const fileName of ['favicon-16x16.png', 'favicon-32x32.png', 'apple-touch-icon.png']) {
+      syncFileIfChanged(path.join(brandSrcDir, fileName), path.join(publicBrandDir, fileName));
     }
     if (fs.existsSync(approvedSrcDir)) {
-      for (const entry of fs.readdirSync(approvedSrcDir, { withFileTypes: true })) {
-        if (entry.isFile() && /\.(png|ico)$/i.test(entry.name)) {
-          syncFileIfChanged(path.join(approvedSrcDir, entry.name), path.join(publicBrandDir, entry.name));
-        }
+      for (const fileName of [
+        'mahi-browser-logo-primary.png',
+        'mahi-browser-mark-red.png',
+        'mahi-browser-mark-dark.png',
+        'mahi-browser-app-icon.png',
+        'mahi-upi-qr.png',
+        'mahi-usdt-trc20-qr.png',
+      ]) {
+        syncFileIfChanged(path.join(approvedSrcDir, fileName), path.join(publicBrandDir, fileName));
       }
     }
-    console.log('[STAGE_PACKAGING] Synchronized public/ and public/brand/ from 13_ASSETS/brand/.');
-  }
-
-  // 4. Verify landing directory exists
-  const landingDir = path.join(rootDir, 'landing');
-  if (!fs.existsSync(landingDir)) {
-    console.warn(`[STAGE_PACKAGING WARNING] Landing directory not found at ${landingDir}`);
-  } else {
-    console.log(`[STAGE_PACKAGING] Landing directory confirmed (${fs.readdirSync(landingDir).length} files/folders).`);
+    console.log('[STAGE_PACKAGING] Synchronized runtime public/ and public/brand/ assets from canonical 13_ASSETS/.');
   }
 
   // 4. Verify sql-wasm.wasm

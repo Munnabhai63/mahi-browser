@@ -49,7 +49,6 @@ export type NavigationPage =
   | 'import'
   | 'export'
   | 'settings'
-  | 'license'
   | 'logs'
   | 'help';
 

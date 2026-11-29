@@ -1,17 +1,12 @@
 import type { Metadata } from 'next';
-import CompanyView from '../../components/CompanyView';
+import CanonicalRedirect from '../../components/CanonicalRedirect';
 
 export const metadata: Metadata = {
-  title: 'About MAHI Browser & Leadership Team — Anti-Detect Browser by Mahipal Choudhary',
-  description:
-    'Powering the Future of Anti-Detect & Growth Fleets. Meet Founder Mahipal Choudhary and our engineering team building undetectable browser automation.',
-  openGraph: {
-    title: 'About MAHI Browser & Leadership Team — Anti-Detect Browser by Mahipal Choudhary',
-    description:
-      'Powering the Future of Anti-Detect & Growth Fleets. Meet Founder Mahipal Choudhary and our engineering team building undetectable browser automation.',
-  },
+  title: 'About MAHI Browser — Company & Leadership',
+  alternates: { canonical: '/company' },
+  robots: { index: false, follow: true },
 };
 
-export default function AboutPage() {
-  return <CompanyView />;
+export default function AboutRedirectPage() {
+  return <CanonicalRedirect to="/company" label="Company & Leadership" />;
 }

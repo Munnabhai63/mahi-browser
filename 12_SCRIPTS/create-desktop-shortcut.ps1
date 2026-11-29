@@ -34,12 +34,7 @@ Write-Host " [OK] MAHI BROWSER.lnk -> $appTarget" -ForegroundColor Green
 
 # 2. Super Admin Shortcut
 $superShortcut = $WScriptShell.CreateShortcut((Join-Path $desktopPath "MAHI Super Admin Console.lnk"))
-$superBat = Join-Path $currentDir "12_SCRIPTS\Start-Super-Admin.bat"
-if (Test-Path $superBat) {
-    $superShortcut.TargetPath = $superBat
-} else {
-    $superShortcut.TargetPath = "http://127.0.0.1:32123/super-admin"
-}
+$superShortcut.TargetPath = "http://127.0.0.1:32123/super-admin"
 $superShortcut.WorkingDirectory = $currentDir
 $superShortcut.Description = "MAHI BROWSER Secret Super Admin Console"
 if (Test-Path $iconPath) { 
@@ -50,12 +45,7 @@ Write-Host " [OK] MAHI Super Admin Console.lnk" -ForegroundColor Green
 
 # 3. Web Admin Shortcut
 $webShortcut = $WScriptShell.CreateShortcut((Join-Path $desktopPath "MAHI Web Admin.lnk"))
-$webBat = Join-Path $currentDir "12_SCRIPTS\Start-Web-Admin.bat"
-if (Test-Path $webBat) {
-    $webShortcut.TargetPath = $webBat
-} else {
-    $webShortcut.TargetPath = "http://127.0.0.1:32123/admin"
-}
+$webShortcut.TargetPath = "http://127.0.0.1:32123/admin"
 $webShortcut.WorkingDirectory = $currentDir
 $webShortcut.Description = "MAHI BROWSER Web Admin Control Center"
 if (Test-Path $iconPath) { 

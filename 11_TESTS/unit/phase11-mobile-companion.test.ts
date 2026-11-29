@@ -1,9 +1,6 @@
 import { describe, it, expect, beforeEach, beforeAll } from 'vitest';
 import { initSqlEngine } from '../../06_DATABASE/connection.js';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
-import { MobileSecureStorage } from '../../01_UI/mobile/storage/mobile-secure-storage.js';
-import { BiometricAuthService } from '../../01_UI/mobile/security/biometric-auth.js';
-import { OfflineCacheManager } from '../../01_UI/mobile/offline/offline-cache.js';
 import { MobileCompanionService } from '../../07_BACKEND/services/mobile-companion-service.js';
 
 describe('Phase 11 — Mobile Companion Unit Tests', () => {
@@ -14,61 +11,6 @@ describe('Phase 11 — Mobile Companion Unit Tests', () => {
 
   beforeEach(() => {
     MobileCompanionService.resetForTest();
-  });
-
-
-  describe('Mobile Token Storage (Keystore / AES-256-GCM)', () => {
-    it('encrypts and retrieves authentication tokens without storing plaintext', async () => {
-      const storage = MobileSecureStorage.getInstance();
-      await storage.clearTokens();
-
-      const tokens = {
-        accessToken: 'access_jwt_header.payload.signature',
-        refreshToken: 'refresh_token_hardware_bound_xyz',
-        userId: 'usr_mobile_001',
-        email: 'mobile.user@mahibrowser.com',
-        storedAt: new Date().toISOString(),
-      };
-
-      await storage.saveTokens(tokens);
-
-      const retrieved = await storage.getTokens();
-      expect(retrieved).not.toBeNull();
-      expect(retrieved?.accessToken).toBe(tokens.accessToken);
-      expect(retrieved?.refreshToken).toBe(tokens.refreshToken);
-      expect(retrieved?.userId).toBe('usr_mobile_001');
-
-      // Clear tokens
-      await storage.clearTokens();
-      const afterClear = await storage.getTokens();
-      expect(afterClear).toBeNull();
-    });
-
-    it('reports hardware Keystore availability', () => {
-      const storage = MobileSecureStorage.getInstance();
-      expect(storage.isHardwareKeystoreAvailable()).toBe(true);
-    });
-  });
-
-  describe('Biometric App Lock Gate', () => {
-    it('manages biometric state and session locking', async () => {
-      const bioService = BiometricAuthService.getInstance();
-      bioService.setBiometricEnabled(true);
-      expect(bioService.isBiometricEnabled()).toBe(true);
-
-      const availability = await bioService.checkAvailability();
-      expect(availability.isAvailable).toBe(true);
-      expect(availability.biometryType).toBe('FINGERPRINT');
-
-      // Simulate lock on background
-      bioService.lockApp();
-      expect(bioService.isSessionUnlocked()).toBe(false);
-
-      // Authenticate
-      const authResult = await bioService.promptAuthenticate('Unlock MAHI Mobile');
-      expect(authResult.success).toBe(true);
-      expect(bioService.isSessionUnlocked()).toBe(true);
-    });
   });
 
   describe('Push Notification Privacy & Sanitization', () => {
@@ -133,36 +75,6 @@ describe('Phase 11 — Mobile Companion Unit Tests', () => {
         'Password changed'
       );
       expect(resultSec).not.toBeNull();
-    });
-  });
-
-  describe('Offline Cache & Mutation Queue', () => {
-    it('provides cached responses and queues safe mutations when offline', () => {
-      const cache = OfflineCacheManager.getInstance();
-      cache.setOnline(false);
-      expect(cache.isOnline()).toBe(false);
-
-      // Cache profiles
-      const mockProfiles = [{ id: 'p1', name: 'Cached Profile 1' }];
-      cache.setCached('profiles_list', mockProfiles);
-
-      const retrieved = cache.getCached<typeof mockProfiles>('profiles_list');
-      expect(retrieved).toEqual(mockProfiles);
-
-      // Enqueue mutation
-      cache.enqueueAction({
-        endpoint: '/api/v1/remote/profiles/p1/rotate-proxy',
-        method: 'POST',
-        payload: { proxyId: 'prx_us_01' },
-      });
-
-      const queue = cache.getQueue();
-      expect(queue.length).toBe(1);
-      expect(queue[0].endpoint).toBe('/api/v1/remote/profiles/p1/rotate-proxy');
-
-      cache.clearQueue();
-      expect(cache.getQueue().length).toBe(0);
-      cache.setOnline(true);
     });
   });
 

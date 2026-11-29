@@ -79,9 +79,6 @@ const AppSettingsPage = lazy(() => import('./pages/AppSettings.js').then((m) => 
 const ActivityLogsPage = lazy(() =>
   import('./pages/ActivityLogs.js').then((m) => ({ default: m.ActivityLogsPage }))
 );
-const MahiProLicensePage = lazy(() =>
-  import('./pages/MahiProLicensePage.js').then((m) => ({ default: m.MahiProLicensePage }))
-);
 const MobileRotator = lazy(() => import('./pages/MobileRotator.js').then((m) => ({ default: m.MobileRotator })));
 const CloudPhoneManager = lazy(() =>
   import('./pages/CloudPhoneManager.js').then((m) => ({ default: m.CloudPhoneManager }))
@@ -401,7 +398,6 @@ export const App: React.FC = () => {
             {currentPage === 'export' && <ExportProfilePage onNavigate={handleNavigate} />}
             {currentPage === 'settings' && <AppSettingsPage onNavigate={handleNavigate} />}
 
-            {currentPage === 'license' && <MahiProLicensePage onNavigate={handleNavigate} />}
             {currentPage === 'logs' && <ActivityLogsPage onNavigate={handleNavigate} />}
 
             {currentPage === 'help' && <HelpAboutPage onNavigate={handleNavigate} />}

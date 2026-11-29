@@ -162,30 +162,6 @@
     {
       "from": ".mahi_data/platform-tools",
       "to": "platform-tools"
-    },
-    {
-      "from": "landing",
-      "to": "landing",
-      "filter": [
-        "**/*",
-        "!node_modules/**",
-        "!.next/**",
-        "!out/**",
-        "!public/**",
-        "!src/**",
-        "!content/**",
-        "!app/**",
-        "!components/**",
-        "!lib/**",
-        "!scripts/**",
-        "!package.json",
-        "!package-lock.json",
-        "!tsconfig.json",
-        "!next.config.mjs",
-        "!tailwind.config.ts",
-        "!postcss.config.mjs",
-        "!next-env.d.ts"
-      ]
     }
   ]
 }
