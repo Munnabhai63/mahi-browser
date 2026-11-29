@@ -19,9 +19,9 @@ function generateReleaseManifest(options = {}) {
   const pkgPath = path.join(__dirname, '..', 'package.json');
   const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
 
-  const version = options.version || pkg.version || '1.5.1';
+  const version = options.version || pkg.version || '1.5.2';
   const channel = options.channel || (version.includes('beta') ? 'BETA' : 'STABLE');
-  const releaseNotes = options.releaseNotes || 'MAHI Browser v1.5.1: Patch release routing desktop license lookups via native Electron IPC (fixing 127.0.0.1:32123 401 errors), eliminating background 1s status/profile flicker, and smoothing route navigation.';
+  const releaseNotes = options.releaseNotes || 'MAHI Browser v1.5.2: Patch release locking User-Agent & Client Hints to real Chromium 138.0.7204.0 binary version, auto-syncing GeoIP Timezone & Language (Asia/Kolkata / en-IN parity, zero Accept-Language whitespace), adding persistent native CDP pipe emulation (--remote-debugging-pipe without Runtime.enable), introducing zero-JS-masking \'real\' Native Hardware profile mode, and hardening edge-aware Canvas/WebGL/Audio anti-masking.';
 
   if (!fs.existsSync(releaseDir)) {
     fs.mkdirSync(releaseDir, { recursive: true });

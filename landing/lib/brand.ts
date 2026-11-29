@@ -24,7 +24,7 @@ export const BRAND = {
   get usdt() {
     return getRuntimePaymentMetadata().usdt;
   },
-  version: '1.5.1',
+  version: '1.5.2',
   get website(): string {
     return getSiteConfig({ productionFallback: true }).websiteUrl;
   },

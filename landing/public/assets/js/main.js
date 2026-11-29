@@ -2953,7 +2953,7 @@ function initResourceModal() {
 function initDownloadTriggers() {
   document.querySelectorAll('.btn-download-trigger, a[href*="MAHI-Setup.exe"], a[href*="download/setup"]').forEach(btn => {
     btn.addEventListener('click', (e) => {
-      showToast('Download started! MAHI-Browser-Setup-1.5.1.exe (v1.5.1)', 'success', 4500);
+      showToast('Download started! MAHI-Browser-Setup-1.5.2.exe (v1.5.2)', 'success', 4500);
     });
   });
 }
