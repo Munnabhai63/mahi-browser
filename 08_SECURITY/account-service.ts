@@ -12,6 +12,14 @@ import { getWritableUserDataDir } from '../07_BACKEND/utils/runtime-paths.js';
 import { getCanonicalPlan, legacyPlanIdToCanonical } from '../07_BACKEND/commercial/canonical-plan-catalog.js';
 import { cleanUrl, getSiteConfig } from '../10_CONFIG/shared/site-config.js';
 import type { MyLicenseSummary } from '../10_CONFIG/shared/types/ipc.js';
+import type {
+  ReviewClaimStatusResponse,
+  ReviewClaimSubmitPayload,
+  ReviewClaimSubmitResponse,
+  ReviewRewardClaimRecord,
+  SupportFeedbackPayload,
+  SupportFeedbackResponse,
+} from '../10_CONFIG/shared/types/commercial.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 const log = createLogger('account-service');
 
@@ -117,7 +125,26 @@ export interface AccountCheckoutSession {
   checkoutUrl?: string;
   url?: string;
   sessionId?: string;
+  orderId?: string;
+  provider?: string;
+  currency?: string;
+  amountCents?: number;
   [key: string]: unknown;
+}
+
+export interface AccountBillingGatewayInfo {
+  id: string;
+  name: string;
+  enabled: boolean;
+  currency: string;
+  isDirect?: boolean;
+  isFallback?: boolean;
+  description?: string;
+  walletAddress?: string;
+  network?: string;
+  qrAsset?: string;
+  upiId?: string;
+  accountHolder?: string;
 }
 
 interface AccountApiResponseBody {
@@ -132,12 +159,15 @@ interface AccountApiResponseBody {
   data?: unknown;
   catalog?: Record<string, unknown>;
   session?: AccountCheckoutSession;
+  gateways?: AccountBillingGatewayInfo[];
   payments?: Array<Record<string, unknown>>;
   checkoutUrl?: string;
+  orderId?: string;
   success?: boolean;
   device_ok?: boolean;
   payment_id?: string;
   status?: string;
+  gatewayStatus?: string;
   utr?: string;
   amount_paise?: number;
   tx_hash?: string;
@@ -1251,6 +1281,25 @@ export async function fetchPricingCatalogFromServer(): Promise<{
   return { success: false, error: 'Failed to fetch catalog from server' };
 }
 
+export async function fetchBillingGatewaysFromServer(): Promise<{
+  success: boolean;
+  gateways?: AccountBillingGatewayInfo[];
+  error?: string;
+}> {
+  try {
+    const res = await makeRequest(`${getAdminApiBaseUrl()}/api/v1/billing/gateways`, { method: 'GET' });
+    if (res.statusCode >= 200 && res.statusCode < 300 && Array.isArray(res.body?.gateways)) {
+      return { success: true, gateways: res.body.gateways };
+    }
+    return {
+      success: false,
+      error: extractApiError(res.body, `Failed to load gateways (HTTP ${res.statusCode})`),
+    };
+  } catch (err: unknown) {
+    return { success: false, error: errMsg(err) };
+  }
+}
+
 export async function createCheckoutSessionFromServer(payload: AccountCheckoutPayload): Promise<{
   success: boolean;
   session?: AccountCheckoutSession;
@@ -1265,6 +1314,9 @@ export async function createCheckoutSessionFromServer(payload: AccountCheckoutPa
     headers.Authorization = `Bearer ${token}`;
     headers['x-mahi-token'] = token;
   }
+  const normalizedCurr = (payload.currency || 'INR').toUpperCase();
+  const currency = normalizedCurr === 'USD' || normalizedCurr === 'USDT' || normalizedCurr === 'USDC' ? 'USD' : 'INR';
+  const provider = payload.provider || (currency === 'USD' ? 'chainpayments' : 'youpi_pg');
   try {
     const res = await makeRequest(`${getAdminApiBaseUrl()}/api/v1/billing/checkout`, {
       method: 'POST',
@@ -1272,8 +1324,8 @@ export async function createCheckoutSessionFromServer(payload: AccountCheckoutPa
     }, {
       planId: payload.planId || payload.plan_id,
       billingCycle: (payload.billingCycle || payload.billing_cycle || 'ANNUAL').toUpperCase(),
-      currency: payload.currency || 'INR',
-      provider: payload.provider || 'youpi_pg',
+      currency,
+      provider,
       extraMembers: payload.extraMembers,
       extraProxyGb: payload.extraProxyGb,
       successUrl: payload.successUrl,
@@ -1285,6 +1337,50 @@ export async function createCheckoutSessionFromServer(payload: AccountCheckoutPa
     return { success: false, error: extractApiError(res.body, `Checkout failed (HTTP ${res.statusCode})`) };
   } catch (err: unknown) {
     return { success: false, error: errMsg(err) };
+  }
+}
+
+export async function verifyOrderStatusFromServer(
+  provider: 'youpi_pg' | 'chainpayments',
+  orderId: string
+): Promise<{
+  success: boolean;
+  status: string;
+  gatewayStatus?: string;
+  error?: string;
+}> {
+  const session = await loadEncryptedSessionAsync();
+  const token = session?.token || '';
+  if (!token) {
+    return { success: false, status: 'UNAUTHORIZED', error: 'Authentication required' };
+  }
+  const segment = provider === 'chainpayments' ? 'chainpayments' : 'youpi';
+  try {
+    const res = await makeRequest(
+      `${getAdminApiBaseUrl()}/api/v1/billing/${segment}/status/${encodeURIComponent(orderId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-mahi-token': token,
+        },
+      }
+    );
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return {
+        success: true,
+        status: res.body?.status || 'PENDING',
+        gatewayStatus: res.body?.gatewayStatus,
+        error: typeof res.body?.error === 'string' ? res.body.error : undefined,
+      };
+    }
+    return {
+      success: false,
+      status: res.body?.status || 'ERROR',
+      error: extractApiError(res.body, `Order status check failed (HTTP ${res.statusCode})`),
+    };
+  } catch (err: unknown) {
+    return { success: false, status: 'ERROR', error: errMsg(err) };
   }
 }
 
@@ -1594,6 +1690,7 @@ export function getAccountPlanLimits(): {
   maxProfiles: number;
   expiresAt: string | null;
 } {
+  const session = loadEncryptedSession();
   const isValidSub = hasValidAccountSubscription();
   const cached = readCachedStatus();
   const plan = (cached && isValidSub) ? cached.plan.toLowerCase() : 'free';
@@ -1618,6 +1715,15 @@ export function getAccountPlanLimits(): {
     maxProfiles = 200;
   } else if (isPro) {
     maxProfiles = 100;
+  } else if (
+    !isValidSub &&
+    session?.account_id &&
+    cached?.account_id === session.account_id &&
+    (!cached.plan || cached.plan.toLowerCase().trim() === 'free' || cached.plan.toLowerCase().trim() === 'plan_free') &&
+    typeof cached.profile_limit === 'number' &&
+    cached.profile_limit > maxProfiles
+  ) {
+    maxProfiles = cached.profile_limit;
   }
 
   return {
@@ -1928,5 +2034,190 @@ export async function getTrialStatusFromServer(): Promise<{
     daysRemaining: res.body.daysRemaining ?? 0,
     isEligibleForTrial: Boolean(res.body.isEligibleForTrial),
   };
+}
+
+/**
+ * Fetches Trustpilot review claim status and eligibility for the signed-in user.
+ */
+export async function getReviewClaimStatusFromServer(): Promise<ReviewClaimStatusResponse> {
+  const session = await loadEncryptedSessionAsync();
+  if (!session?.token) {
+    return {
+      success: false,
+      eligible: false,
+      hasClaimed: false,
+      canSubmit: false,
+      recommendedRewardType: 'PROFILE_QUOTA_5',
+      isPaidUser: false,
+      claim: null,
+      error: 'Authentication required',
+    };
+  }
+
+  const doFetch = (token: string) =>
+    makeRequest(`${getAdminApiBaseUrl()}/api/v1/account/review-claim/status`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'x-mahi-token': token,
+      },
+    });
+
+  try {
+    let res = await doFetch(session.token);
+    if (res.statusCode === 401 && session.refreshToken) {
+      const refreshed = await refreshAccountTokenWithMutex();
+      if (refreshed) {
+        const nextSess = await loadEncryptedSessionAsync();
+        if (nextSess?.token) {
+          res = await doFetch(nextSess.token);
+        }
+      }
+    }
+
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.body?.success) {
+      const b = res.body as unknown as Partial<ReviewClaimStatusResponse>;
+      return {
+        success: true,
+        eligible: Boolean(b.eligible),
+        hasClaimed: Boolean(b.hasClaimed),
+        canSubmit: b.canSubmit !== undefined ? Boolean(b.canSubmit) : !b.hasClaimed,
+        recommendedRewardType: b.recommendedRewardType === 'SUBSCRIPTION_DAYS_7' ? 'SUBSCRIPTION_DAYS_7' : 'PROFILE_QUOTA_5',
+        isPaidUser: Boolean(b.isPaidUser),
+        claim: (b.claim as ReviewRewardClaimRecord | null | undefined) ?? null,
+      };
+    }
+
+    return {
+      success: false,
+      eligible: false,
+      hasClaimed: false,
+      canSubmit: false,
+      recommendedRewardType: 'PROFILE_QUOTA_5',
+      isPaidUser: false,
+      claim: null,
+      error: extractApiError(res.body, `Failed to check review claim status (HTTP ${res.statusCode})`),
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      eligible: false,
+      hasClaimed: false,
+      canSubmit: false,
+      recommendedRewardType: 'PROFILE_QUOTA_5',
+      isPaidUser: false,
+      claim: null,
+      error: errMsg(err) || 'Failed to check review claim status',
+    };
+  }
+}
+
+/**
+ * Submits a Trustpilot review reward claim for verification by an administrator.
+ */
+export async function submitReviewClaimToServer(
+  payload: ReviewClaimSubmitPayload
+): Promise<ReviewClaimSubmitResponse> {
+  const session = await loadEncryptedSessionAsync();
+  if (!session?.token) {
+    return { success: false, error: 'Please sign in to your MAHI account to claim your reward.' };
+  }
+
+  const doPost = (token: string) =>
+    makeRequest(
+      `${getAdminApiBaseUrl()}/api/v1/account/review-claim`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-mahi-token': token,
+        },
+      },
+      {
+        platform: payload.platform || 'trustpilot',
+        reviewerNameOrUrl: payload.reviewerNameOrUrl,
+      }
+    );
+
+  try {
+    let res = await doPost(session.token);
+    if (res.statusCode === 401 && session.refreshToken) {
+      const refreshed = await refreshAccountTokenWithMutex();
+      if (refreshed) {
+        const nextSess = await loadEncryptedSessionAsync();
+        if (nextSess?.token) {
+          res = await doPost(nextSess.token);
+        }
+      }
+    }
+
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.body?.success) {
+      return {
+        success: true,
+        claim: res.body.claim as ReviewRewardClaimRecord | undefined,
+        message: typeof res.body.message === 'string' ? res.body.message : 'Review claim submitted!',
+      };
+    }
+
+    return {
+      success: false,
+      code: typeof res.body?.code === 'string' ? res.body.code : undefined,
+      error: extractApiError(res.body, `Failed to submit review claim (HTTP ${res.statusCode})`),
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: errMsg(err) || 'Network error while submitting review claim',
+    };
+  }
+}
+
+/**
+ * Submits an in-app bug report or support request to the support_tickets desk.
+ */
+export async function submitSupportFeedbackToServer(
+  payload: SupportFeedbackPayload
+): Promise<SupportFeedbackResponse> {
+  const session = await loadEncryptedSessionAsync();
+  const headers: Record<string, string> = {};
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+    headers['x-mahi-token'] = session.token;
+  }
+
+  try {
+    const res = await makeRequest(
+      `${getAdminApiBaseUrl()}/api/v1/support/chat`,
+      { method: 'POST', headers },
+      {
+        message: payload.message,
+        userEmail: payload.userEmail || session?.email,
+        userName: payload.userName || session?.name,
+        source: payload.source || 'desktop_review_support_flow',
+        accountOrPlan: payload.accountOrPlan || session?.plan,
+      }
+    );
+
+    if (res.statusCode >= 200 && res.statusCode < 300 && res.body?.success) {
+      return {
+        success: true,
+        reply: typeof res.body.reply === 'string' ? res.body.reply : undefined,
+        isPaymentEscalated: Boolean(res.body.isPaymentEscalated),
+        category: typeof res.body.category === 'string' ? res.body.category : undefined,
+        ticketNumber: typeof res.body.ticketNumber === 'string' ? res.body.ticketNumber : undefined,
+        ticketId: typeof res.body.ticketId === 'string' ? res.body.ticketId : undefined,
+      };
+    }
+
+    return {
+      success: false,
+      error: extractApiError(res.body, `Support submission failed (HTTP ${res.statusCode})`),
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      error: errMsg(err) || 'Network error while submitting feedback',
+    };
+  }
 }
 

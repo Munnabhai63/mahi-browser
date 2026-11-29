@@ -9,7 +9,12 @@ import {
   FunnelTrackSchema,
   ActivateLicenseKeySchema,
   RevokeDeviceSchema,
+  ReviewClaimSubmitSchema,
 } from '../validation/commercial-schemas.js';
+import {
+  getReviewClaimStatusForUser,
+  submitReviewClaim,
+} from '../review-reward-service.js';
 import { getCentralUserByIdAsync, verifyAccessToken, type AuthUser } from '../../../05_AUTH/central-auth-service.js';
 import { evaluateUserEntitlements, activateCommercialLicenseForUser } from '../commercial-entitlement-service.js';
 import { createDemoRequest } from '../demo-service.js';
@@ -17,8 +22,12 @@ import { recordFunnelEvent } from '../funnel-service.js';
 import { getUserDevices, revokeCommercialDevice, registerOrUpdateDevice } from '../commercial-device-service.js';
 import { evaluateServerStatus } from '../../../04_LICENSING/license-engine.js';
 import type { LicenseStatus } from '../../../10_CONFIG/shared/types/license.js';
-import { getCommercialPlans, getCommercialPlanById } from '../commercial-plan-service.js';
-import { buildPlanCatalog } from '../pricing-admin-service.js';
+import {
+  getCommercialPlans,
+  getCommercialPlanById,
+  syncCommercialPlansWithPostgresAsync,
+} from '../commercial-plan-service.js';
+import { buildPlanCatalogAsync } from '../pricing-admin-service.js';
 import { checkVersionCompatibility } from '../commercial-version-service.js';
 import { resolveCommercialPlan } from '../payment-service.js';
 import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
@@ -72,7 +81,9 @@ export async function handleClientEntitlementRoutes(
     const hwidParam = (parsedUrl.searchParams.get('hwid') || '').trim();
     const legacyHwidParam = (parsedUrl.searchParams.get('legacyHwid') || parsedUrl.searchParams.get('legacyDeviceId') || '').trim() || undefined;
 
-    // 1. Fetch authoritative central user record (Postgres/SQLite)
+    const entitlements = evaluateUserEntitlements(auth.userId, hwidParam || undefined, undefined, legacyHwidParam);
+
+    // 1. Fetch authoritative central user record (Postgres/SQLite) after trial/subscription expiry checks
     let centralUser: AuthUser | null = null;
     try {
       centralUser = await getCentralUserByIdAsync(auth.userId);
@@ -83,10 +94,8 @@ export async function handleClientEntitlementRoutes(
       });
     }
 
-    const entitlements = evaluateUserEntitlements(auth.userId, hwidParam || undefined, undefined, legacyHwidParam);
-
     // 2. Resolve Plan
-    let rawPlan = centralUser?.planId || entitlements?.plan?.id || entitlements?.planId || 'free';
+    let rawPlan = entitlements?.planId || entitlements?.plan?.id || centralUser?.planId || 'free';
     if (rawPlan === 'plan_free') rawPlan = 'free';
 
     // 3. User status check (Banned / Suspended accounts are immediately demoted)
@@ -106,7 +115,12 @@ export async function handleClientEntitlementRoutes(
     } else if (plan !== 'free') {
       profile_limit = centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || 100;
     } else {
-      profile_limit = entitlements?.maxProfiles || entitlements?.limits?.maxProfiles || 15;
+      const pgFreeQuota = isPostgresConfigured() ? (centralUser?.profileQuota ?? 0) : 0;
+      profile_limit = Math.max(
+        15,
+        pgFreeQuota,
+        entitlements?.maxProfiles || entitlements?.limits?.maxProfiles || 15
+      );
     }
 
     const sync_allowed = !isBannedOrSuspended && (entitlements?.features?.['cloud.sync'] ?? (plan !== 'free'));
@@ -346,6 +360,7 @@ export async function handleClientEntitlementRoutes(
   // 4. PLANS & PRICING (Public)
   // -------------------------------------------------------------
   if (pathname === '/api/v1/plans' && method === 'GET') {
+    await syncCommercialPlansWithPostgresAsync();
     const plans = getCommercialPlans();
     sendJSON(res, 200, { success: true, data: plans });
     return true;
@@ -353,7 +368,7 @@ export async function handleClientEntitlementRoutes(
 
   if ((pathname === '/api/v1/pricing/catalog' || pathname === '/api/v1/plans/catalog') && method === 'GET') {
     try {
-      const catalog = buildPlanCatalog();
+      const catalog = await buildPlanCatalogAsync();
       sendJSON(res, 200, { success: true, data: catalog });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 500 });
@@ -364,6 +379,59 @@ export async function handleClientEntitlementRoutes(
   // -------------------------------------------------------------
   // 5. SOFTWARE VERSIONS & COMPATIBILITY
   // -------------------------------------------------------------
+  if (
+    (routePath === '/api/v1/account/review-claim/status' || routePath === '/v1/account/review-claim/status') &&
+    method === 'GET'
+  ) {
+    const auth = await getAuthUserAsync(req);
+    if (!auth) {
+      sendJSON(res, 401, { success: false, error: 'Unauthorized. Bearer token required.' });
+      return true;
+    }
+    try {
+      const status = await getReviewClaimStatusForUser(auth.userId);
+      sendJSON(res, 200, status);
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 400 });
+    }
+    return true;
+  }
+
+  if (
+    (routePath === '/api/v1/account/review-claim' || routePath === '/v1/account/review-claim') &&
+    method === 'POST'
+  ) {
+    const auth = await getAuthUserAsync(req);
+    if (!auth) {
+      sendJSON(res, 401, { success: false, error: 'Unauthorized. Bearer token required.' });
+      return true;
+    }
+    const rawBody = await parseBody(req);
+    const parsed = validateStrictBody(ReviewClaimSubmitSchema, rawBody, res);
+    if (!parsed.ok) return true;
+    try {
+      const result = await submitReviewClaim(
+        auth.userId,
+        {
+          platform: parsed.data.platform,
+          reviewerNameOrUrl: parsed.data.reviewerNameOrUrl,
+        },
+        { ipAddress: clientIp }
+      );
+      sendJSON(res, result.resubmitted ? 200 : 201, {
+        success: true,
+        claim: result.claim,
+        resubmitted: result.resubmitted,
+        message: result.resubmitted
+          ? 'Review claim updated and resubmitted for verification.'
+          : 'Review claim submitted! Your reward will be credited once verified by our team.',
+      });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 400 });
+    }
+    return true;
+  }
+
   if (pathname === '/api/v1/updates/check' && method === 'GET') {
     const clientVersion = parsedUrl.searchParams.get('clientVersion') || '1.0.0';
     const status = checkVersionCompatibility(clientVersion);

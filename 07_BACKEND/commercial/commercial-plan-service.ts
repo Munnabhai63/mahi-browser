@@ -1,10 +1,25 @@
 import { getDatabase } from '../../06_DATABASE/connection.js';
-import type { CommercialPlan, CommercialPlanLimits, CommercialPlanTier, CommercialRole } from '../../10_CONFIG/shared/types/commercial.js';
+import { getPrismaClient } from '../../06_DATABASE/prisma-client.js';
+import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
+import type { CanonicalPlanId, CommercialPlan, CommercialPlanLimits, CommercialPlanTier, CommercialRole } from '../../10_CONFIG/shared/types/commercial.js';
 import { logCommercialAudit } from './commercial-audit-service.js';
-import { CANONICAL_PLAN_CATALOG, legacyPlanIdToCanonical, calculateAuthoritativeOrderTotal } from './canonical-plan-catalog.js';
+import {
+  CANONICAL_PLAN_CATALOG,
+  INITIAL_PLAN_PRICES,
+  INITIAL_PLAN_PRICES_USD,
+  legacyPlanIdToCanonical,
+  calculateAuthoritativeOrderTotal,
+  registerDbPricingResolver,
+  setDynamicPlanPrices,
+  type DynamicPlanPriceOverride,
+} from './canonical-plan-catalog.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('commercial-plan-service');
+
+const COMMERCIAL_PLANS_SYNC_TTL_MS = 15_000;
+let lastCommercialPlansSyncAtMs = 0;
+let commercialPlansSyncInFlight: Promise<void> | null = null;
 
 interface SqliteCommercialPlanRow {
   id: string;
@@ -15,6 +30,24 @@ interface SqliteCommercialPlanRow {
   limits_json: string | null;
   is_active: number;
   created_at: string;
+  updated_at?: string | null;
+}
+
+export interface StoredPlanPricingMeta {
+  priceInr?: number;
+  monthlyPricePaise?: number;
+  annualPricePaise?: number;
+  priceUsd?: number;
+  monthlyPriceCents?: number;
+  annualPriceCents?: number;
+}
+
+export interface EffectivePlanPricingSnapshot {
+  monthlyPricePaise: number;
+  annualPricePaise: number;
+  monthlyPriceCents: number;
+  annualPriceCents: number;
+  currency: string;
 }
 
 function getCanonicalPlanSpec(canonicalId: string | null) {
@@ -326,8 +359,54 @@ export const DEFAULT_COMMERCIAL_PLANS: CommercialPlan[] = [
   },
 ];
 
-function readActivePricingOverridesSafe(db: ReturnType<typeof getDatabase>): Map<string, { monthlyPricePaise: number; annualPricePaise: number }> {
-  const map = new Map<string, { monthlyPricePaise: number; annualPricePaise: number }>();
+function getTermMonthsForSyncedPlan(planId: string): number {
+  if (planId === 'mahi_growth') return 6;
+  if (planId === 'mahi_ultimate') return 12;
+  return 1;
+}
+
+function roundUsdAmount(cents: number): number {
+  return Math.round(cents) / 100;
+}
+
+function formatUsdValue(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, '');
+}
+
+function extractStoredPricingMeta(limitsJson: string | null | undefined): StoredPlanPricingMeta | null {
+  if (!limitsJson) return null;
+  try {
+    const parsed = JSON.parse(limitsJson) as { _pricing?: StoredPlanPricingMeta } | null;
+    if (parsed && typeof parsed === 'object' && parsed._pricing && typeof parsed._pricing === 'object') {
+      return parsed._pricing;
+    }
+  } catch {
+    // Ignore malformed JSON here; mapRowToPlan logs warnings separately
+  }
+  return null;
+}
+
+function buildLimitsJsonWithPricing(
+  limits: Record<string, unknown>,
+  pricing: StoredPlanPricingMeta | null
+): string {
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(limits)) {
+    if (k !== '_pricing') {
+      clean[k] = v;
+    }
+  }
+  if (pricing) {
+    clean._pricing = pricing;
+  }
+  return JSON.stringify(clean);
+}
+
+function readActivePricingOverridesSafe(
+  db: ReturnType<typeof getDatabase>
+): Map<string, EffectivePlanPricingSnapshot> {
+  const map = new Map<string, EffectivePlanPricingSnapshot>();
   try {
     const row = db
       .prepare("SELECT prices_json FROM pricing_versions WHERE status = 'PUBLISHED' ORDER BY version DESC LIMIT 1")
@@ -337,13 +416,38 @@ function readActivePricingOverridesSafe(db: ReturnType<typeof getDatabase>): Map
         planId?: string;
         monthlyPricePaise?: number;
         annualPricePaise?: number;
+        monthlyPriceCents?: number;
+        annualPriceCents?: number;
+        usdPriceCents?: number;
+        currency?: string;
       }>;
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (item?.planId) {
+            const months = getTermMonthsForSyncedPlan(item.planId);
+            const canonicalItemId = (item.planId === 'plan_free' ? 'free' : item.planId) as CanonicalPlanId;
+            const isSyncedPlan =
+              (LANDING_PAID_PLAN_IDS as readonly string[]).includes(item.planId) || canonicalItemId === 'free';
+            const seedUsd = INITIAL_PLAN_PRICES_USD[canonicalItemId];
+            const explicitAnnualUsdCents =
+              typeof item.usdPriceCents === 'number'
+                ? Math.round(item.usdPriceCents)
+                : typeof item.annualPriceCents === 'number'
+                  ? Math.round(item.annualPriceCents)
+                  : undefined;
+            const annualUsdCents = explicitAnnualUsdCents ?? seedUsd?.annualCents ?? 0;
+            const monthlyUsdCents =
+              typeof item.monthlyPriceCents === 'number'
+                ? Math.round(item.monthlyPriceCents)
+                : isSyncedPlan && explicitAnnualUsdCents !== undefined
+                  ? Math.round(explicitAnnualUsdCents / months)
+                  : (seedUsd?.monthlyCents ?? Math.round(annualUsdCents / months));
             map.set(item.planId, {
-              monthlyPricePaise: Number(item.monthlyPricePaise || 0),
-              annualPricePaise: Number(item.annualPricePaise || 0),
+              monthlyPricePaise: Math.round(Number(item.monthlyPricePaise || 0)),
+              annualPricePaise: Math.round(Number(item.annualPricePaise || 0)),
+              monthlyPriceCents: monthlyUsdCents,
+              annualPriceCents: annualUsdCents,
+              currency: item.currency || 'INR',
             });
           }
         }
@@ -355,25 +459,589 @@ function readActivePricingOverridesSafe(db: ReturnType<typeof getDatabase>): Map
   return map;
 }
 
+function buildSeedPricingMeta(plan: CommercialPlan): StoredPlanPricingMeta {
+  const spec = LANDING_SYNCED_PLAN_SPECS[plan.id as keyof typeof LANDING_SYNCED_PLAN_SPECS];
+  const seedUsd = INITIAL_PLAN_PRICES_USD[(plan.id === 'plan_free' ? 'free' : plan.id) as CanonicalPlanId];
+  const priceInr = spec ? spec.priceInr : plan.priceAnnual;
+  const priceUsd = spec ? spec.priceUsd : roundUsdAmount(seedUsd?.annualCents ?? 0);
+  const months = getTermMonthsForSyncedPlan(plan.id);
+  const annualPricePaise = Math.round(priceInr * 100);
+  const monthlyPricePaise = Math.round(annualPricePaise / months);
+  const annualPriceCents = Math.round(priceUsd * 100);
+  const monthlyPriceCents = Math.round(annualPriceCents / months);
+  return {
+    priceInr,
+    monthlyPricePaise,
+    annualPricePaise,
+    priceUsd,
+    monthlyPriceCents,
+    annualPriceCents,
+  };
+}
+
+function derivePricingSnapshotFromSqliteRow(
+  row: SqliteCommercialPlanRow,
+  versionOverride?: EffectivePlanPricingSnapshot
+): EffectivePlanPricingSnapshot {
+  const meta = extractStoredPricingMeta(row.limits_json);
+  const months = getTermMonthsForSyncedPlan(row.id);
+
+  // Version override wins when published >0, unless commercial_plans was directly edited to a different INR amount
+  const rowAnnualPaise = Math.round(Number(row.price_annual || 0) * 100);
+  const rowMonthlyPaise = Math.round(Number(row.price_monthly || 0) * 100);
+  const isFreeRow = row.id === 'plan_free' || row.id === 'free';
+  const seedInr = INITIAL_PLAN_PRICES.find((p) => p.planId === (isFreeRow ? 'free' : row.id));
+  const metaAnnualPaise = typeof meta?.annualPricePaise === 'number' ? Math.round(meta.annualPricePaise) : rowAnnualPaise;
+  const metaMonthlyPaise = typeof meta?.monthlyPricePaise === 'number' ? Math.round(meta.monthlyPricePaise) : rowMonthlyPaise;
+
+  const annualPricePaise =
+    versionOverride && versionOverride.annualPricePaise > 0 && metaAnnualPaise === rowAnnualPaise
+      ? versionOverride.annualPricePaise
+      : rowAnnualPaise > 0
+        ? rowAnnualPaise
+        : versionOverride?.annualPricePaise || metaAnnualPaise || (!isFreeRow ? seedInr?.annualPricePaise || 0 : 0);
+
+  const monthlyPricePaise =
+    versionOverride && versionOverride.monthlyPricePaise > 0 && metaMonthlyPaise === rowMonthlyPaise
+      ? versionOverride.monthlyPricePaise
+      : rowMonthlyPaise > 0
+        ? rowMonthlyPaise
+        : versionOverride?.monthlyPricePaise ||
+          (metaMonthlyPaise > 0 ? metaMonthlyPaise : !isFreeRow && seedInr?.monthlyPricePaise ? seedInr.monthlyPricePaise : Math.round(annualPricePaise / months));
+
+  const isLandingSynced = (LANDING_SYNCED_PLAN_IDS as readonly string[]).includes(row.id);
+  const canonicalKey = (isFreeRow ? 'free' : row.id) as CanonicalPlanId;
+  const seedUsd = INITIAL_PLAN_PRICES_USD[canonicalKey];
+  const metaUsdCents =
+    typeof meta?.annualPriceCents === 'number' && meta.annualPriceCents >= 0
+      ? Math.round(meta.annualPriceCents)
+      : typeof meta?.priceUsd === 'number' && meta.priceUsd >= 0
+        ? Math.round(meta.priceUsd * 100)
+        : undefined;
+
+  const annualPriceCents =
+    versionOverride && versionOverride.annualPriceCents > 0 && (metaUsdCents === undefined || versionOverride.annualPriceCents !== metaUsdCents)
+      ? versionOverride.annualPriceCents
+      : metaUsdCents !== undefined
+        ? metaUsdCents
+        : versionOverride?.annualPriceCents ?? seedUsd?.annualCents ?? 0;
+
+  const monthlyPriceCents =
+    meta?.monthlyPriceCents !== undefined
+      ? Math.round(meta.monthlyPriceCents)
+      : !isLandingSynced && seedUsd
+        ? (versionOverride && versionOverride.monthlyPriceCents > 0 && metaUsdCents === undefined
+            ? versionOverride.monthlyPriceCents
+            : seedUsd.monthlyCents)
+        : Math.round(annualPriceCents / months);
+
+  return {
+    monthlyPricePaise,
+    annualPricePaise,
+    monthlyPriceCents,
+    annualPriceCents,
+    currency: 'INR',
+  };
+}
+
+/** Seeds ONLY missing commercial plans in SQLite so customized DB pricing is never overwritten. */
 export function syncLandingPlansToSqlite(db = getDatabase()): void {
   const syncedSet = new Set<string>(LANDING_SYNCED_PLAN_IDS);
+  const existingRows = db.prepare('SELECT * FROM commercial_plans').all<SqliteCommercialPlanRow>();
+  const existingMap = new Map(existingRows.map((r) => [r.id, r]));
+
   for (const p of DEFAULT_COMMERCIAL_PLANS) {
     if (!syncedSet.has(p.id)) continue;
-    db.prepare(`
-      INSERT OR REPLACE INTO commercial_plans (
-        id, name, tier, price_monthly, price_annual, limits_json, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      p.id,
-      p.name,
-      p.tier,
-      p.priceMonthly,
-      p.priceAnnual,
-      JSON.stringify(p.limits),
-      p.isActive ? 1 : 0,
-      p.createdAt,
-      new Date().toISOString()
-    );
+    const existing = existingMap.get(p.id);
+    if (!existing) {
+      const seedMeta = buildSeedPricingMeta(p);
+      db.prepare(`
+        INSERT OR IGNORE INTO commercial_plans (
+          id, name, tier, price_monthly, price_annual, limits_json, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        p.id,
+        p.name,
+        p.tier,
+        p.priceMonthly,
+        p.priceAnnual,
+        buildLimitsJsonWithPricing(p.limits as unknown as Record<string, unknown>, seedMeta),
+        p.isActive ? 1 : 0,
+        p.createdAt,
+        new Date().toISOString()
+      );
+      continue;
+    }
+
+    // Backfill _pricing metadata ONLY if missing, preserving stored INR price_monthly/price_annual
+    if (!extractStoredPricingMeta(existing.limits_json)) {
+      let existingLimits: Record<string, unknown> = { ...(p.limits as unknown as Record<string, unknown>) };
+      try {
+        existingLimits = { ...existingLimits, ...(JSON.parse(existing.limits_json || '{}') as Record<string, unknown>) };
+      } catch {
+        // Keep defaults
+      }
+      const seedMeta = buildSeedPricingMeta(p);
+      const months = getTermMonthsForSyncedPlan(p.id);
+      const preservedInrAnnual = Number(existing.price_annual || 0) > 0 ? Number(existing.price_annual) : seedMeta.priceInr || 0;
+      const preservedInrMonthly = Number(existing.price_monthly || 0) > 0 ? Number(existing.price_monthly) : Math.round(preservedInrAnnual / months);
+      const backfilledMeta: StoredPlanPricingMeta = {
+        priceInr: preservedInrAnnual,
+        monthlyPricePaise: Math.round(preservedInrMonthly * 100),
+        annualPricePaise: Math.round(preservedInrAnnual * 100),
+        priceUsd: seedMeta.priceUsd,
+        monthlyPriceCents: seedMeta.monthlyPriceCents,
+        annualPriceCents: seedMeta.annualPriceCents,
+      };
+      db.prepare('UPDATE commercial_plans SET limits_json = ?, updated_at = ? WHERE id = ?').run(
+        buildLimitsJsonWithPricing(existingLimits, backfilledMeta),
+        new Date().toISOString(),
+        existing.id
+      );
+    }
+  }
+}
+
+export function refreshDynamicPricingCacheFromDb(db = getDatabase()): void {
+  const overrides: Record<string, DynamicPlanPriceOverride> = {};
+  try {
+    const versionOverrides = readActivePricingOverridesSafe(db);
+    for (const [planId, snap] of versionOverrides.entries()) {
+      overrides[planId] = {
+        monthlyPricePaise: snap.monthlyPricePaise,
+        annualPricePaise: snap.annualPricePaise,
+        monthlyPriceCents: snap.monthlyPriceCents,
+        annualPriceCents: snap.annualPriceCents,
+      };
+    }
+
+    const planRows = db.prepare('SELECT * FROM commercial_plans').all<SqliteCommercialPlanRow>();
+    for (const row of planRows) {
+      const canonical = legacyPlanIdToCanonical(row.id);
+      if (!canonical) continue;
+      const isLandingSynced = (LANDING_SYNCED_PLAN_IDS as readonly string[]).includes(row.id);
+      const hasMeta = Boolean(extractStoredPricingMeta(row.limits_json));
+      const hasExplicitPrice = Number(row.price_monthly || 0) > 0 || Number(row.price_annual || 0) > 0;
+      if (!isLandingSynced && !hasMeta && !hasExplicitPrice) {
+        continue;
+      }
+      const snap = derivePricingSnapshotFromSqliteRow(row, versionOverrides.get(canonical));
+      overrides[canonical] = {
+        monthlyPricePaise: snap.monthlyPricePaise,
+        annualPricePaise: snap.annualPricePaise,
+        monthlyPriceCents: snap.monthlyPriceCents,
+        annualPriceCents: snap.annualPriceCents,
+      };
+    }
+  } catch {
+    // Database might not be initialized yet during module load
+  }
+  setDynamicPlanPrices(overrides);
+}
+
+registerDbPricingResolver((planId: CanonicalPlanId): DynamicPlanPriceOverride | null => {
+  try {
+    const db = getDatabase();
+    const versionOverrides = readActivePricingOverridesSafe(db);
+    const vOv = versionOverrides.get(planId);
+    const dbPlanId = planId === 'free' ? 'plan_free' : planId;
+    const row = db
+      .prepare('SELECT * FROM commercial_plans WHERE id = ? OR id = ?')
+      .get<SqliteCommercialPlanRow>(planId, dbPlanId);
+    if (row && ((LANDING_SYNCED_PLAN_IDS as readonly string[]).includes(row.id) || extractStoredPricingMeta(row.limits_json))) {
+      const snap = derivePricingSnapshotFromSqliteRow(row, vOv);
+      return {
+        monthlyPricePaise: snap.monthlyPricePaise,
+        annualPricePaise: snap.annualPricePaise,
+        monthlyPriceCents: snap.monthlyPriceCents,
+        annualPriceCents: snap.annualPriceCents,
+      };
+    }
+    if (vOv && (vOv.monthlyPricePaise > 0 || vOv.annualPricePaise > 0 || vOv.annualPriceCents > 0)) {
+      return {
+        monthlyPricePaise: vOv.monthlyPricePaise,
+        annualPricePaise: vOv.annualPricePaise,
+        monthlyPriceCents: vOv.monthlyPriceCents,
+        annualPriceCents: vOv.annualPriceCents,
+      };
+    }
+  } catch {
+    // Uninitialized DB falls back to memory/seed snapshot cleanly
+  }
+  return null;
+});
+
+/** Synchronizes PostgreSQL `commercial_plans` rows non-destructively into local SQLite & runtime cache. */
+export async function syncCommercialPlansWithPostgresAsync(force = false): Promise<void> {
+  const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+  if (!force && !isTest && Date.now() - lastCommercialPlansSyncAtMs < COMMERCIAL_PLANS_SYNC_TTL_MS) {
+    return;
+  }
+  if (commercialPlansSyncInFlight) {
+    await commercialPlansSyncInFlight;
+    return;
+  }
+  commercialPlansSyncInFlight = (async () => {
+    await syncCommercialPlansWithPostgresInternalAsync();
+    if (!isTest) {
+      lastCommercialPlansSyncAtMs = Date.now();
+    }
+  })().finally(() => {
+    commercialPlansSyncInFlight = null;
+  });
+  await commercialPlansSyncInFlight;
+}
+
+async function syncCommercialPlansWithPostgresInternalAsync(): Promise<void> {
+  let db: ReturnType<typeof getDatabase> | null = null;
+  try {
+    db = getDatabase();
+    syncLandingPlansToSqlite(db);
+  } catch {
+    db = null;
+  }
+
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (prisma) {
+    try {
+      const existingPgRows = await prisma.commercial_plans.findMany();
+      const pgMap = new Map(existingPgRows.map((r) => [r.id, r]));
+      const syncedSet = new Set<string>(LANDING_SYNCED_PLAN_IDS);
+      const now = new Date().toISOString();
+
+      for (const p of DEFAULT_COMMERCIAL_PLANS) {
+        if (!syncedSet.has(p.id)) continue;
+        const existingPg = pgMap.get(p.id);
+        if (!existingPg) {
+          const seedMeta = buildSeedPricingMeta(p);
+          const created = await prisma.commercial_plans.create({
+            data: {
+              id: p.id,
+              name: p.name,
+              tier: p.tier,
+              price_monthly: p.priceMonthly,
+              price_annual: p.priceAnnual,
+              limits_json: buildLimitsJsonWithPricing(p.limits as unknown as Record<string, unknown>, seedMeta),
+              is_active: p.isActive ? 1 : 0,
+              created_at: p.createdAt,
+              updated_at: now,
+            },
+          });
+          pgMap.set(p.id, created);
+          continue;
+        }
+
+        // Non-destructively backfill _pricing metadata on PG row only if missing
+        if (!extractStoredPricingMeta(existingPg.limits_json)) {
+          let existingLimits: Record<string, unknown> = { ...(p.limits as unknown as Record<string, unknown>) };
+          try {
+            existingLimits = {
+              ...existingLimits,
+              ...(JSON.parse(existingPg.limits_json || '{}') as Record<string, unknown>),
+            };
+          } catch {
+            // Keep default limits
+          }
+          const seedMeta = buildSeedPricingMeta(p);
+          const months = getTermMonthsForSyncedPlan(p.id);
+          const inrAnnual = Number(existingPg.price_annual || 0) > 0 ? Number(existingPg.price_annual) : seedMeta.priceInr || 0;
+          const inrMonthly = Number(existingPg.price_monthly || 0) > 0 ? Number(existingPg.price_monthly) : Math.round(inrAnnual / months);
+          const backfilledMeta: StoredPlanPricingMeta = {
+            priceInr: inrAnnual,
+            monthlyPricePaise: Math.round(inrMonthly * 100),
+            annualPricePaise: Math.round(inrAnnual * 100),
+            priceUsd: seedMeta.priceUsd,
+            monthlyPriceCents: seedMeta.monthlyPriceCents,
+            annualPriceCents: seedMeta.annualPriceCents,
+          };
+          const updated = await prisma.commercial_plans.update({
+            where: { id: existingPg.id },
+            data: {
+              limits_json: buildLimitsJsonWithPricing(existingLimits, backfilledMeta),
+              updated_at: now,
+            },
+          });
+          pgMap.set(p.id, updated);
+        }
+      }
+
+      if (db) {
+        const localRows = db.prepare('SELECT * FROM commercial_plans').all<SqliteCommercialPlanRow>();
+        const localById = new Map(localRows.map((lr) => [lr.id, lr]));
+        const syncedPricingOverrides: Array<{
+          planId: string;
+          monthlyPricePaise: number;
+          annualPricePaise: number;
+          monthlyPriceCents: number;
+          annualPriceCents: number;
+          usdPriceCents: number;
+        }> = [];
+        for (const row of pgMap.values()) {
+          const existingLocal = localById.get(row.id);
+          const rowChanged =
+            !existingLocal ||
+            existingLocal.name !== row.name ||
+            existingLocal.tier !== row.tier ||
+            Number(existingLocal.price_monthly) !== Number(row.price_monthly) ||
+            Number(existingLocal.price_annual) !== Number(row.price_annual) ||
+            (existingLocal.limits_json || '') !== (row.limits_json || '') ||
+            Number(existingLocal.is_active) !== Number(row.is_active);
+          if (rowChanged) {
+            db.prepare(`
+              INSERT OR REPLACE INTO commercial_plans (
+                id, name, tier, price_monthly, price_annual, limits_json, is_active, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              row.id,
+              row.name,
+              row.tier,
+              row.price_monthly,
+              row.price_annual,
+              row.limits_json,
+              row.is_active,
+              row.created_at,
+              row.updated_at || now
+            );
+          }
+          if ((LANDING_SYNCED_PLAN_IDS as readonly string[]).includes(row.id)) {
+            const meta = extractStoredPricingMeta(row.limits_json);
+            const months = getTermMonthsForSyncedPlan(row.id);
+            const annualPaise = Math.round(Number(row.price_annual || 0) * 100);
+            const monthlyPaise =
+              Number(row.price_monthly || 0) > 0
+                ? Math.round(Number(row.price_monthly) * 100)
+                : Math.round(annualPaise / months);
+            const annualCents =
+              typeof meta?.annualPriceCents === 'number'
+                ? Math.round(meta.annualPriceCents)
+                : typeof meta?.priceUsd === 'number'
+                  ? Math.round(meta.priceUsd * 100)
+                  : INITIAL_PLAN_PRICES_USD[(row.id === 'plan_free' ? 'free' : row.id) as CanonicalPlanId]?.annualCents ?? 0;
+            const monthlyCents =
+              typeof meta?.monthlyPriceCents === 'number'
+                ? Math.round(meta.monthlyPriceCents)
+                : Math.round(annualCents / months);
+            syncedPricingOverrides.push({
+              planId: row.id === 'plan_free' ? 'free' : row.id,
+              monthlyPricePaise: annualPaise > 0 && row.id === 'mahi_starter' ? annualPaise : monthlyPaise,
+              annualPricePaise: annualPaise,
+              monthlyPriceCents: monthlyCents,
+              annualPriceCents: annualCents,
+              usdPriceCents: annualCents,
+            });
+          }
+        }
+        syncActivePublishedPricingVersionInSqlite(db, syncedPricingOverrides);
+      }
+    } catch (err: unknown) {
+      log.warn('[CommercialPlanService] PostgreSQL commercial_plans sync failed, using SQLite:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  if (db) {
+    refreshDynamicPricingCacheFromDb(db);
+  }
+}
+
+export function syncActivePublishedPricingVersionInSqlite(
+  db: ReturnType<typeof getDatabase>,
+  updates: Array<{
+    planId: string;
+    monthlyPricePaise?: number;
+    annualPricePaise?: number;
+    monthlyPriceCents?: number;
+    annualPriceCents?: number;
+    usdPriceCents?: number;
+  }>
+): void {
+  if (updates.length === 0) return;
+  try {
+    const activeRow = db
+      .prepare("SELECT version, prices_json FROM pricing_versions WHERE status = 'PUBLISHED' ORDER BY version DESC LIMIT 1")
+      .get() as { version: number; prices_json?: string | null } | undefined;
+    if (!activeRow?.prices_json) return;
+
+    const existing = JSON.parse(activeRow.prices_json) as Array<Record<string, unknown>>;
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const item of existing) {
+      if (typeof item?.planId === 'string') {
+        byId.set(item.planId, { ...item });
+      }
+    }
+
+    for (const u of updates) {
+      const canonical = u.planId === 'plan_free' ? 'free' : u.planId;
+      const cur = byId.get(canonical) || { planId: canonical, currency: 'INR' };
+      if (typeof u.monthlyPricePaise === 'number' && Number.isFinite(u.monthlyPricePaise)) {
+        cur.monthlyPricePaise = Math.round(u.monthlyPricePaise);
+      }
+      if (typeof u.annualPricePaise === 'number' && Number.isFinite(u.annualPricePaise)) {
+        cur.annualPricePaise = Math.round(u.annualPricePaise);
+      }
+      if (typeof u.usdPriceCents === 'number' && Number.isFinite(u.usdPriceCents)) {
+        cur.usdPriceCents = Math.round(u.usdPriceCents);
+        cur.annualPriceCents = Math.round(u.usdPriceCents);
+      }
+      if (typeof u.annualPriceCents === 'number' && Number.isFinite(u.annualPriceCents)) {
+        cur.annualPriceCents = Math.round(u.annualPriceCents);
+        if (cur.usdPriceCents === undefined) {
+          cur.usdPriceCents = Math.round(u.annualPriceCents);
+        }
+      }
+      if (typeof u.monthlyPriceCents === 'number' && Number.isFinite(u.monthlyPriceCents)) {
+        cur.monthlyPriceCents = Math.round(u.monthlyPriceCents);
+      }
+      byId.set(canonical, cur);
+    }
+
+    const nextPricesJson = JSON.stringify(Array.from(byId.values()));
+    if (nextPricesJson !== activeRow.prices_json) {
+      db.prepare('UPDATE pricing_versions SET prices_json = ? WHERE version = ?').run(
+        nextPricesJson,
+        activeRow.version
+      );
+    }
+  } catch {
+    // pricing_versions may not be initialized in minimal unit test DBs
+  }
+}
+
+export async function persistPlanPricingUpdatesAsync(
+  updates: Array<{
+    planId: string;
+    monthlyPricePaise?: number;
+    annualPricePaise?: number;
+    monthlyPriceCents?: number;
+    annualPriceCents?: number;
+    usdPriceCents?: number;
+  }>
+): Promise<void> {
+  if (updates.length === 0) return;
+  lastCommercialPlansSyncAtMs = 0;
+  let db: ReturnType<typeof getDatabase> | null = null;
+  try {
+    db = getDatabase();
+    syncLandingPlansToSqlite(db);
+  } catch {
+    db = null;
+  }
+
+  const now = new Date().toISOString();
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+
+  for (const item of updates) {
+    const dbId = item.planId === 'free' ? 'plan_free' : item.planId;
+    if (!(LANDING_SYNCED_PLAN_IDS as readonly string[]).includes(dbId)) continue;
+    const basePlan = DEFAULT_COMMERCIAL_PLANS.find((p) => p.id === dbId);
+    if (!basePlan) continue;
+    const months = getTermMonthsForSyncedPlan(dbId);
+
+    const currentRow = db
+      ? db.prepare('SELECT * FROM commercial_plans WHERE id = ?').get<SqliteCommercialPlanRow>(dbId)
+      : undefined;
+    const currentSnap = currentRow
+      ? derivePricingSnapshotFromSqliteRow(currentRow)
+      : {
+          ...buildSeedPricingMeta(basePlan),
+          monthlyPricePaise: buildSeedPricingMeta(basePlan).monthlyPricePaise || 0,
+          annualPricePaise: buildSeedPricingMeta(basePlan).annualPricePaise || 0,
+          monthlyPriceCents: buildSeedPricingMeta(basePlan).monthlyPriceCents || 0,
+          annualPriceCents: buildSeedPricingMeta(basePlan).annualPriceCents || 0,
+          currency: 'INR',
+        };
+
+    const nextAnnualPaise =
+      typeof item.annualPricePaise === 'number' && Number.isFinite(item.annualPricePaise)
+        ? Math.round(item.annualPricePaise)
+        : currentSnap.annualPricePaise;
+    const nextMonthlyPaise =
+      typeof item.monthlyPricePaise === 'number' && Number.isFinite(item.monthlyPricePaise)
+        ? Math.round(item.monthlyPricePaise)
+        : Math.round(nextAnnualPaise / months);
+
+    const nextAnnualCents =
+      typeof item.usdPriceCents === 'number' && Number.isFinite(item.usdPriceCents)
+        ? Math.round(item.usdPriceCents)
+        : typeof item.annualPriceCents === 'number' && Number.isFinite(item.annualPriceCents)
+          ? Math.round(item.annualPriceCents)
+          : currentSnap.annualPriceCents;
+    const nextMonthlyCents =
+      typeof item.monthlyPriceCents === 'number' && Number.isFinite(item.monthlyPriceCents)
+        ? Math.round(item.monthlyPriceCents)
+        : Math.round(nextAnnualCents / months);
+
+    const priceInr = Math.round(nextAnnualPaise / 100);
+    const monthlyInr = dbId === 'mahi_starter' ? priceInr : Math.round(nextMonthlyPaise / 100);
+    const priceUsd = roundUsdAmount(nextAnnualCents);
+
+    let mergedLimits: Record<string, unknown> = { ...(basePlan.limits as unknown as Record<string, unknown>) };
+    if (currentRow?.limits_json) {
+      try {
+        mergedLimits = { ...mergedLimits, ...(JSON.parse(currentRow.limits_json) as Record<string, unknown>) };
+      } catch {
+        // Keep base limits
+      }
+    }
+
+    const nextMeta: StoredPlanPricingMeta = {
+      priceInr,
+      monthlyPricePaise: dbId === 'mahi_starter' ? nextAnnualPaise : nextMonthlyPaise,
+      annualPricePaise: nextAnnualPaise,
+      priceUsd,
+      monthlyPriceCents: nextMonthlyCents,
+      annualPriceCents: nextAnnualCents,
+    };
+    const nextLimitsJson = buildLimitsJsonWithPricing(mergedLimits, nextMeta);
+
+    if (db) {
+      db.prepare(`
+        INSERT OR REPLACE INTO commercial_plans (
+          id, name, tier, price_monthly, price_annual, limits_json, is_active, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        dbId,
+        currentRow?.name || basePlan.name,
+        currentRow?.tier || basePlan.tier,
+        monthlyInr,
+        priceInr,
+        nextLimitsJson,
+        currentRow?.is_active ?? (basePlan.isActive ? 1 : 0),
+        currentRow?.created_at || basePlan.createdAt,
+        now
+      );
+    }
+
+    if (prisma) {
+      try {
+        const existingPg = await prisma.commercial_plans.findUnique({ where: { id: dbId } });
+        await prisma.commercial_plans.upsert({
+          where: { id: dbId },
+          update: {
+            price_monthly: monthlyInr,
+            price_annual: priceInr,
+            limits_json: nextLimitsJson,
+            updated_at: now,
+          },
+          create: {
+            id: dbId,
+            name: existingPg?.name || basePlan.name,
+            tier: existingPg?.tier || basePlan.tier,
+            price_monthly: monthlyInr,
+            price_annual: priceInr,
+            limits_json: nextLimitsJson,
+            is_active: existingPg?.is_active ?? (basePlan.isActive ? 1 : 0),
+            created_at: existingPg?.created_at || basePlan.createdAt,
+            updated_at: now,
+          },
+        });
+      } catch (err: unknown) {
+        log.warn(`[CommercialPlanService] Failed persisting plan "${dbId}" pricing to PostgreSQL:`, err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+
+  if (db) {
+    refreshDynamicPricingCacheFromDb(db);
   }
 }
 
@@ -387,52 +1055,86 @@ export function getAdminSyncedPlans(options?: { includeFree?: boolean }): AdminS
   } catch {
     db = null;
   }
-  const pricingOverrides = db ? readActivePricingOverridesSafe(db) : new Map();
+  const pricingOverrides = db ? readActivePricingOverridesSafe(db) : new Map<string, EffectivePlanPricingSnapshot>();
+  const dbRows = db
+    ? new Map(
+        db
+          .prepare('SELECT * FROM commercial_plans')
+          .all<SqliteCommercialPlanRow>()
+          .map((r) => [r.id, r])
+      )
+    : new Map<string, SqliteCommercialPlanRow>();
 
   return targetIds.map((id) => {
     const spec = LANDING_SYNCED_PLAN_SPECS[id];
     const basePlan = DEFAULT_COMMERCIAL_PLANS.find((p) => p.id === id) ?? DEFAULT_COMMERCIAL_PLANS[0];
-    const override = pricingOverrides.get(id);
-    const termInr =
-      !spec.isFree && override && override.annualPricePaise > 0
-        ? Math.round(override.annualPricePaise / 100)
-        : spec.priceInr;
-    const monthlyEqInr =
-      spec.id === 'mahi_starter'
+    const dbRow = dbRows.get(id);
+    const mappedDbPlan = dbRow ? mapRowToPlan(dbRow) : basePlan;
+    const overrideKey = id === 'plan_free' ? 'free' : id;
+    const override = pricingOverrides.get(overrideKey);
+    const snap = dbRow
+      ? derivePricingSnapshotFromSqliteRow(dbRow, override)
+      : {
+          ...buildSeedPricingMeta(basePlan),
+          monthlyPricePaise: override?.monthlyPricePaise ?? buildSeedPricingMeta(basePlan).monthlyPricePaise ?? 0,
+          annualPricePaise: override?.annualPricePaise ?? buildSeedPricingMeta(basePlan).annualPricePaise ?? 0,
+          monthlyPriceCents: override?.monthlyPriceCents ?? buildSeedPricingMeta(basePlan).monthlyPriceCents ?? 0,
+          annualPriceCents: override?.annualPriceCents ?? buildSeedPricingMeta(basePlan).annualPriceCents ?? 0,
+          currency: 'INR',
+        };
+
+    const months = getTermMonthsForSyncedPlan(id);
+    const termInr = spec.isFree ? 0 : Math.round((snap.annualPricePaise || 0) / 100);
+    const monthlyEqInr = spec.isFree
+      ? 0
+      : id === 'mahi_starter'
         ? termInr
-        : spec.id === 'mahi_growth'
-          ? Math.round(termInr / 6)
-          : spec.id === 'mahi_ultimate'
-            ? Math.round(termInr / 12)
-            : 0;
+        : Math.round((snap.annualPricePaise || 0) / 100 / months);
+    const termUsd = spec.isFree ? 0 : roundUsdAmount(snap.annualPriceCents || 0);
+    const monthlyEqUsd = spec.isFree
+      ? 0
+      : id === 'mahi_starter'
+        ? termUsd
+        : roundUsdAmount(Math.round((snap.annualPriceCents || 0) / months));
+
     const billingLabelInr =
-      spec.id === 'mahi_starter'
+      id === 'mahi_starter'
         ? `1 MONTH ACCESS • ₹${termInr.toLocaleString('en-IN')} / MO`
-        : spec.id === 'mahi_growth'
+        : id === 'mahi_growth'
           ? `6 MONTHS ACCESS • ₹${monthlyEqInr.toLocaleString('en-IN')} / MO (SAVE 72%)`
-          : spec.id === 'mahi_ultimate'
+          : id === 'mahi_ultimate'
             ? `ANNUAL ACCESS • ₹${monthlyEqInr.toLocaleString('en-IN')} / MO (SAVE 79%)`
             : spec.billingLabelInr;
 
+    const billingLabelUsd =
+      id === 'mahi_starter'
+        ? `1 MONTH ACCESS • $${formatUsdValue(termUsd)} / MO`
+        : id === 'mahi_growth'
+          ? `6 MONTHS ACCESS • $${formatUsdValue(monthlyEqUsd)} / MO (SAVE 72%)`
+          : id === 'mahi_ultimate'
+            ? `ANNUAL ACCESS • $${formatUsdValue(monthlyEqUsd)} / MO (SAVE 79%)`
+            : spec.billingLabelUsd;
+
     return {
-      ...basePlan,
-      name: spec.name,
-      tier: spec.tier,
+      ...mappedDbPlan,
+      id,
+      name: mappedDbPlan.name || spec.name,
+      tier: mappedDbPlan.tier || spec.tier,
       priceMonthly: monthlyEqInr,
       priceAnnual: termInr,
-      limits: { ...basePlan.limits },
+      limits: { ...mappedDbPlan.limits },
       landingSlug: spec.landingSlug,
       category: spec.category,
       billingCycle: spec.billingCycle,
       termLabel: spec.termLabel,
       billingLabelInr,
-      billingLabelUsd: spec.billingLabelUsd,
+      billingLabelUsd,
       defaultDurationType: spec.defaultDurationType,
       durationDays: spec.durationDays,
       priceInr: termInr,
-      priceUsd: spec.priceUsd,
+      priceUsd: termUsd,
       monthlyEquivalentInr: monthlyEqInr,
-      monthlyEquivalentUsd: spec.monthlyEquivalentUsd,
+      monthlyEquivalentUsd: monthlyEqUsd,
       savingsLabel: spec.savingsLabel,
       badge: spec.badge,
       isPopular: spec.isPopular,
@@ -489,12 +1191,9 @@ export function getCommercialPlanById(planId: string): CommercialPlan | null {
     : (resolved.startsWith('plan_') ? resolved : `plan_${resolved}`);
   let row = db.prepare('SELECT * FROM commercial_plans WHERE id = ? OR id = ?').get<SqliteCommercialPlanRow>(resolved, normalizedId);
   if (!row) {
-    row = db.prepare('SELECT * FROM commercial_plans WHERE LOWER(tier) = ?').get<SqliteCommercialPlanRow>(resolved.toLowerCase());
-  }
-  if (!row) {
     // Prefer exact default plan IDs (e.g. plan_pro, plan_free, mahi_starter/growth/ultimate)
-    // before falling back to legacy alias remapping on unseeded test databases.
-    // Note: keep plan_business routed through canonical business_growth (100 profiles) for quota tests.
+    // and canonical legacy aliases (e.g. 'pro' -> 'professional_100', 'business' -> 'business_growth')
+    // before falling back to generic tier matching (since multiple plans share tier='PRO'/'BUSINESS').
     const directDefault =
       resolved !== 'plan_business'
         ? DEFAULT_COMMERCIAL_PLANS.find((p) => p.id === raw || p.id === resolved)
@@ -533,6 +1232,11 @@ export function getCommercialPlanById(planId: string): CommercialPlan | null {
         isActive: canonical.status === 'ACTIVE',
         createdAt: '2026-01-01T00:00:00.000Z',
       };
+    }
+
+    row = db.prepare('SELECT * FROM commercial_plans WHERE LOWER(tier) = ?').get<SqliteCommercialPlanRow>(resolved.toLowerCase());
+    if (row) {
+      return mapRowToPlan(row);
     }
 
     // Check in default list if not yet inserted
@@ -596,6 +1300,8 @@ export function updateCommercialPlan(
     tier: CommercialPlanTier;
     priceMonthly: number;
     priceAnnual: number;
+    priceUsd: number;
+    priceUsdCents: number;
     limits: Partial<CommercialPlanLimits>;
     isActive: boolean;
   }>,
@@ -605,35 +1311,99 @@ export function updateCommercialPlan(
   const current = getCommercialPlanById(planId);
   if (!current) return null;
 
+  const existingRow = db
+    .prepare('SELECT * FROM commercial_plans WHERE id = ?')
+    .get<SqliteCommercialPlanRow>(current.id);
+  const existingMeta = extractStoredPricingMeta(existingRow?.limits_json);
+  const months = getTermMonthsForSyncedPlan(current.id);
+
   const mergedLimits: CommercialPlanLimits = {
     ...current.limits,
     ...(dto.limits || {}),
   };
 
+  const nextAnnualInr = dto.priceAnnual !== undefined ? dto.priceAnnual : current.priceAnnual;
+  const nextMonthlyInr =
+    dto.priceMonthly !== undefined
+      ? dto.priceMonthly
+      : dto.priceAnnual !== undefined
+        ? (current.id === 'mahi_starter' ? nextAnnualInr : Math.round(nextAnnualInr / months))
+        : current.priceMonthly;
+
+  const nextAnnualPaise = Math.round(nextAnnualInr * 100);
+  const nextMonthlyPaise = Math.round(nextMonthlyInr * 100);
+  const nextUsdCents =
+    typeof dto.priceUsdCents === 'number' && Number.isFinite(dto.priceUsdCents)
+      ? Math.round(dto.priceUsdCents)
+      : typeof dto.priceUsd === 'number' && Number.isFinite(dto.priceUsd)
+        ? Math.round(dto.priceUsd * 100)
+        : existingMeta?.annualPriceCents ??
+          (typeof existingMeta?.priceUsd === 'number' ? Math.round(existingMeta.priceUsd * 100) : undefined);
+
+  const nextMeta: StoredPlanPricingMeta | null =
+    existingMeta || nextUsdCents !== undefined || dto.priceAnnual !== undefined || dto.priceMonthly !== undefined
+      ? {
+          ...(existingMeta || {}),
+          priceInr: nextAnnualInr,
+          monthlyPricePaise: nextMonthlyPaise,
+          annualPricePaise: nextAnnualPaise,
+          ...(nextUsdCents !== undefined
+            ? {
+                priceUsd: roundUsdAmount(nextUsdCents),
+                annualPriceCents: nextUsdCents,
+                monthlyPriceCents: Math.round(nextUsdCents / months),
+              }
+            : {}),
+        }
+      : null;
+
   const updated: CommercialPlan = {
     ...current,
     name: dto.name !== undefined ? dto.name.trim() : current.name,
     tier: dto.tier !== undefined ? dto.tier : current.tier,
-    priceMonthly: dto.priceMonthly !== undefined ? dto.priceMonthly : current.priceMonthly,
-    priceAnnual: dto.priceAnnual !== undefined ? dto.priceAnnual : current.priceAnnual,
+    priceMonthly: nextMonthlyInr,
+    priceAnnual: nextAnnualInr,
     limits: mergedLimits,
     isActive: dto.isActive !== undefined ? dto.isActive : current.isActive,
   };
 
+  const now = new Date().toISOString();
+  const nextLimitsJson = buildLimitsJsonWithPricing(
+    updated.limits as unknown as Record<string, unknown>,
+    nextMeta
+  );
+
   db.prepare(`
     INSERT OR REPLACE INTO commercial_plans (
-      id, name, tier, price_monthly, price_annual, limits_json, is_active, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      id, name, tier, price_monthly, price_annual, limits_json, is_active, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     updated.id,
     updated.name,
     updated.tier,
     updated.priceMonthly,
     updated.priceAnnual,
-    JSON.stringify(updated.limits),
+    nextLimitsJson,
     updated.isActive ? 1 : 0,
-    updated.createdAt
+    updated.createdAt,
+    now
   );
+
+  syncActivePublishedPricingVersionInSqlite(db, [
+    {
+      planId: updated.id,
+      monthlyPricePaise: nextMonthlyPaise,
+      annualPricePaise: nextAnnualPaise,
+      ...(nextUsdCents !== undefined
+        ? {
+            usdPriceCents: nextUsdCents,
+            annualPriceCents: nextUsdCents,
+            monthlyPriceCents: Math.round(nextUsdCents / months),
+          }
+        : {}),
+    },
+  ]);
+  refreshDynamicPricingCacheFromDb(db);
 
   logCommercialAudit({
     actorId: actor.id,
@@ -644,6 +1414,54 @@ export function updateCommercialPlan(
     targetId: planId,
     details: `Updated plan "${updated.name}" limits and configuration`,
   });
+
+  return updated;
+}
+
+export async function updateCommercialPlanAsync(
+  planId: string,
+  dto: Parameters<typeof updateCommercialPlan>[1],
+  actor: { id: string; name: string; role: CommercialRole } = { id: 'admin', name: 'Admin', role: 'ADMIN' }
+): Promise<CommercialPlan | null> {
+  await syncCommercialPlansWithPostgresAsync();
+  const updated = updateCommercialPlan(planId, dto, actor);
+  if (!updated) return null;
+
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (prisma) {
+    try {
+      const db = getDatabase();
+      const row = db
+        .prepare('SELECT * FROM commercial_plans WHERE id = ?')
+        .get<SqliteCommercialPlanRow>(updated.id);
+      const now = new Date().toISOString();
+      await prisma.commercial_plans.upsert({
+        where: { id: updated.id },
+        update: {
+          name: updated.name,
+          tier: updated.tier,
+          price_monthly: updated.priceMonthly,
+          price_annual: updated.priceAnnual,
+          limits_json: row?.limits_json || JSON.stringify(updated.limits),
+          is_active: updated.isActive ? 1 : 0,
+          updated_at: now,
+        },
+        create: {
+          id: updated.id,
+          name: updated.name,
+          tier: updated.tier,
+          price_monthly: updated.priceMonthly,
+          price_annual: updated.priceAnnual,
+          limits_json: row?.limits_json || JSON.stringify(updated.limits),
+          is_active: updated.isActive ? 1 : 0,
+          created_at: updated.createdAt,
+          updated_at: now,
+        },
+      });
+    } catch (err: unknown) {
+      log.warn(`[CommercialPlanService] Failed mirroring updated plan "${updated.id}" to PostgreSQL:`, err instanceof Error ? err.message : String(err));
+    }
+  }
 
   return updated;
 }
@@ -668,7 +1486,14 @@ function mapRowToPlan(r: SqliteCommercialPlanRow): CommercialPlan {
       };
 
   try {
-    limits = { ...limits, ...JSON.parse(r.limits_json || '{}') };
+    const parsedLimits = JSON.parse(r.limits_json || '{}') as Record<string, unknown>;
+    const cleanLimits: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(parsedLimits)) {
+      if (k !== '_pricing') {
+        cleanLimits[k] = v;
+      }
+    }
+    limits = { ...limits, ...cleanLimits };
   } catch (parseErr) {
     log.warn('Failed parsing plan limits_json in commercial-plan-service', {
       planId: r.id,

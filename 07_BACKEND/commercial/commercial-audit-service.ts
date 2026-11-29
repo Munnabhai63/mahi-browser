@@ -4,6 +4,30 @@ import type { CommercialAuditLog, CommercialAuditResult, CommercialRole } from '
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('commercial-audit-service');
+const MAX_SQLITE_AUDIT_ROWS = 10_000;
+const AUDIT_PRUNE_CHECK_INTERVAL = 250;
+let auditInsertCountSincePrune = 0;
+
+function pruneSqliteAuditLogsIfOversized(db: SqliteWrapper): void {
+  try {
+    const countRow = db.prepare('SELECT COUNT(*) as c FROM commercial_audit_logs').get() as { c?: number } | undefined;
+    const total = Number(countRow?.c ?? 0);
+    if (total > MAX_SQLITE_AUDIT_ROWS + 2_000) {
+      db.prepare(`
+        DELETE FROM commercial_audit_logs
+        WHERE id IN (
+          SELECT id FROM commercial_audit_logs
+          ORDER BY created_at DESC
+          LIMIT -1 OFFSET ?
+        )
+      `).run(MAX_SQLITE_AUDIT_ROWS);
+    }
+  } catch (err) {
+    log.debug('Skipped SQLite commercial_audit_logs pruning', {
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 interface SqliteCommercialAuditRow {
   id: string;
@@ -87,6 +111,12 @@ export function logCommercialAudit(params: {
     result,
     now
   );
+
+  auditInsertCountSincePrune++;
+  if (auditInsertCountSincePrune >= AUDIT_PRUNE_CHECK_INTERVAL) {
+    auditInsertCountSincePrune = 0;
+    pruneSqliteAuditLogsIfOversized(db);
+  }
 
   return {
     id,

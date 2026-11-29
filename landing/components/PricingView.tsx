@@ -6,6 +6,7 @@ import { getRuntimePaymentMetadata } from '../../10_CONFIG/contact-config';
 import {
   PRICING_PLANS,
   getPlanBillingCycle,
+  mergeCatalogIntoPricingPlans,
   type PlanTier,
   type SelectedPlanModalInfo,
 } from './pricing/pricing-data';
@@ -23,6 +24,7 @@ import {
 export default function PricingView() {
   const initialContact = getRuntimePaymentMetadata();
   const [currency, setCurrency] = useState<'INR' | 'USD'>('INR');
+  const [plans, setPlans] = useState<PlanTier[]>(PRICING_PLANS);
 
   // Indian UPI Modal state (build-time env defaults + live Gateway hydration)
   const [isUpiModalOpen, setIsUpiModalOpen] = useState(false);
@@ -34,6 +36,7 @@ export default function PricingView() {
   const [selectedUpiPlan, setSelectedUpiPlan] = useState<SelectedPlanModalInfo | null>(null);
 
   const [isYoupiEnabled, setIsYoupiEnabled] = useState(false);
+  const [isChainPaymentsEnabled, setIsChainPaymentsEnabled] = useState(false);
   const [isStripeEnabled, setIsStripeEnabled] = useState(false);
   const [isUsdtEnabled, setIsUsdtEnabled] = useState(initialContact.usdt.enabled);
   const [usdtAddress, setUsdtAddress] = useState(initialContact.usdt.address);
@@ -99,9 +102,15 @@ export default function PricingView() {
       }
 
       const statusParam = params.get('status');
+      const providerParam = (params.get('provider') || '').toLowerCase();
+      const orderIdParam = params.get('orderId') || '';
       if (statusParam === 'success') {
-        setCheckoutNotice('Payment completed! Your MAHI Browser subscription is activating.');
-      } else if (statusParam === 'cancelled') {
+        setCheckoutNotice(
+          orderIdParam
+            ? 'Payment submitted! Verifying confirmation and activating your MAHI Browser subscription...'
+            : 'Payment completed! Your MAHI Browser subscription is activating.'
+        );
+      } else if (statusParam === 'cancelled' || statusParam === 'cancel') {
         setCheckoutError('Checkout was cancelled before completion. Select a plan to retry anytime.');
       }
 
@@ -120,7 +129,66 @@ export default function PricingView() {
           openCryptoModal(matched);
         }
       }
+
+      if (statusParam === 'success' && orderIdParam && (providerParam === 'chainpayments' || providerParam === 'youpi_pg')) {
+        const statusEndpoint =
+          providerParam === 'chainpayments'
+            ? `${BRAND.apiUrl}/api/v1/billing/chainpayments/status/${encodeURIComponent(orderIdParam)}`
+            : `${BRAND.apiUrl}/api/v1/billing/youpi/status/${encodeURIComponent(orderIdParam)}`;
+        const verifyReturnOrder = async (attempt: number) => {
+          try {
+            const resp = await fetch(statusEndpoint, { credentials: 'include', cache: 'no-store' });
+            if (!mounted) return;
+            if (resp.ok) {
+              const data = (await resp.json()) as { status?: string; error?: string };
+              if (data.status === 'SUCCEEDED') {
+                setCheckoutNotice('Payment confirmed! Your MAHI Browser subscription is now active.');
+                return;
+              }
+              if (data.status === 'FAILED' || data.status === 'AMOUNT_MISMATCH') {
+                setCheckoutNotice(null);
+                setCheckoutError(data.error || 'Payment could not be verified. Please contact support or retry.');
+                return;
+              }
+              if (attempt < 5 && data.status === 'PENDING') {
+                setTimeout(() => {
+                  if (mounted) void verifyReturnOrder(attempt + 1);
+                }, 3500);
+              }
+            }
+          } catch {
+            // Non-blocking fallback: notice already informs user
+          }
+        };
+        void verifyReturnOrder(0);
+      }
     }
+
+    const fetchLiveCatalog = async () => {
+      try {
+        const resp = await fetch(`${BRAND.apiUrl}/api/v1/pricing/catalog`, { cache: 'no-store' });
+        if (resp.ok) {
+          const catalogPayload: unknown = await resp.json();
+          if (mounted) {
+            const merged = mergeCatalogIntoPricingPlans(PRICING_PLANS, catalogPayload);
+            setPlans(merged);
+            if (typeof window !== 'undefined') {
+              const params = new URLSearchParams(window.location.search);
+              const reqPlan = params.get('plan');
+              if (reqPlan) {
+                const updatedPlan = merged.find((p) => p.id === reqPlan);
+                if (updatedPlan) {
+                  if (params.get('openUpi') === '1') openManualUpiModal(updatedPlan);
+                  else if (params.get('openCrypto') === '1') openCryptoModal(updatedPlan);
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.debug('[PricingView] live catalog fetch failed, using fallback plans', err);
+      }
+    };
 
     const fetchSessionStatus = async () => {
       try {
@@ -144,7 +212,7 @@ export default function PricingView() {
 
     const fetchGateways = async () => {
       try {
-        const resp = await fetch(`${BRAND.apiUrl}/api/v1/billing/gateways`);
+        const resp = await fetch(`${BRAND.apiUrl}/api/v1/billing/gateways`, { cache: 'no-store' });
         if (resp.ok) {
           const data = (await resp.json()) as {
             gateways?: Array<{
@@ -165,6 +233,10 @@ export default function PricingView() {
             const youpi = data.gateways.find((g) => g.id === 'youpi_pg');
             if (youpi?.enabled) {
               setIsYoupiEnabled(true);
+            }
+            const chainpayments = data.gateways.find((g) => g.id === 'chainpayments');
+            if (chainpayments?.enabled) {
+              setIsChainPaymentsEnabled(true);
             }
             const stripe = data.gateways.find((g) => g.id === 'stripe');
             if (stripe?.enabled) {
@@ -197,6 +269,7 @@ export default function PricingView() {
         }
       }
     };
+    void fetchLiveCatalog();
     void fetchSessionStatus();
     void fetchGateways();
     return () => {
@@ -220,7 +293,7 @@ export default function PricingView() {
   const startOnlineCheckout = useCallback(async (
     plan: PlanTier,
     targetCurrency: 'INR' | 'USD',
-    provider: 'youpi_pg' | 'stripe'
+    provider: 'youpi_pg' | 'chainpayments' | 'stripe'
   ): Promise<{ redirected: boolean; error?: string }> => {
     if (typeof window === 'undefined') {
       return { redirected: false };
@@ -252,8 +325,8 @@ export default function PricingView() {
           billingCycle: cycle,
           provider,
           currency: targetCurrency,
-          successUrl: `${origin}/pricing?status=success&plan=${encodeURIComponent(plan.id)}&currency=${targetCurrency}`,
-          cancelUrl: `${origin}/pricing?status=cancelled&plan=${encodeURIComponent(plan.id)}&currency=${targetCurrency}`,
+          successUrl: `${origin}/pricing?status=success&provider=${provider}&plan=${encodeURIComponent(plan.id)}&currency=${targetCurrency}`,
+          cancelUrl: `${origin}/pricing?status=cancelled&provider=${provider}&plan=${encodeURIComponent(plan.id)}&currency=${targetCurrency}`,
         }),
       });
 
@@ -294,7 +367,7 @@ export default function PricingView() {
     const planId = params.get('plan');
     const urlCurrency = (params.get('currency') || '').toUpperCase();
     const targetCurrency: 'INR' | 'USD' = urlCurrency === 'USD' ? 'USD' : 'INR';
-    const matchedPlan = PRICING_PLANS.find((p) => p.id === planId);
+    const matchedPlan = plans.find((p) => p.id === planId);
 
     params.delete('autoCheckout');
     const nextQuery = params.toString();
@@ -307,7 +380,14 @@ export default function PricingView() {
     if (!matchedPlan || !hasAuthToken) return;
 
     if (targetCurrency === 'USD') {
-      if (isStripeEnabled) {
+      if (isChainPaymentsEnabled) {
+        void startOnlineCheckout(matchedPlan, 'USD', 'chainpayments').then((res) => {
+          if (!res.redirected && res.error) {
+            if (isUsdtEnabled && usdtAddress) openCryptoModal(matchedPlan);
+            else setCheckoutError(res.error);
+          }
+        });
+      } else if (isStripeEnabled) {
         void startOnlineCheckout(matchedPlan, 'USD', 'stripe').then((res) => {
           if (!res.redirected && res.error) {
             setCheckoutError(res.error);
@@ -326,10 +406,12 @@ export default function PricingView() {
       openManualUpiModal(matchedPlan);
     }
   }, [
+    plans,
     gatewaysLoaded,
     authChecked,
     hasAuthToken,
     isYoupiEnabled,
+    isChainPaymentsEnabled,
     isStripeEnabled,
     isUsdtEnabled,
     usdtAddress,
@@ -352,6 +434,15 @@ export default function PricingView() {
 
       openManualUpiModal(plan);
     } else {
+      if (isChainPaymentsEnabled) {
+        const result = await startOnlineCheckout(plan, 'USD', 'chainpayments');
+        if (result.redirected) return;
+        if (result.error && !isStripeEnabled && !isUsdtEnabled) {
+          setCheckoutError(result.error);
+          return;
+        }
+      }
+
       if (isStripeEnabled) {
         const result = await startOnlineCheckout(plan, 'USD', 'stripe');
         if (result.redirected) return;
@@ -363,11 +454,8 @@ export default function PricingView() {
 
       if (isUsdtEnabled && usdtAddress) {
         openCryptoModal(plan);
-      } else {
-        const result = await startOnlineCheckout(plan, 'USD', 'stripe');
-        if (!result.redirected && result.error) {
-          setCheckoutError(result.error);
-        }
+      } else if (!isChainPaymentsEnabled && !isStripeEnabled) {
+        setCheckoutError('USD crypto checkout is being activated. Please pay via INR (0% UPI) or contact support.');
       }
     }
   };
@@ -413,7 +501,7 @@ export default function PricingView() {
                   currency === 'USD' ? 'bg-white text-black shadow-sm font-semibold' : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                USD ($)
+                USD ($ / USDT)
               </button>
             </div>
           </div>
@@ -434,10 +522,11 @@ export default function PricingView() {
           )}
 
           <PlanGrid
-            plans={PRICING_PLANS}
+            plans={plans}
             currency={currency}
             activeCheckoutPlanId={activeCheckoutPlanId}
             isYoupiEnabled={isYoupiEnabled}
+            isChainPaymentsEnabled={isChainPaymentsEnabled}
             isStripeEnabled={isStripeEnabled}
             isUsdtEnabled={isUsdtEnabled}
             usdtAddress={usdtAddress}
@@ -451,9 +540,10 @@ export default function PricingView() {
       </section>
 
       <ComparisonMatrix
-        plans={PRICING_PLANS}
+        plans={plans}
         currency={currency}
         isYoupiEnabled={isYoupiEnabled}
+        isChainPaymentsEnabled={isChainPaymentsEnabled}
         isStripeEnabled={isStripeEnabled}
         isUsdtEnabled={isUsdtEnabled}
         onPlanClick={handlePlanClick}

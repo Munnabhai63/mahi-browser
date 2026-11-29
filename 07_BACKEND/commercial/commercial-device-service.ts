@@ -15,6 +15,24 @@ import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('commercial-device-service');
 
+const DEVICE_LIMIT_AUDIT_COOLDOWN_MS = 15 * 60 * 1000;
+const MAX_COOLDOWN_ENTRIES = 5_000;
+const deviceLimitAuditCooldown = new Map<string, number>();
+
+function shouldLogDeviceLimitDenied(userId: string, deviceId: string): boolean {
+  const key = `${userId}:${deviceId}`;
+  const nowMs = Date.now();
+  const lastLoggedAt = deviceLimitAuditCooldown.get(key);
+  if (lastLoggedAt !== undefined && nowMs - lastLoggedAt < DEVICE_LIMIT_AUDIT_COOLDOWN_MS) {
+    return false;
+  }
+  if (deviceLimitAuditCooldown.size >= MAX_COOLDOWN_ENTRIES) {
+    deviceLimitAuditCooldown.clear();
+  }
+  deviceLimitAuditCooldown.set(key, nowMs);
+  return true;
+}
+
 interface SqliteCommercialDeviceRow {
   id: string;
   user_id: string;
@@ -144,17 +162,19 @@ export function registerOrUpdateDevice(params: {
   ).get(params.userId) as { count?: number } | undefined)?.count || 0;
 
   if (activeCount >= maxAllowed) {
-    logCommercialAudit({
-      actorId: params.userId,
-      actorName: 'User',
-      actorRole: 'USER',
-      action: 'DEVICE_LIMIT_DENIED',
-      targetType: 'DEVICE',
-      targetId: deviceId,
-      details: `Device activation denied. Active devices (${activeCount}/${maxAllowed}) reached for device "${deviceName}"`,
-      ipAddress: params.ipAddress,
-      result: 'WARNING',
-    });
+    if (shouldLogDeviceLimitDenied(params.userId, deviceId)) {
+      logCommercialAudit({
+        actorId: params.userId,
+        actorName: 'User',
+        actorRole: 'USER',
+        action: 'DEVICE_LIMIT_DENIED',
+        targetType: 'DEVICE',
+        targetId: deviceId,
+        details: `Device activation denied. Active devices (${activeCount}/${maxAllowed}) reached for device "${deviceName}"`,
+        ipAddress: params.ipAddress,
+        result: 'WARNING',
+      });
+    }
 
     return {
       success: false,

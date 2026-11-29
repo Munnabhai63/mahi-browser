@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import type { CreateProfileDTO } from '../../../10_CONFIG/shared/types/profile.js';
 import type {
@@ -17,6 +17,7 @@ import {
 import type { AccountAuthTab } from './AccountAuthView.js';
 
 interface UseAccountModalActionsParams {
+  isOpen?: boolean;
   onClose: () => void;
   showToast: (toast: Omit<ToastItem, 'id'>) => void;
   selectedPlanId: 'mahi_starter' | 'mahi_growth' | 'mahi_ultimate';
@@ -40,6 +41,10 @@ interface UseAccountModalActionsParams {
   forgotPassword: (email: string) => Promise<{ success: boolean; message?: string; error?: string }>;
   resetPassword: (token: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   createCheckoutSession: (payload: AccountCheckoutPayload) => Promise<{ success: boolean; session?: AccountCheckoutSession; error?: string }>;
+  verifyOrderStatus?: (
+    provider: 'youpi_pg' | 'chainpayments',
+    orderId: string
+  ) => Promise<{ success: boolean; status: string; gatewayStatus?: string; error?: string }>;
   submitManualUpiPayment: (payload: {
     plan_id: string;
     utr: string;
@@ -58,6 +63,7 @@ interface UseAccountModalActionsParams {
 
 export function useAccountModalActions(params: UseAccountModalActionsParams) {
   const {
+    isOpen = true,
     onClose,
     showToast,
     selectedPlanId,
@@ -81,6 +87,7 @@ export function useAccountModalActions(params: UseAccountModalActionsParams) {
     forgotPassword,
     resetPassword,
     createCheckoutSession,
+    verifyOrderStatus,
     submitManualUpiPayment,
     submitManualCryptoPayment,
     activateTrial,
@@ -109,6 +116,44 @@ export function useAccountModalActions(params: UseAccountModalActionsParams) {
   const [txHashInput, setTxHashInput] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
   const [paymentSubmittedStatus, setPaymentSubmittedStatus] = useState<string | null>(null);
+  const [activeCheckoutPoll, setActiveCheckoutPoll] = useState<{
+    provider: 'youpi_pg' | 'chainpayments';
+    orderId: string;
+  } | null>(null);
+  const pollAttemptsRef = useRef(0);
+
+  useEffect(() => {
+    if (!isOpen || !activeCheckoutPoll || !verifyOrderStatus) return;
+    pollAttemptsRef.current = 0;
+    const poll = async () => {
+      pollAttemptsRef.current += 1;
+      const res = await verifyOrderStatus(activeCheckoutPoll.provider, activeCheckoutPoll.orderId);
+      if (res?.status === 'SUCCEEDED') {
+        setActiveCheckoutPoll(null);
+        setPaymentSubmittedStatus('SUCCEEDED');
+        showToast({
+          type: 'success',
+          title: 'Subscription Activated!',
+          message: 'Your payment has been confirmed and your MAHI plan is now active.',
+        });
+        return;
+      }
+      if (res?.status === 'FAILED' || res?.status === 'AMOUNT_MISMATCH' || pollAttemptsRef.current >= 45) {
+        setActiveCheckoutPoll(null);
+        if (res?.status === 'FAILED' || res?.status === 'AMOUNT_MISMATCH') {
+          showToast({
+            type: 'error',
+            title: 'Payment Verification',
+            message: res.error || 'Checkout session expired or did not complete.',
+          });
+        }
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, activeCheckoutPoll, verifyOrderStatus, showToast]);
 
   const usdtNetwork = paymentInfo?.usdt_network || CONTACT_CONFIG.USDT_NETWORK;
 
@@ -566,19 +611,34 @@ export function useAccountModalActions(params: UseAccountModalActionsParams) {
     });
   };
 
-  const handleOnlineCheckout = async () => {
+  const handleOnlineCheckout = async (overrideMethod?: 'upi' | 'crypto') => {
+    const targetMethod = overrideMethod || paymentMethod;
+    const provider = targetMethod === 'crypto' ? 'chainpayments' : 'youpi_pg';
+    const currency = targetMethod === 'crypto' ? 'USD' : 'INR';
     try {
       const res = await createCheckoutSession({
         planId: selectedPlanId,
         billingCycle: selectedBillingCycle,
-        provider: 'youpi_pg',
-        currency: 'INR',
+        provider,
+        currency,
       });
       if (res?.success) {
+        const orderId =
+          typeof res.session?.orderId === 'string' && res.session.orderId
+            ? res.session.orderId
+            : typeof res.session?.sessionId === 'string' && res.session.sessionId
+              ? res.session.sessionId
+              : '';
+        if (orderId && verifyOrderStatus) {
+          setActiveCheckoutPoll({ provider, orderId });
+        }
         showToast({
           type: 'success',
           title: 'Checkout Opened',
-          message: 'Secure checkout session launched in your browser.',
+          message:
+            targetMethod === 'crypto'
+              ? 'ChainPayments crypto checkout launched in your browser. Waiting for automatic confirmation...'
+              : 'Secure UPI checkout launched in your browser. Waiting for automatic confirmation...',
         });
         if (!window.mahiAPI?.accountCreateCheckoutSession && res.session?.checkoutUrl) {
           window.open(res.session.checkoutUrl, '_blank');
@@ -597,6 +657,25 @@ export function useAccountModalActions(params: UseAccountModalActionsParams) {
         message: getErrorMessageText(err, 'Failed to start online checkout.'),
       });
     }
+  };
+
+  const handleRefreshActiveCheckoutOrHistory = async () => {
+    if (activeCheckoutPoll && verifyOrderStatus) {
+      const res = await verifyOrderStatus(activeCheckoutPoll.provider, activeCheckoutPoll.orderId);
+      if (res?.status === 'SUCCEEDED') {
+        setActiveCheckoutPoll(null);
+        setPaymentSubmittedStatus('SUCCEEDED');
+        showToast({
+          type: 'success',
+          title: 'Subscription Activated!',
+          message: 'Payment confirmed and plan upgraded.',
+        });
+        return;
+      }
+    }
+    await fetchPaymentHistory();
+    await fetchPlanLimits({ force: true });
+    showToast({ type: 'info', title: 'Refreshed', message: 'Payment status updated.' });
   };
 
   const handleSubmitPayment = async (e: React.FormEvent) => {
@@ -736,6 +815,8 @@ export function useAccountModalActions(params: UseAccountModalActionsParams) {
     isSubmittingPayment,
     paymentSubmittedStatus,
     setPaymentSubmittedStatus,
+    isPollingOnlinePayment: Boolean(activeCheckoutPoll),
+    handleRefreshActiveCheckoutOrHistory,
     handleSignupSubmit,
     handleGoogleLogin,
     handleTokenLoginSubmit,

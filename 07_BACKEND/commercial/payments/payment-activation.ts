@@ -1,17 +1,19 @@
 import crypto from 'node:crypto';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import { isPostgresConfigured, getCentralRepository } from '../../../06_DATABASE/central-repository.js';
-import { getCommercialPlanById } from '../commercial-plan-service.js';
+import { getCommercialPlanById, syncCommercialPlansWithPostgresAsync } from '../commercial-plan-service.js';
 import type { BillingCycleType } from '../../../10_CONFIG/shared/types/commercial.js';
 import {
   type AuthoritativeOrderTotal,
   calculateAuthoritativeOrderTotal,
   legacyPlanIdToCanonical,
+  normalizeBillingCurrency,
   normalizeBillingCycle,
   resolveSubscriptionDurationDays,
 } from '../canonical-plan-catalog.js';
 import { getUserById } from '../commercial-auth-service.js';
 import { getCentralUserByIdAsync } from '../../../05_AUTH/central-auth-service.js';
+import { getEmailProvider } from '../../../05_AUTH/email-service.js';
 import { ensurePgCommercialMirror, syncCommercialMirrorFromAuthSqlite } from '../../../05_AUTH/user-model-unifier.js';
 import { createLicense } from '../../../04_LICENSING/license-engine.js';
 import { assertNotEmergencyFrozen } from '../../services/kill-switch-service.js';
@@ -63,6 +65,52 @@ interface SqliteIdRow {
   id: string;
 }
 
+export async function sendAutomatedPaymentReceiptEmail(params: {
+  userId: string;
+  planId: string;
+  planName?: string;
+  amountCents: number;
+  currency: string;
+  licenceKey?: string;
+  validUntil?: string;
+}): Promise<void> {
+  try {
+    let userEmail: string | undefined;
+    if (isPostgresConfigured()) {
+      const centralUser = await getCentralUserByIdAsync(params.userId);
+      userEmail = centralUser?.email;
+    }
+    if (!userEmail) {
+      userEmail = getUserById(params.userId)?.email;
+    }
+    if (!userEmail) {
+      return;
+    }
+
+    const plan = resolveCommercialPlan(params.planId);
+    const displayPlanName = params.planName || plan?.name || params.planId;
+    const isUsd = normalizeBillingCurrency(params.currency) === 'USD';
+    const formattedAmount = isUsd
+      ? `$${(params.amountCents / 100).toFixed(2)} USD`
+      : `₹${(params.amountCents / 100).toFixed(2)}`;
+
+    await getEmailProvider().sendPaymentApprovedEmail({
+      email: userEmail,
+      planName: displayPlanName,
+      amountInr: formattedAmount,
+      paidAt: new Date().toISOString(),
+      licenceKey: params.licenceKey,
+      validUntil: params.validUntil,
+    });
+  } catch (err: unknown) {
+    log.warn('[PaymentService] Automated receipt email failed (non-fatal)', {
+      userId: params.userId,
+      planId: params.planId,
+      err: errMsg(err),
+    });
+  }
+}
+
 export async function createCheckoutSessionImpl(
   req: CheckoutSessionRequest,
   defaultProvider: PaymentProviderType,
@@ -70,6 +118,7 @@ export async function createCheckoutSessionImpl(
   providerType?: PaymentProviderType
 ): Promise<CheckoutSessionResponse> {
   await assertNotEmergencyFrozen('checkout');
+  await syncCommercialPlansWithPostgresAsync();
   const pgClient = resolvePgBillingClient(['commercial_payments', 'auth_users']);
   const db = pgClient ? null : getDatabase();
 
@@ -97,8 +146,12 @@ export async function createCheckoutSessionImpl(
   }
 
   const effectiveBillingCycle = normalizeBillingCycle(req.billingCycle, plan.id);
+  const resolvedCurrency = normalizeBillingCurrency(
+    req.currency || (plan.id.startsWith('plan_') ? 'USD' : 'INR')
+  );
   const normalizedReq: CheckoutSessionRequest = {
     ...req,
+    currency: resolvedCurrency,
     billingCycle: effectiveBillingCycle,
   };
 
@@ -106,13 +159,13 @@ export async function createCheckoutSessionImpl(
   let authoritativeBreakdown: AuthoritativeOrderTotal | null = null;
   const isLegacyPlan = plan.id.startsWith('plan_') && plan.priceMonthly > 0;
 
-  if (isLegacyPlan && !normalizedReq.extraMembers && !normalizedReq.extraProxyGb && (!normalizedReq.currency || normalizedReq.currency === 'USD')) {
+  if (isLegacyPlan && !normalizedReq.extraMembers && !normalizedReq.extraProxyGb && resolvedCurrency === 'USD') {
     amountCents = calculatePlanAmountCents(plan, effectiveBillingCycle);
   } else {
     const orderTotal = calculateAuthoritativeOrderTotal({
       planId: req.planId,
       billingCycle: effectiveBillingCycle,
-      currency: req.currency || (plan.id.startsWith('plan_') ? 'USD' : 'INR'),
+      currency: resolvedCurrency,
       extraMembers: req.extraMembers,
       extraProxyGb: req.extraProxyGb,
     });
@@ -150,8 +203,13 @@ export async function createCheckoutSessionImpl(
     }
   }
 
-  const resolvedCurrency = (normalizedReq.currency || (plan.id.startsWith('plan_') ? 'USD' : 'INR')).toUpperCase();
-  const effectiveProvider = providerType || (resolvedCurrency === 'INR' ? 'youpi_pg' : defaultProvider);
+  const effectiveProvider =
+    providerType ||
+    (resolvedCurrency === 'INR'
+      ? 'youpi_pg'
+      : process.env.CHAINPAYMENTS_API_KEY
+        ? 'chainpayments'
+        : defaultProvider);
   const provider = getProvider(effectiveProvider);
   const session = await provider.createCheckoutSession(normalizedReq, plan, amountCents);
   if (normalizedReq.idempotencyKey) {
@@ -253,7 +311,14 @@ export async function createCheckoutSessionImpl(
   return session;
 }
 
-export function validateWebhookEventAmountAndPlan(event: PaymentWebhookEvent): void {
+export function validateWebhookEventAmountAndPlan(
+  event: PaymentWebhookEvent,
+  options?: { lockedPayment?: CommercialPaymentRow | null }
+): void {
+  if (event.type === 'webhook.test' || event.type === 'payment.pending') {
+    return;
+  }
+
   if (event.type === 'payment.succeeded' || event.type === 'payment.failed') {
     if (!event.planId?.trim()) {
       throw new Error('PLAN_NOT_FOUND: Webhook references missing or empty planId.');
@@ -264,7 +329,8 @@ export function validateWebhookEventAmountAndPlan(event: PaymentWebhookEvent): v
     return;
   }
 
-  const isUsd = event.currency === 'USD';
+  const normalizedCurrency = normalizeBillingCurrency(event.currency);
+  const isUsd = normalizedCurrency === 'USD';
   let expectedAmount: number;
   if (event.planId.startsWith('plan_')) {
     const targetPlan = getCommercialPlanById(event.planId);
@@ -293,9 +359,18 @@ export function validateWebhookEventAmountAndPlan(event: PaymentWebhookEvent): v
     }
   }
 
-  if (event.type === 'payment.succeeded' && event.amountCents < expectedAmount) {
+  const locked = options?.lockedPayment;
+  const requiredAmount =
+    locked &&
+    locked.amount_cents > 0 &&
+    legacyPlanIdToCanonical(locked.plan_id) === legacyPlanIdToCanonical(event.planId) &&
+    normalizeBillingCurrency(locked.currency) === normalizedCurrency
+      ? Math.min(expectedAmount, locked.amount_cents)
+      : expectedAmount;
+
+  if (event.type === 'payment.succeeded' && event.amountCents < requiredAmount) {
     throw new Error(
-      `AMOUNT_TAMPERING_DETECTED: Paid amount (${event.amountCents}) is less than required plan price (${expectedAmount}).`
+      `AMOUNT_TAMPERING_DETECTED: Paid amount (${event.amountCents}) is less than required plan price (${requiredAmount}).`
     );
   }
 }
@@ -319,6 +394,7 @@ export async function activateSubscriptionFromPaymentImpl(params: {
   invoice: PaymentInvoiceRecord;
   licence: { rawKey: string; keyMasked: string } | null;
   planSyncFailed?: boolean;
+  alreadyProcessed?: boolean;
 }> {
   await assertNotEmergencyFrozen('license_minting');
   const targetPlan = resolveCommercialPlan(params.planId);
@@ -375,6 +451,7 @@ export async function activateSubscriptionFromPaymentImpl(params: {
         invoice: PaymentInvoiceRecord;
         licence: { rawKey: string; keyMasked: string } | null;
         planSyncFailed?: boolean;
+        alreadyProcessed?: boolean;
       };
     }> => {
       if (
@@ -449,6 +526,7 @@ export async function activateSubscriptionFromPaymentImpl(params: {
             },
             licence: null,
             planSyncFailed: false,
+            alreadyProcessed: true,
           },
         };
       }
@@ -642,6 +720,7 @@ export async function activateSubscriptionFromPaymentImpl(params: {
       invoice: PaymentInvoiceRecord;
       licence: { rawKey: string; keyMasked: string } | null;
       planSyncFailed?: boolean;
+      alreadyProcessed?: boolean;
     } | null = null;
 
     const runUpdates = () => {
@@ -687,6 +766,7 @@ export async function activateSubscriptionFromPaymentImpl(params: {
           },
           licence: null,
           planSyncFailed: false,
+          alreadyProcessed: true,
         };
         return;
       }
@@ -745,9 +825,17 @@ export async function activateSubscriptionFromPaymentImpl(params: {
         VALUES (?, ?, 'placeholder', 'placeholder', 'Subscriber', ?, ?, ?)
       `).run(params.userId, `${params.userId}@commercial.local`, targetPlan.id, now, now);
       db.prepare(`
-        INSERT OR IGNORE INTO commercial_plans (id, name, tier, limits_json, created_at)
-        VALUES (?, 'Plan', 'pro', '{}', ?)
-      `).run(targetPlan.id, now);
+        INSERT OR IGNORE INTO commercial_plans (id, name, tier, price_monthly, price_annual, limits_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        targetPlan.id,
+        targetPlan.name || 'Plan',
+        targetPlan.tier || 'PRO',
+        Number(targetPlan.priceMonthly || 0),
+        Number(targetPlan.priceAnnual || 0),
+        JSON.stringify(targetPlan.limits || {}),
+        now
+      );
 
       db.prepare(`
         INSERT INTO commercial_subscriptions (
@@ -875,6 +963,7 @@ export async function activateSubscriptionFromPaymentImpl(params: {
     },
     licence: licenceResult,
     planSyncFailed,
+    alreadyProcessed: false,
   };
 }
 
@@ -894,6 +983,17 @@ export async function handleWebhookImpl(
   }
 
   const event = provider.parseWebhookPayload(rawPayload);
+  if (event.type === 'webhook.test') {
+    return {
+      success: true,
+      eventId: event.id,
+      type: event.type,
+      message: `Successfully processed ${event.type} event.`,
+    };
+  }
+
+  await syncCommercialPlansWithPostgresAsync();
+
   const now = new Date().toISOString();
 
   const pgClient = resolvePgBillingClient([
@@ -905,8 +1005,20 @@ export async function handleWebhookImpl(
     'auth_users',
   ]);
 
+  let pendingReceiptEmail:
+    | {
+        userId: string;
+        planId: string;
+        planName?: string;
+        amountCents: number;
+        currency: string;
+        licenceKey?: string;
+        validUntil?: string;
+      }
+    | null = null;
+
   if (pgClient) {
-    return await withPgTransaction(pgClient, async (tx) => {
+    const pgOutcome = await withPgTransaction(pgClient, async (tx) => {
       if (!tx.commercial_webhook_events || !tx.commercial_payments) {
         throw new Error('PG webhook billing delegates unavailable inside transaction');
       }
@@ -953,8 +1065,7 @@ export async function handleWebhookImpl(
         };
       }
 
-      let correlatedPaymentId: string | undefined;
-      if (!event.userId || !event.planId) {
+      if (event.type !== 'payment.pending') {
         const lookupKeys = [event.externalPaymentId, event.externalOrderId].filter(
           (v): v is string => typeof v === 'string' && v.trim().length > 0
         );
@@ -984,58 +1095,77 @@ export async function handleWebhookImpl(
             });
           }
         }
+
+        const correlatedPaymentId = correlatedPayment?.id;
         if (correlatedPayment) {
-          correlatedPaymentId = correlatedPayment.id;
           event.userId = event.userId || correlatedPayment.user_id;
           event.planId = event.planId || correlatedPayment.plan_id;
           event.billingCycle = (event.metadata?.billingCycle || correlatedPayment.billing_cycle || event.billingCycle) as BillingCycleType;
           event.currency = correlatedPayment.currency || event.currency;
         }
-      }
 
-      validateWebhookEventAmountAndPlan(event);
+        validateWebhookEventAmountAndPlan(event, { lockedPayment: correlatedPayment });
 
-      if (event.type === 'payment.succeeded') {
-        await activateSubscriptionFromPaymentImpl({
-          userId: event.userId,
-          planId: event.planId,
-          billingCycle: event.billingCycle,
-          amountCents: event.amountCents,
-          currency: event.currency,
-          provider: event.provider,
-          externalPaymentId: event.externalPaymentId,
-          externalOrderId: event.externalOrderId,
-          receiptUrl: event.receiptUrl,
-          metadata: event.metadata,
-          tx,
-          targetPaymentId: correlatedPaymentId,
-        });
-      } else if (event.type === 'payment.failed') {
-        const failId = `pay_fail_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-        await tx.commercial_payments.create({
-          data: {
-            id: failId,
-            user_id: event.userId,
-            subscription_id: null,
-            provider: event.provider,
-            external_order_id: event.externalOrderId || null,
-            external_payment_id: event.externalPaymentId,
-            amount_cents: event.amountCents,
+        if (event.type === 'payment.succeeded') {
+          const activation = await activateSubscriptionFromPaymentImpl({
+            userId: event.userId,
+            planId: event.planId,
+            billingCycle: event.billingCycle,
+            amountCents: event.amountCents,
             currency: event.currency,
-            status: 'FAILED',
-            plan_id: event.planId,
-            billing_cycle: event.billingCycle,
-            receipt_url: null,
-            metadata_json: JSON.stringify(event.metadata || {}),
-            created_at: now,
-            updated_at: now,
-          },
-        });
-      } else if (event.type === 'subscription.cancelled') {
-        await tx.commercial_subscriptions?.updateMany({
-          where: { user_id: event.userId, status: 'ACTIVE' },
-          data: { status: 'CANCELLED', updated_at: now },
-        });
+            provider: event.provider,
+            externalPaymentId: event.externalPaymentId,
+            externalOrderId: event.externalOrderId,
+            receiptUrl: event.receiptUrl,
+            metadata: event.metadata,
+            tx,
+            targetPaymentId: correlatedPaymentId,
+          });
+          if (!activation.alreadyProcessed) {
+            pendingReceiptEmail = {
+              userId: event.userId,
+              planId: activation.subscription.planId,
+              planName: activation.subscription.planName,
+              amountCents: event.amountCents,
+              currency: event.currency,
+              licenceKey: activation.licence?.rawKey,
+              validUntil: activation.subscription.expiresAt,
+            };
+          }
+        } else if (event.type === 'payment.failed') {
+          if (correlatedPayment && correlatedPayment.status === 'PENDING') {
+            await tx.commercial_payments.update({
+              where: { id: correlatedPayment.id },
+              data: { status: 'FAILED', updated_at: now },
+            });
+          } else if (!correlatedPayment) {
+            const failId = `pay_fail_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+            await tx.commercial_payments.create({
+              data: {
+                id: failId,
+                user_id: event.userId,
+                subscription_id: null,
+                provider: event.provider,
+                external_order_id: event.externalOrderId || null,
+                external_payment_id: event.externalPaymentId,
+                amount_cents: event.amountCents,
+                currency: event.currency,
+                status: 'FAILED',
+                plan_id: event.planId,
+                billing_cycle: event.billingCycle,
+                receipt_url: null,
+                metadata_json: JSON.stringify(event.metadata || {}),
+                created_at: now,
+                updated_at: now,
+              },
+            });
+          }
+        } else if (event.type === 'subscription.cancelled') {
+          await tx.commercial_subscriptions?.updateMany({
+            where: { user_id: event.userId, status: 'ACTIVE' },
+            data: { status: 'CANCELLED', updated_at: now },
+          });
+        }
       }
 
       if (typeof tx.commercial_webhook_events.updateMany === 'function') {
@@ -1057,6 +1187,11 @@ export async function handleWebhookImpl(
         message: `Successfully processed ${event.type} event.`,
       };
     });
+
+    if (pendingReceiptEmail) {
+      await sendAutomatedPaymentReceiptEmail(pendingReceiptEmail);
+    }
+    return pgOutcome;
   }
 
   const db = getDatabase();
@@ -1077,8 +1212,7 @@ export async function handleWebhookImpl(
   }
 
   try {
-    let correlatedPaymentId: string | undefined;
-    if (!event.userId || !event.planId) {
+    if (event.type !== 'payment.pending') {
       const lookupKeys = [event.externalPaymentId, event.externalOrderId].filter(
         (v): v is string => typeof v === 'string' && v.trim().length > 0
       );
@@ -1092,59 +1226,77 @@ export async function handleWebhookImpl(
             .get(key, key, key) as unknown as CommercialPaymentRow | undefined) || null;
         if (correlatedPayment) break;
       }
+      const correlatedPaymentId = correlatedPayment?.id;
       if (correlatedPayment) {
-        correlatedPaymentId = correlatedPayment.id;
         event.userId = event.userId || correlatedPayment.user_id;
         event.planId = event.planId || correlatedPayment.plan_id;
         event.billingCycle = (event.metadata?.billingCycle || correlatedPayment.billing_cycle || event.billingCycle) as BillingCycleType;
         event.currency = correlatedPayment.currency || event.currency;
       }
-    }
 
-    validateWebhookEventAmountAndPlan(event);
+      validateWebhookEventAmountAndPlan(event, { lockedPayment: correlatedPayment });
 
-    if (event.type === 'payment.succeeded') {
-      await activateSubscriptionFromPaymentImpl({
-        userId: event.userId,
-        planId: event.planId,
-        billingCycle: event.billingCycle,
-        amountCents: event.amountCents,
-        currency: event.currency,
-        provider: event.provider,
-        externalPaymentId: event.externalPaymentId,
-        externalOrderId: event.externalOrderId,
-        receiptUrl: event.receiptUrl,
-        metadata: event.metadata,
-        targetPaymentId: correlatedPaymentId,
-      });
-    } else if (event.type === 'payment.failed') {
-      const failId = `pay_fail_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      db.prepare(`
-        INSERT INTO commercial_payments (
-          id, user_id, subscription_id, provider, external_order_id, external_payment_id,
-          amount_cents, currency, status, plan_id, billing_cycle, receipt_url, metadata_json,
-          created_at, updated_at
-        ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'FAILED', ?, ?, NULL, ?, ?, ?)
-      `).run(
-        failId,
-        event.userId,
-        event.provider,
-        event.externalOrderId || null,
-        event.externalPaymentId,
-        event.amountCents,
-        event.currency,
-        event.planId,
-        event.billingCycle,
-        JSON.stringify(event.metadata || {}),
-        now,
-        now
-      );
-    } else if (event.type === 'subscription.cancelled') {
-      db.prepare(`
-        UPDATE commercial_subscriptions
-        SET status = 'CANCELLED'
-        WHERE user_id = ? AND status = 'ACTIVE'
-      `).run(event.userId);
+      if (event.type === 'payment.succeeded') {
+        const activation = await activateSubscriptionFromPaymentImpl({
+          userId: event.userId,
+          planId: event.planId,
+          billingCycle: event.billingCycle,
+          amountCents: event.amountCents,
+          currency: event.currency,
+          provider: event.provider,
+          externalPaymentId: event.externalPaymentId,
+          externalOrderId: event.externalOrderId,
+          receiptUrl: event.receiptUrl,
+          metadata: event.metadata,
+          targetPaymentId: correlatedPaymentId,
+        });
+        if (!activation.alreadyProcessed) {
+          pendingReceiptEmail = {
+            userId: event.userId,
+            planId: activation.subscription.planId,
+            planName: activation.subscription.planName,
+            amountCents: event.amountCents,
+            currency: event.currency,
+            licenceKey: activation.licence?.rawKey,
+            validUntil: activation.subscription.expiresAt,
+          };
+        }
+      } else if (event.type === 'payment.failed') {
+        if (correlatedPayment && correlatedPayment.status === 'PENDING') {
+          db.prepare("UPDATE commercial_payments SET status = 'FAILED', updated_at = ? WHERE id = ?").run(
+            now,
+            correlatedPayment.id
+          );
+        } else if (!correlatedPayment) {
+          const failId = `pay_fail_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+          db.prepare(`
+            INSERT INTO commercial_payments (
+              id, user_id, subscription_id, provider, external_order_id, external_payment_id,
+              amount_cents, currency, status, plan_id, billing_cycle, receipt_url, metadata_json,
+              created_at, updated_at
+            ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 'FAILED', ?, ?, NULL, ?, ?, ?)
+          `).run(
+            failId,
+            event.userId,
+            event.provider,
+            event.externalOrderId || null,
+            event.externalPaymentId,
+            event.amountCents,
+            event.currency,
+            event.planId,
+            event.billingCycle,
+            JSON.stringify(event.metadata || {}),
+            now,
+            now
+          );
+        }
+      } else if (event.type === 'subscription.cancelled') {
+        db.prepare(`
+          UPDATE commercial_subscriptions
+          SET status = 'CANCELLED'
+          WHERE user_id = ? AND status = 'ACTIVE'
+        `).run(event.userId);
+      }
     }
 
     db.prepare("UPDATE commercial_webhook_events SET status = 'PROCESSED' WHERE id = ?").run(event.id);
@@ -1158,6 +1310,10 @@ export async function handleWebhookImpl(
       });
     }
     throw err;
+  }
+
+  if (pendingReceiptEmail) {
+    await sendAutomatedPaymentReceiptEmail(pendingReceiptEmail);
   }
 
   return {

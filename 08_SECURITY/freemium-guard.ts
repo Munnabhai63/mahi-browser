@@ -102,10 +102,10 @@ export function assertCanCreateProfile(additionalCount = 1, ownerId?: string): v
   if (limits.maxProfiles >= 100000) return;  // quota expansion
 
   if (currentCount + additionalCount > limits.maxProfiles) {
-    if (limits.maxProfiles <= FREE_PROFILE_LIMIT) {
+    if (limits.tier === 'FREE' || limits.maxProfiles <= FREE_PROFILE_LIMIT) {
       const price = getDynamicPrice();
       throw new Error(
-        `Free plan limit reached (${FREE_PROFILE_LIMIT} profiles). Upgrade MAHI PRO (₹${price}/year) for ${PRO_PROFILE_LIMIT} profiles.`
+        `Free plan limit reached (${limits.maxProfiles} profiles). Upgrade MAHI PRO (₹${price}/year) for ${PRO_PROFILE_LIMIT} profiles.`
       );
     } else if (limits.maxProfiles <= PRO_PROFILE_LIMIT) {
       throw new Error(
@@ -136,16 +136,56 @@ export function getPlanLimitsInfo(ownerId?: string): {
   const isBiz = isUserBusiness();
   const isPro = isBiz || isUserPro();
   const accountLimits = getAccountPlanLimits();
+  const resolvedOwner = resolveDefaultOwnerId(ownerId);
 
   let maxProfiles = FREE_PROFILE_LIMIT;
   if (isBiz) {
     maxProfiles = Math.max(accountLimits.maxProfiles, 100);
   } else if (isPro) {
     maxProfiles = accountLimits.maxProfiles > 15 ? accountLimits.maxProfiles : PRO_PROFILE_LIMIT;
+  } else {
+    if (accountLimits.maxProfiles > FREE_PROFILE_LIMIT) {
+      maxProfiles = accountLimits.maxProfiles;
+    }
+    if (resolvedOwner && resolvedOwner !== 'SYSTEM_OWNER') {
+      try {
+        const db = getDatabase();
+        const userRow = findAuthoritativeUserSqlite(db, resolvedOwner);
+        if (userRow) {
+          const hasTrialHistory = Boolean(
+            userRow.trial_used ||
+              (userRow.trial_expires_at && new Date(userRow.trial_expires_at).getTime() <= Date.now()),
+          );
+          let reviewBonusFloor = FREE_PROFILE_LIMIT;
+          try {
+            const approvedReview = db
+              .prepare(
+                "SELECT 1 AS ok FROM review_reward_claims WHERE user_id = ? AND status = 'APPROVED' AND reward_type = 'PROFILE_QUOTA_5' LIMIT 1",
+              )
+              .get(userRow.id) as { ok?: number } | undefined;
+            if (approvedReview) {
+              reviewBonusFloor = FREE_PROFILE_LIMIT + 5;
+            }
+          } catch {
+            // Table may not exist before migrations
+          }
+          const freeQuota = hasTrialHistory
+            ? reviewBonusFloor
+            : Math.max(FREE_PROFILE_LIMIT, reviewBonusFloor, Number(userRow.profile_quota || 0));
+          const sqliteMax = freeQuota + Number(userRow.bonus_profiles || 0);
+          if (sqliteMax > maxProfiles) {
+            maxProfiles = sqliteMax;
+          }
+        }
+      } catch (err) {
+        log.debug('SQLite profile_quota lookup skipped in getPlanLimitsInfo', {
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
   }
 
   const tier: 'FREE' | 'PRO' | 'BUSINESS' = isBiz ? 'BUSINESS' : isPro ? 'PRO' : 'FREE';
-  const resolvedOwner = resolveDefaultOwnerId(ownerId);
 
   return {
     isLicensed,

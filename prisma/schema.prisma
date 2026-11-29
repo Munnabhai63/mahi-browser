@@ -949,3 +949,19 @@ model system_runtime_flags {
   updated_by String?
   updated_at String
 }
+
+model review_reward_claims {
+  id                   String  @id
+  user_id              String  @unique
+  platform             String  @default("trustpilot")
+  reviewer_name_or_url String
+  status               String  @default("PENDING")
+  reward_type          String
+  reviewed_by          String?
+  rejection_reason     String?
+  created_at           String
+  reviewed_at          String?
+
+  @@index([status])
+  @@index([created_at])
+}

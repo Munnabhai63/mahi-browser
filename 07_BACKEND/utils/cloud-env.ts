@@ -40,6 +40,11 @@ const CloudEnvSchema = z.object({
   CORS_ALLOW_ALL: z.string().trim().optional(),
   PAYMENT_ALLOW_TEST_ADAPTERS: z.string().trim().optional(),
   PAYMENT_PROVIDER: z.string().trim().optional(),
+  CHAINPAYMENTS_BASE_URL: z.string().trim().optional(),
+  CHAINPAYMENTS_API_KEY: z.string().trim().optional(),
+  CHAINPAYMENTS_WEBHOOK_SECRET: z.string().trim().optional(),
+  CHAINPAYMENTS_CHAIN: z.string().trim().optional(),
+  CHAINPAYMENTS_TOKEN: z.string().trim().optional(),
   GOOGLE_CLIENT_ID: z.string().trim().optional(),
   GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
   GOOGLE_REDIRECT_URI: z.string().trim().optional(),
@@ -175,6 +180,9 @@ export function validateCloudEnv(rawEnv: NodeJS.ProcessEnv = process.env): Cloud
   }
   if (env.MAHI_WEBSITE_URL && !isValidHttpsUrl(env.MAHI_WEBSITE_URL)) {
     issues.push('MAHI_WEBSITE_URL must be a valid https:// URL in production.');
+  }
+  if (env.CHAINPAYMENTS_BASE_URL && !isValidHttpsUrl(env.CHAINPAYMENTS_BASE_URL)) {
+    issues.push('CHAINPAYMENTS_BASE_URL must be a valid https:// URL in production.');
   }
 
   if (issues.length > 0) {

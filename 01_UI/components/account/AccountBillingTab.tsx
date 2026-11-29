@@ -1,4 +1,4 @@
-import type React from 'react';
+import React from 'react';
 import {
   AlertTriangle,
   Check,
@@ -20,6 +20,8 @@ interface AccountBillingTabProps {
   priceInr: number;
   priceUsd: number;
   paymentMethod: 'upi' | 'crypto';
+  chainPaymentsEnabled?: boolean;
+  isPollingOnlinePayment?: boolean;
   showPaymentForm: boolean;
   utrInput: string;
   txHashInput: string;
@@ -34,7 +36,7 @@ interface AccountBillingTabProps {
   onUtrChange: (value: string) => void;
   onTxHashChange: (value: string) => void;
   onCopyToClipboard: (text: string, label: string) => void;
-  onOnlineCheckout: () => void;
+  onOnlineCheckout: (method?: 'upi' | 'crypto') => void;
   onRefreshPaymentStatus: () => void;
   onSubmitPayment: (e: React.FormEvent) => void;
   onSubmitCryptoPayment: (e: React.FormEvent) => void;
@@ -46,6 +48,8 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
   priceInr,
   priceUsd,
   paymentMethod,
+  chainPaymentsEnabled = false,
+  isPollingOnlinePayment = false,
   showPaymentForm,
   utrInput,
   txHashInput,
@@ -65,6 +69,7 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
   onSubmitPayment,
   onSubmitCryptoPayment,
 }) => {
+  const [preferManualCrypto, setPreferManualCrypto] = React.useState(false);
   const upiId = paymentInfo?.upi_id || CONTACT_CONFIG.UPI_ID;
   const upiHolder = paymentInfo?.upi_account_holder || CONTACT_CONFIG.UPI_ACCOUNT_HOLDER;
   const upiQrAsset = paymentInfo?.upi_qr_asset || CONTACT_CONFIG.UPI_QR_ASSET;
@@ -74,6 +79,8 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
   const usdtQrAsset = paymentInfo?.usdt_qr_asset || CONTACT_CONFIG.USDT_QR_ASSET;
   const waNumber = paymentInfo?.whatsapp_number || CONTACT_CONFIG.WHATSAPP_NUMBER;
   const waCleanNumber = waNumber.replace(/[^0-9]/g, '') || CONTACT_CONFIG.WHATSAPP_RAW_NUMBER;
+  const hasAnyCrypto = chainPaymentsEnabled || (usdtEnabled && Boolean(usdtAddress));
+  const showManualCrypto = Boolean(usdtEnabled && usdtAddress && (!chainPaymentsEnabled || preferManualCrypto));
 
   return (
     <div className="p-4 rounded-2xl bg-gradient-to-b from-teal-950/40 to-slate-900 border border-teal-800/60 space-y-4">
@@ -86,7 +93,7 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
           </h4>
         </div>
         <span className="shrink-0 text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-          ₹{priceInr.toLocaleString()} / {activePlanMeta.durationLabel}
+          ₹{priceInr.toLocaleString()} / ${priceUsd} · {activePlanMeta.durationLabel}
         </span>
       </div>
 
@@ -142,14 +149,16 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
         </div>
       </div>
 
-      {/* Payment Container (UPI / Crypto USDT TRC-20) */}
+      {/* Payment Container (UPI / Instant Crypto ChainPayments + Manual Fallback) */}
       <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 space-y-3">
         <div className="flex items-center justify-between border-b border-slate-800/80 pb-2 gap-2">
           <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
             <Zap size={14} className="text-teal-400" />
-            {paymentMethod === 'crypto' ? 'USDT (TRC-20) Payment' : 'UPI Payment'}
+            {paymentMethod === 'crypto'
+              ? (chainPaymentsEnabled && !preferManualCrypto ? 'Instant Crypto (USDT / USDC)' : 'USDT (TRC-20) Payment')
+              : 'UPI Payment'}
           </span>
-          {usdtEnabled && usdtAddress ? (
+          {hasAnyCrypto ? (
             <div className="inline-flex items-center rounded-lg bg-slate-900 border border-slate-800 p-0.5 text-[10px]">
               <button
                 type="button"
@@ -175,8 +184,60 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
           )}
         </div>
 
-        {paymentMethod === 'crypto' && usdtEnabled && usdtAddress ? (
+        {paymentMethod === 'crypto' && chainPaymentsEnabled && !preferManualCrypto ? (
+          <div className="space-y-3">
+            <div className="p-3 rounded-xl bg-emerald-950/25 border border-emerald-800/40 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-emerald-300">Automated Crypto Settlement</span>
+                <span className="text-xs font-extrabold text-white font-mono">${priceUsd} USD / USDT</span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                Pay with USDT, USDC, or major chains via ChainPayments. Your MAHI subscription activates automatically as soon as the transaction confirms.
+              </p>
+            </div>
+
+            {isPollingOnlinePayment && (
+              <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-700/50 text-amber-200 text-[11px] flex items-center gap-2">
+                <Clock size={13} className="shrink-0 animate-spin text-amber-300" />
+                <span>Waiting for crypto payment confirmation... Checking automatically every 4s.</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onOnlineCheckout('crypto')}
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-2"
+            >
+              <Sparkles size={14} />
+              <span>Pay ${priceUsd} USDT / Crypto Instantly</span>
+              <ExternalLink size={12} />
+            </button>
+
+            {usdtEnabled && usdtAddress && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => setPreferManualCrypto(true)}
+                  className="text-[11px] text-slate-400 hover:text-slate-200 underline"
+                >
+                  Or use manual TRC-20 wallet transfer fallback
+                </button>
+              </div>
+            )}
+          </div>
+        ) : paymentMethod === 'crypto' && showManualCrypto ? (
           <>
+            {chainPaymentsEnabled && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPreferManualCrypto(false)}
+                  className="text-[11px] text-emerald-400 hover:text-emerald-300 underline"
+                >
+                  ← Switch back to Instant Crypto Checkout
+                </button>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row items-center gap-4">
               <div className="p-2 bg-white rounded-xl shadow-lg shrink-0 flex flex-col items-center">
                 <img
@@ -292,7 +353,7 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
 
               <button
                 type="button"
-                onClick={onOnlineCheckout}
+                onClick={() => onOnlineCheckout('upi')}
                 className="py-2 px-3 rounded-xl bg-indigo-600/90 hover:bg-indigo-600 text-white font-bold text-xs shadow-md transition flex items-center justify-center gap-1.5"
                 title="Instant UPI online checkout"
               >

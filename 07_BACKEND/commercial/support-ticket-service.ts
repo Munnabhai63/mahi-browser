@@ -14,6 +14,7 @@
 
 import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { getPrismaClient, isPostgresConfigured } from '../../06_DATABASE/prisma-client.js';
 import { getEmailProvider } from '../../05_AUTH/email-service.js';
 import { logCommercialAudit } from './commercial-audit-service.js';
 import { APP_VERSION } from '../../10_CONFIG/shared/version.js';
@@ -316,13 +317,51 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
     };
   }
 
-  // Non-escalated general queries (smart answer provided directly)
+  // Non-escalated queries: keep desktop bug/support reports OPEN so admins can triage them
+  const isDesktopBugReport = source.startsWith('desktop_');
+  const nonEscalatedStatus: SupportTicket['status'] = isDesktopBugReport ? 'OPEN' : 'RESOLVED';
+  if (isDesktopBugReport) {
+    finalReply = `Thank you for letting us know! Your report has been logged for our team (Ticket #${ticketNumber}). We will follow up shortly.`;
+  }
+
+  if (isPostgresConfigured()) {
+    try {
+      const prisma = getPrismaClient();
+      if (prisma?.support_tickets?.create) {
+        await prisma.support_tickets.create({
+          data: {
+            id,
+            ticket_number: ticketNumber,
+            category: classification.category,
+            user_email: userEmail || null,
+            user_name: userName || null,
+            message,
+            reply: finalReply,
+            source,
+            status: nonEscalatedStatus,
+            is_escalated: 0,
+            escalation_reason: isDesktopBugReport ? 'In-App Desktop Feedback / Issue Report' : null,
+            email_sent: 0,
+            admin_notes: null,
+            created_at: now,
+            updated_at: now,
+          },
+        });
+      }
+    } catch (pgErr) {
+      log.warn('Failed saving support ticket history row to PostgreSQL', {
+        ticketNumber,
+        err: pgErr instanceof Error ? pgErr.message : String(pgErr),
+      });
+    }
+  }
+
   try {
     db.prepare(`
       INSERT INTO support_tickets (
         id, ticket_number, category, user_email, user_name, message, reply,
         source, status, is_escalated, escalation_reason, email_sent, admin_notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'RESOLVED', 0, NULL, 0, NULL, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, NULL, ?, ?)
     `).run(
       id,
       ticketNumber,
@@ -332,6 +371,8 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
       message,
       finalReply,
       source,
+      nonEscalatedStatus,
+      isDesktopBugReport ? 'In-App Desktop Feedback / Issue Report' : null,
       now,
       now
     );

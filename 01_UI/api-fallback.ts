@@ -1,4 +1,10 @@
 import type { MahiBrowserAPI, MyLicenseSummary } from '../10_CONFIG/shared/types/ipc.js';
+import type {
+  AccountBillingGatewayInfo,
+  ReviewClaimStatusResponse,
+  ReviewClaimSubmitResponse,
+  SupportFeedbackResponse,
+} from '../10_CONFIG/shared/types/commercial.js';
 import type { ProfileAuditReport } from '../10_CONFIG/shared/types/diagnostics.js';
 import type { ExtensionItem } from '../10_CONFIG/shared/types/extension.js';
 import type { Profile } from '../10_CONFIG/shared/types/profile.js';
@@ -6,6 +12,7 @@ import type { AppSettings } from '../10_CONFIG/shared/types/settings.js';
 import type { CloudSyncConfig } from '../10_CONFIG/shared/types/sync.js';
 import { APP_VERSION } from '../10_CONFIG/shared/version.js';
 import { CONTACT_CONFIG } from '../10_CONFIG/contact-config.js';
+import { getSiteConfig } from '../10_CONFIG/shared/site-config.js';
 import { DEFAULT_LOCAL_DAEMON_PORT, getLocalDaemonBaseUrl } from '../10_CONFIG/shared/network-endpoints.js';
 
 function toErrorMessage(err: unknown, fallback = 'Unknown error'): string {
@@ -259,6 +266,15 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
         return r.data || r;
       } catch { return null; }
     },
+    getTotalProfileLaunchCount: async () => {
+      try {
+        const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('mahi_review_launch_count') : null;
+        const parsed = raw ? Number(raw) : 0;
+        return { totalLaunches: Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0 };
+      } catch {
+        return { totalLaunches: 0 };
+      }
+    },
     warmProfile: async (id, options) => {
       const r = await apiPost(`/profiles/${id}/warm`, options || {});
       return r.data || r;
@@ -441,6 +457,21 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     getActivityLogs: async () => { try { const r = await apiGet('/logs'); return Array.isArray(r) ? r : (r.data || []); } catch { return []; } },
     clearActivityLogs: async () => { try { await apiDelete('/logs'); } catch (err) { console.debug('[api-fallback] clearActivityLogs fallback skipped', err); } return true; },
     getSystemBrowsers: async () => { try { return await apiGet('/system/browsers'); } catch { return [{ name: 'chrome', path: 'Default', engine: 'chrome' }]; } },
+    openExternalUrl: async (rawUrl) => {
+      try {
+        const parsed = new URL(String(rawUrl || '').trim());
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'mailto:') {
+          return { success: false, error: 'Only https:// and mailto: URLs are permitted.' };
+        }
+        if (typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+          return { success: true };
+        }
+        return { success: false, error: 'Window context unavailable.' };
+      } catch (err: unknown) {
+        return { success: false, error: toErrorMessage(err, 'Invalid external URL') };
+      }
+    },
     openFileDialog: async () => null,
     openSaveDialog: async () => null,
 
@@ -839,69 +870,136 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
       usdt_enabled: CONTACT_CONFIG.USDT_ENABLED,
       whatsapp_number: CONTACT_CONFIG.WHATSAPP_NUMBER,
     }),
-    accountGetPricingCatalog: async () => ({
-      success: true,
-      catalog: {
-        personal: [
-          {
-            planId: 'free',
-            displayName: 'Free Starter',
-            profileLimit: 3,
-            monthlyPricePaise: 0,
-            annualPricePaise: 0,
-            features: ['3 Browser Profiles', 'Standard Canvas Spoofing', 'Local Storage'],
+    accountGetBillingGateways: async () => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const resp = await fetch(`${remoteApi}/api/v1/billing/gateways`, { cache: 'no-store' });
+        if (resp.ok) {
+          const data = (await resp.json()) as { gateways?: AccountBillingGatewayInfo[] };
+          const gateways = data.gateways;
+          if (Array.isArray(gateways)) {
+            return { success: true, gateways };
+          }
+        }
+      } catch {
+        // Fallback cleanly when offline
+      }
+      return { success: false, gateways: [], error: 'GATEWAY_INFO_UNAVAILABLE' };
+    },
+    accountGetPricingCatalog: async () => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const resp = await fetch(`${remoteApi}/api/v1/pricing/catalog`, { cache: 'no-store' });
+        if (resp.ok) {
+          const body = (await resp.json()) as { catalog?: Record<string, unknown>; data?: Record<string, unknown> };
+          const catalog = body.catalog || body.data || body;
+          if (catalog && typeof catalog === 'object') {
+            return { success: true, catalog: catalog as unknown as Awaited<ReturnType<NonNullable<MahiBrowserAPI['accountGetPricingCatalog']>>>['catalog'] };
+          }
+        }
+      } catch {
+        // Offline static fallback matches canonical synced tiers
+      }
+      return {
+        success: true,
+        catalog: {
+          personal: [
+            {
+              planId: 'free',
+              displayName: 'Free Trial',
+              profileLimit: 15,
+              monthlyPricePaise: 0,
+              annualPricePaise: 0,
+              priceInr: 0,
+              priceUsd: 0,
+              features: ['15 Browser Profiles', 'Standard Fingerprint Protection', 'Local SQLite Storage'],
+            },
+            {
+              planId: 'mahi_starter',
+              displayName: 'Starter',
+              profileLimit: 25,
+              monthlyPricePaise: 59900,
+              annualPricePaise: 59900,
+              priceInr: 599,
+              priceUsd: 9,
+              features: ['25 Browser Profiles', '25 Proxy Slots', '1 Active Device'],
+            },
+            {
+              planId: 'mahi_growth',
+              displayName: 'Growth',
+              profileLimit: 100,
+              monthlyPricePaise: 16650,
+              annualPricePaise: 99900,
+              priceInr: 999,
+              priceUsd: 15,
+              features: ['100 Browser Profiles', 'Unlimited Proxies', '25 Cloud Backups'],
+            },
+          ],
+          business: [
+            {
+              planId: 'mahi_ultimate',
+              displayName: 'Ultimate',
+              profileLimit: 1000000,
+              monthlyPricePaise: 12492,
+              annualPricePaise: 149900,
+              priceInr: 1499,
+              priceUsd: 24,
+              seatLimit: 2,
+              features: ['Unlimited Profiles', '2 Authorized Devices', 'Unlimited Cloud Backup'],
+            },
+          ],
+        },
+      };
+    },
+    accountCreateCheckoutSession: async (payload) => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const token = getAuthToken();
+        const resp = await fetch(`${remoteApi}/api/v1/billing/checkout`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          {
-            planId: 'professional_10',
-            displayName: 'Professional 10',
-            profileLimit: 10,
-            monthlyPricePaise: 59900,
-            annualPricePaise: 359400,
-            features: ['10 Browser Profiles', 'Cloud Sync', 'Advanced Fingerprinting', 'Priority Support'],
-          },
-          {
-            planId: 'professional_25',
-            displayName: 'Professional 25',
-            profileLimit: 25,
-            monthlyPricePaise: 149900,
-            annualPricePaise: 899400,
-            features: ['25 Browser Profiles', 'Cloud Sync', 'Anti-Detect Stealth', 'Team Collaboration'],
-          },
-          {
-            planId: 'professional_100',
-            displayName: 'Professional 100',
-            profileLimit: 100,
-            monthlyPricePaise: 599900,
-            annualPricePaise: 3599400,
-            features: ['100 Browser Profiles', 'Dedicated Proxy Pool', 'VIP Support', 'Full API Access'],
-          },
-        ],
-        business: [
-          {
-            planId: 'business_scale',
-            displayName: 'Team 200',
-            profileLimit: 200,
-            monthlyPricePaise: 499900,
-            annualPricePaise: 2999400,
-            seatLimit: 20,
-            features: ['200 Profiles', '20 Team Seats', 'Role-Based Access Control', 'Dedicated Manager'],
-          },
-          {
-            planId: 'business_enterprise',
-            displayName: 'Team 300',
-            profileLimit: 300,
-            monthlyPricePaise: 599900,
-            annualPricePaise: 3599400,
-            seatLimit: 50,
-            features: ['300 Profiles', '50 Team Seats', 'Custom Proxy Gateway', 'SLA Guarantee'],
-          },
-        ],
-      },
-    }),
-    accountCreateCheckoutSession: async () => ({
-      success: false,
-      error: 'DESKTOP_OR_SERVER_REQUIRED: Checkout session creation requires desktop runtime or live payment backend.',
-    }),
+          body: JSON.stringify(payload),
+        });
+        const body = (await resp.json().catch(() => ({}))) as { session?: Record<string, unknown>; error?: string };
+        if (resp.ok) {
+          return {
+            success: true,
+            session: (body.session || body) as NonNullable<Awaited<ReturnType<NonNullable<MahiBrowserAPI['accountCreateCheckoutSession']>>>['session']>,
+          };
+        }
+        return { success: false, error: body.error || `Checkout failed (HTTP ${resp.status})` };
+      } catch {
+        return {
+          success: false,
+          error: 'DESKTOP_OR_SERVER_REQUIRED: Checkout session creation requires desktop runtime or live payment backend.',
+        };
+      }
+    },
+    accountVerifyOrderStatus: async ({ provider, orderId }) => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const token = getAuthToken();
+        const segment = provider === 'chainpayments' ? 'chainpayments' : 'youpi';
+        const resp = await fetch(`${remoteApi}/api/v1/billing/${segment}/status/${encodeURIComponent(orderId)}`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        const body = (await resp.json().catch(() => ({}))) as { status?: string; gatewayStatus?: string; error?: string };
+        return {
+          success: resp.ok,
+          status: body.status || 'PENDING',
+          gatewayStatus: body.gatewayStatus,
+          error: body.error,
+        };
+      } catch {
+        return { success: false, status: 'ERROR', error: 'Unable to verify order status offline.' };
+      }
+    },
     accountSubmitManualUpiPayment: async () => ({
       success: false,
       error: 'DESKTOP_OR_SERVER_REQUIRED: Manual UPI submission requires desktop runtime or live billing API.',
@@ -929,6 +1027,83 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     accountExchangeDesktopCode: async () => ({ success: false, error: 'DESKTOP_REQUIRED: Code exchange requires native desktop runtime.' }),
     accountActivateTrial: async () => ({ success: false, message: 'DESKTOP_REQUIRED: Trial activation requires native desktop runtime.' }),
     accountGetTrialStatus: async () => ({ success: false, isTrialActive: false, daysRemaining: 0, isEligibleForTrial: false }),
+    accountGetReviewClaimStatus: async () => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const token = getAuthToken();
+        const resp = await fetch(`${remoteApi}/api/v1/account/review-claim/status`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (!resp.ok) {
+          return {
+            success: false,
+            eligible: false,
+            hasClaimed: false,
+            canSubmit: false,
+            recommendedRewardType: 'PROFILE_QUOTA_5',
+            isPaidUser: false,
+            claim: null,
+            error: `HTTP ${resp.status}`,
+          };
+        }
+        return (await resp.json()) as ReviewClaimStatusResponse;
+      } catch (err: unknown) {
+        return {
+          success: false,
+          eligible: false,
+          hasClaimed: false,
+          canSubmit: false,
+          recommendedRewardType: 'PROFILE_QUOTA_5',
+          isPaidUser: false,
+          claim: null,
+          error: toErrorMessage(err),
+        };
+      }
+    },
+    accountSubmitReviewClaim: async (payload) => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const token = getAuthToken();
+        const resp = await fetch(`${remoteApi}/api/v1/account/review-claim`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        });
+        return (await resp.json()) as ReviewClaimSubmitResponse;
+      } catch (err: unknown) {
+        return { success: false, error: toErrorMessage(err, 'Failed to submit review claim') };
+      }
+    },
+    submitSupportFeedback: async (payload) => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const token = getAuthToken();
+        const resp = await fetch(`${remoteApi}/api/v1/support/chat`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            message: payload.message,
+            userEmail: payload.userEmail,
+            userName: payload.userName,
+            source: payload.source || 'desktop_review_support_flow',
+            accountOrPlan: payload.accountOrPlan,
+          }),
+        });
+        return (await resp.json()) as SupportFeedbackResponse;
+      } catch (err: unknown) {
+        return { success: false, error: toErrorMessage(err, 'Failed to send feedback') };
+      }
+    },
     onAccountStatusChanged: () => () => {},
 
     // Commercial Proxy Provider Platform (Phase 5)

@@ -728,4 +728,22 @@ export function applyMigrationsV14ToV25(db: SqliteWrapper): void {
   `);
   addColumnIfNotExists(db, 'cloud_sync_upload_sessions', 'archive_format', "TEXT NOT NULL DEFAULT 'full'");
   addColumnIfNotExists(db, 'cloud_sync_upload_sessions', 'manifest_hash', 'TEXT DEFAULT NULL');
+
+  // Trustpilot review & reward claims (1 claim per user enforced via UNIQUE user_id)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS review_reward_claims (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
+      platform TEXT NOT NULL DEFAULT 'trustpilot',
+      reviewer_name_or_url TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      reward_type TEXT NOT NULL,
+      reviewed_by TEXT,
+      rejection_reason TEXT,
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_review_claims_status ON review_reward_claims(status);
+    CREATE INDEX IF NOT EXISTS idx_review_claims_created ON review_reward_claims(created_at);
+  `);
 }

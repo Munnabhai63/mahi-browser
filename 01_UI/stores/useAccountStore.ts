@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type {
   AccountActiveSessionRecord,
+  AccountBillingGatewayInfo,
   AccountCheckoutPayload,
   AccountCheckoutSession,
   AccountPaymentInfo,
@@ -63,6 +64,7 @@ interface AccountState {
   accountSession: AccountSession | null;
   planLimits: { isPro: boolean; plan: string; tier?: 'FREE' | 'PRO' | 'BUSINESS'; maxProfiles: number; expiresAt: string | null } | null;
   paymentInfo: AccountPaymentInfo | null;
+  billingGateways: AccountBillingGatewayInfo[];
   pricingCatalog: AccountPricingCatalog | null;
   paymentHistory: AccountPaymentRecord[];
   pendingProfileDto: CreateProfileDTO | null;
@@ -80,8 +82,13 @@ interface AccountState {
 
   fetchPlanLimits: (dto?: { force?: boolean; skipServer?: boolean }) => Promise<void>;
   fetchPaymentInfo: () => Promise<void>;
+  fetchBillingGateways: () => Promise<AccountBillingGatewayInfo[]>;
   fetchPricingCatalog: () => Promise<AccountPricingCatalog | null>;
   createCheckoutSession: (payload: AccountCheckoutPayload) => Promise<{ success: boolean; session?: AccountCheckoutSession; error?: string }>;
+  verifyOrderStatus: (
+    provider: 'youpi_pg' | 'chainpayments',
+    orderId: string
+  ) => Promise<{ success: boolean; status: string; gatewayStatus?: string; error?: string }>;
   fetchPaymentHistory: () => Promise<AccountPaymentRecord[]>;
   submitManualUpiPayment: (payload: { plan_id: string; utr: string; proof_asset?: string; billing_cycle?: string; amount_paise?: number; extra_members?: number; extra_proxy_gb?: number }) => Promise<{ success: boolean; payment_id?: string; status?: string; message?: string; error?: string }>;
   submitManualCryptoPayment: (payload: { plan_id: string; tx_hash: string; network?: string; proof_asset?: string; billing_cycle?: string; extra_members?: number; extra_proxy_gb?: number }) => Promise<{ success: boolean; payment_id?: string; status?: string; tx_hash?: string; message?: string; error?: string }>;
@@ -161,6 +168,7 @@ export const useAccountStore = create<AccountState>()(
       accountSession: null,
       planLimits: null,
       paymentInfo: null,
+      billingGateways: [],
       pricingCatalog: null,
       paymentHistory: [],
       pendingProfileDto: null,
@@ -261,6 +269,21 @@ export const useAccountStore = create<AccountState>()(
         }
       },
 
+      fetchBillingGateways: async () => {
+        if (!window.mahiAPI?.accountGetBillingGateways) return [];
+        try {
+          const res = await window.mahiAPI.accountGetBillingGateways();
+          if (res?.success && Array.isArray(res.gateways)) {
+            set({ billingGateways: res.gateways });
+            return res.gateways;
+          }
+          return [];
+        } catch (err) {
+          console.debug('[useAccountStore] fetchBillingGateways failed', err);
+          return [];
+        }
+      },
+
       fetchPricingCatalog: async () => {
         if (!window.mahiAPI?.accountGetPricingCatalog) return null;
         try {
@@ -283,6 +306,24 @@ export const useAccountStore = create<AccountState>()(
           return await window.mahiAPI.accountCreateCheckoutSession(payload);
         } catch (err: unknown) {
           return { success: false, error: getErrorMessage(err, 'Checkout session creation failed') };
+        }
+      },
+
+      verifyOrderStatus: async (provider: 'youpi_pg' | 'chainpayments', orderId: string) => {
+        if (!window.mahiAPI?.accountVerifyOrderStatus) {
+          return { success: false, status: 'UNAVAILABLE', error: 'Order status verification unavailable' };
+        }
+        try {
+          const res = await window.mahiAPI.accountVerifyOrderStatus({ provider, orderId });
+          if (res?.status === 'SUCCEEDED') {
+            await Promise.all([
+              get().fetchPaymentHistory(),
+              get().fetchPlanLimits({ force: true }),
+            ]).catch(() => undefined);
+          }
+          return res;
+        } catch (err: unknown) {
+          return { success: false, status: 'ERROR', error: getErrorMessage(err, 'Order status check failed') };
         }
       },
 

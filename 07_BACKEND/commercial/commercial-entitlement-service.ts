@@ -21,6 +21,19 @@ import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('commercial-entitlement-service');
 
+function getApprovedReviewProfileQuotaFloor(db: ReturnType<typeof getDatabase>, userId: string): number {
+  try {
+    const row = db
+      .prepare(
+        "SELECT 1 AS ok FROM review_reward_claims WHERE user_id = ? AND status = 'APPROVED' AND reward_type = 'PROFILE_QUOTA_5' LIMIT 1",
+      )
+      .get(userId) as { ok?: number } | undefined;
+    return row ? 20 : 15;
+  } catch {
+    return 15;
+  }
+}
+
 interface CommercialSubscriptionRow {
   id: string;
   user_id: string;
@@ -252,9 +265,13 @@ export function evaluateUserEntitlements(
     );
 
     if (isExpired) {
+      const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
       try {
         db.prepare("UPDATE commercial_subscriptions SET status = 'EXPIRED' WHERE id = ?").run(subRow.id);
-        db.prepare("UPDATE auth_users SET plan_id = 'plan_free' WHERE id = ?").run(user.id);
+        db.prepare("UPDATE auth_users SET plan_id = 'plan_free', profile_quota = ? WHERE id = ?").run(
+          revertedFreeQuota,
+          user.id,
+        );
         syncCommercialMirrorFromAuthSqlite(db, user.id);
       } catch (downgradeErr) {
         log.warn('Failed persisting expired subscription downgrade to plan_free', {
@@ -264,6 +281,7 @@ export function evaluateUserEntitlements(
         });
       }
       user.planId = 'plan_free';
+      user.profileQuota = revertedFreeQuota;
     }
 
     subscription = {
@@ -318,10 +336,15 @@ export function evaluateUserEntitlements(
       user.planId = licPlanId;
     }
   } else if (!subRow && !activeLicRow && user.trialExpiresAt && new Date(user.trialExpiresAt).getTime() <= Date.now() && user.planId !== 'plan_free') {
+    const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
     try {
-      db.prepare("UPDATE auth_users SET plan_id = 'plan_free' WHERE id = ?").run(user.id);
+      db.prepare("UPDATE auth_users SET plan_id = 'plan_free', profile_quota = ? WHERE id = ?").run(
+        revertedFreeQuota,
+        user.id,
+      );
       syncCommercialMirrorFromAuthSqlite(db, user.id);
       user.planId = 'plan_free';
+      user.profileQuota = revertedFreeQuota;
     } catch (downgradeErr) {
       log.warn('Failed downgrading expired trial user to plan_free', {
         userId: user.id,
@@ -394,9 +417,22 @@ export function evaluateUserEntitlements(
   }
 
   const trialPlanId = (isTrialUser && isTrialActive) ? 'trial_50' : (effectivePlanObj.id.replace('plan_', '') || 'free');
-  // Phase 23: Factor in GoLogin-style Quota Boosters (+10, +50 profiles)
+  // Phase 23: Factor in GoLogin-style Quota Boosters (+10, +50 profiles) & Free/Lifetime review profile_quota boosts
   const bonusProfiles = user.bonusProfiles || 0;
-  const baseMaxProfiles = (isTrialUser && isTrialActive) ? 50 : effectivePlanObj.limits.maxProfiles;
+  const planBaseMaxProfiles = (isTrialUser && isTrialActive) ? 50 : effectivePlanObj.limits.maxProfiles;
+  const approvedReviewFloor = getApprovedReviewProfileQuotaFloor(db, user.id);
+  const isLifetimePlan = isSubActive && subscription?.expiresAt === null && !activeLicRow?.expires_at;
+  const hasExpiredTrialHistory = Boolean(
+    user.trialUsed || (user.trialExpiresAt && new Date(user.trialExpiresAt).getTime() <= Date.now()),
+  );
+  let baseMaxProfiles = planBaseMaxProfiles;
+  if (isLifetimePlan) {
+    baseMaxProfiles = Math.max(planBaseMaxProfiles, user.profileQuota || 0);
+  } else if (!isTrialUser && !isSubActive) {
+    baseMaxProfiles = hasExpiredTrialHistory
+      ? Math.max(planBaseMaxProfiles, approvedReviewFloor)
+      : Math.max(planBaseMaxProfiles, user.profileQuota || 0, approvedReviewFloor);
+  }
   const effectiveMaxProfiles = baseMaxProfiles + bonusProfiles;
 
   return {
@@ -497,8 +533,12 @@ export function checkCapability(
         isTrialActive = false;
       }
     } else if (user.trialExpiresAt && new Date(user.trialExpiresAt).getTime() <= Date.now() && user.planId !== 'plan_free') {
+      const revertedFreeQuota = getApprovedReviewProfileQuotaFloor(db, user.id);
       try {
-        db.prepare("UPDATE auth_users SET plan_id = 'plan_free' WHERE id = ?").run(user.id);
+        db.prepare("UPDATE auth_users SET plan_id = 'plan_free', profile_quota = ? WHERE id = ?").run(
+          revertedFreeQuota,
+          user.id,
+        );
         syncCommercialMirrorFromAuthSqlite(db, user.id);
       } catch (err) {
         log.warn('Failed reverting expired trial user without subscription to plan_free', {
@@ -507,6 +547,7 @@ export function checkCapability(
         });
       }
       user.planId = 'plan_free';
+      user.profileQuota = revertedFreeQuota;
       isTrialActive = false;
     }
   } else if (userId === 'LOCAL_CLIENT' || userId === 'SYSTEM_OWNER' || !userId) {

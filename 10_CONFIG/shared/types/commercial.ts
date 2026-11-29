@@ -73,6 +73,9 @@ export interface PlanPrice {
   planId: CanonicalPlanId;
   monthlyPricePaise: number;          // Integer minor units (₹ × 100)
   annualPricePaise: number;           // Integer minor units (₹ × 100)
+  monthlyPriceCents?: number;         // Integer USD cents ($ × 100)
+  annualPriceCents?: number;          // Integer USD cents ($ × 100)
+  usdPriceCents?: number;             // Authoritative USD term total in cents ($ × 100)
   currency: string;
 }
 
@@ -187,8 +190,11 @@ export interface AdminPricingPreview {
     newMonthlyPaise: number;
     oldAnnualPaise: number;
     newAnnualPaise: number;
+    oldUsdCents?: number;
+    newUsdCents?: number;
     monthlyChanged?: boolean;
     annualChanged?: boolean;
+    usdChanged?: boolean;
     monthlyPercentChange?: number;
   }>;
   priceDiffs?: Array<{
@@ -198,8 +204,11 @@ export interface AdminPricingPreview {
     newMonthlyPaise: number;
     oldAnnualPaise: number;
     newAnnualPaise: number;
+    oldUsdCents?: number;
+    newUsdCents?: number;
     monthlyChanged?: boolean;
     annualChanged?: boolean;
+    usdChanged?: boolean;
     monthlyPercentChange?: number;
   }>;
   annualDiscountChange: { old: number; new: number } | null;
@@ -234,6 +243,7 @@ export interface CommercialUser {
   role: CommercialRole;
   status: CommercialUserStatus;
   planId: string;
+  profileQuota?: number;
   bonusProfiles?: number;
   bonusProxyBytes?: number;
   featureOverrides?: Record<string, boolean>;
@@ -524,11 +534,29 @@ export interface AccountPaymentInfo {
 export interface AccountPricingCatalogItem {
   planId: string;
   displayName: string;
+  name?: string;
+  landingSlug?: string;
   category?: PlanCategory;
+  tier?: CommercialPlanTier;
   monthlyPriceDisplay?: string;
   annualPriceDisplay?: string;
   monthlyPricePaise: number;
   annualPricePaise: number;
+  priceInr?: number;
+  monthlyEquivalentInr?: number;
+  priceUsd?: number;
+  priceUsdCents?: number;
+  monthlyEquivalentUsd?: number;
+  billingCycle?: BillingCycleType | string;
+  termLabel?: string;
+  billingLabelInr?: string;
+  billingLabelUsd?: string;
+  durationDays?: number;
+  savingsLabel?: string | null;
+  badge?: string | null;
+  concurrentLimit?: number;
+  proxySlotLimit?: number;
+  cloudBackupLimit?: number;
   currency?: string;
   profileLimit: number;
   seatLimit?: number;
@@ -546,9 +574,26 @@ export interface AccountPricingCatalog {
   catalogVersion?: number;
   annualDiscountPercent?: number;
   currency?: string;
+  plans?: AccountPricingCatalogItem[];
+  paidPlans?: AccountPricingCatalogItem[];
   personal: AccountPricingCatalogItem[];
   business: AccountPricingCatalogItem[];
   free?: AccountPricingCatalogItem;
+}
+
+export interface AccountBillingGatewayInfo {
+  id: string;
+  name: string;
+  enabled: boolean;
+  currency: string;
+  isDirect?: boolean;
+  isFallback?: boolean;
+  description?: string;
+  walletAddress?: string;
+  network?: string;
+  qrAsset?: string;
+  upiId?: string;
+  accountHolder?: string;
 }
 
 export interface AccountCheckoutPayload {
@@ -568,6 +613,10 @@ export interface AccountCheckoutSession {
   checkoutUrl?: string;
   url?: string;
   sessionId?: string;
+  orderId?: string;
+  provider?: string;
+  currency?: string;
+  amountCents?: number;
   [key: string]: unknown;
 }
 
@@ -642,4 +691,66 @@ export interface CommercialActivateKeyResponse {
     expiresAt: string | null;
   };
   message: string;
+}
+
+export type ReviewClaimStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export type ReviewRewardType = 'PROFILE_QUOTA_5' | 'SUBSCRIPTION_DAYS_7';
+
+export interface ReviewRewardClaimRecord {
+  id: string;
+  userId: string;
+  userEmail?: string;
+  userName?: string;
+  userPlanId?: string;
+  platform: 'trustpilot';
+  reviewerNameOrUrl: string;
+  status: ReviewClaimStatus;
+  rewardType: ReviewRewardType;
+  reviewedBy?: string | null;
+  rejectionReason?: string | null;
+  createdAt: string;
+  reviewedAt?: string | null;
+}
+
+export interface ReviewClaimStatusResponse {
+  success: boolean;
+  eligible: boolean;
+  hasClaimed: boolean;
+  canSubmit: boolean;
+  recommendedRewardType: ReviewRewardType;
+  isPaidUser: boolean;
+  claim: ReviewRewardClaimRecord | null;
+  error?: string;
+}
+
+export interface ReviewClaimSubmitPayload {
+  platform?: 'trustpilot';
+  reviewerNameOrUrl: string;
+}
+
+export interface ReviewClaimSubmitResponse {
+  success: boolean;
+  claim?: ReviewRewardClaimRecord;
+  message?: string;
+  error?: string;
+  code?: string;
+}
+
+export interface SupportFeedbackPayload {
+  message: string;
+  userEmail?: string;
+  userName?: string;
+  source?: string;
+  accountOrPlan?: string;
+}
+
+export interface SupportFeedbackResponse {
+  success: boolean;
+  reply?: string;
+  isPaymentEscalated?: boolean;
+  category?: string;
+  ticketNumber?: string;
+  ticketId?: string;
+  error?: string;
 }

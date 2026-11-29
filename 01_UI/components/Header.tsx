@@ -1,6 +1,7 @@
 import type React from 'react';
-import { Search, Plus, FolderPlus } from 'lucide-react';
+import { Search, Plus, FolderPlus, Gift } from 'lucide-react';
 import { useSettingsStore } from '../stores/useSettingsStore.js';
+import { useReviewRewardStore, selectShowHeaderReviewBadge } from '../stores/useReviewRewardStore.js';
 import type { NavigationPage } from './Sidebar.js';
 
 interface HeaderProps {
@@ -11,6 +12,9 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenSearch }) => {
   const { theme, setTheme } = useSettingsStore();
+  const showReviewBadge = useReviewRewardStore(selectShowHeaderReviewBadge);
+  const reviewClaimStatus = useReviewRewardStore((s) => s.claimStatus);
+  const openReviewCard = useReviewRewardStore((s) => s.openCard);
 
   const titles: Record<NavigationPage, { title: string; subtitle: string }> = {
     dashboard: { title: 'Dashboard', subtitle: 'Overview of environments, status, and activity' },
@@ -67,6 +71,25 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
 
       {/* Action Bar */}
       <div className="flex items-center space-x-3">
+        {/* Trustpilot Feedback & Reward Badge */}
+        {showReviewBadge && (
+          <button
+            type="button"
+            onClick={() => openReviewCard()}
+            title="Share feedback & claim reward"
+            className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 transition-colors flex items-center space-x-1.5"
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span>
+              {reviewClaimStatus === 'PENDING'
+                ? 'Reward Pending'
+                : reviewClaimStatus === 'REJECTED'
+                  ? 'Update Claim'
+                  : 'Free Reward'}
+            </span>
+          </button>
+        )}
+
         {/* Global Search Trigger */}
         <button type="button"
           onClick={onOpenSearch}

@@ -14,6 +14,8 @@
 
 import crypto from 'node:crypto';
 import { getDatabase, type SqliteWrapper } from '../../06_DATABASE/connection.js';
+import { getPrismaClient } from '../../06_DATABASE/prisma-client.js';
+import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
 import type {
   CanonicalPlanId,
   PlanPrice,
@@ -30,15 +32,22 @@ import type {
 import {
   CANONICAL_PLAN_CATALOG,
   INITIAL_PLAN_PRICES,
+  INITIAL_PLAN_PRICES_USD,
   INITIAL_ANNUAL_DISCOUNT_PERCENT,
-  PLAN_DISPLAY_FEATURES,
-  POPULAR_PLANS,
   formatPaiseToDisplay,
-  getCanonicalPlansByCategory,
 } from './canonical-plan-catalog.js';
 import { logCommercialAudit } from './commercial-audit-service.js';
-import { getAdminSyncedPlans, type AdminSyncedPlan } from './commercial-plan-service.js';
+import {
+  getAdminSyncedPlans,
+  LANDING_PAID_PLAN_IDS,
+  persistPlanPricingUpdatesAsync,
+  refreshDynamicPricingCacheFromDb,
+  syncCommercialPlansWithPostgresAsync,
+  type AdminSyncedPlan,
+} from './commercial-plan-service.js';
 import { createLogger } from '../utils/logger.js';
+
+const PG_PRICING_VERSIONS_STATE_KEY = 'commercial:pricing_versions';
 
 const log = createLogger('pricing-admin-service');
 
@@ -156,20 +165,110 @@ export function initializePricingTables(): void {
     log.debug('pricing-admin-service table DDL skipped (may already exist)', { err });
   }
 
-  // Seed initial pricing version v1 if none exists
-  const existingVersion = db.prepare('SELECT version FROM pricing_versions ORDER BY version DESC LIMIT 1').get() as { version: number } | undefined;
+  const buildSeedPricingList = (): PlanPrice[] => {
+    let planRows: Array<{ id: string; price_monthly: number; price_annual: number; limits_json?: string | null }> = [];
+    try {
+      planRows = db
+        .prepare('SELECT id, price_monthly, price_annual, limits_json FROM commercial_plans')
+        .all() as Array<{ id: string; price_monthly: number; price_annual: number; limits_json?: string | null }>;
+    } catch {
+      planRows = [];
+    }
+    const rowById = new Map(planRows.map((r) => [r.id, r]));
+
+    return INITIAL_PLAN_PRICES.map((p) => {
+      const usdSeed = INITIAL_PLAN_PRICES_USD[p.planId];
+      const dbRow = rowById.get(p.planId === 'free' ? 'plan_free' : p.planId);
+      let metaUsdCents: number | undefined;
+      let metaMonthlyCents: number | undefined;
+      let metaMonthlyPaise: number | undefined;
+      let metaAnnualPaise: number | undefined;
+
+      if (dbRow?.limits_json) {
+        try {
+          const parsedMeta = (JSON.parse(dbRow.limits_json) as { _pricing?: Record<string, unknown> })?._pricing;
+          if (parsedMeta) {
+            if (typeof parsedMeta.annualPriceCents === 'number') metaUsdCents = Math.round(parsedMeta.annualPriceCents);
+            else if (typeof parsedMeta.priceUsd === 'number') metaUsdCents = Math.round(parsedMeta.priceUsd * 100);
+            if (typeof parsedMeta.monthlyPriceCents === 'number') metaMonthlyCents = Math.round(parsedMeta.monthlyPriceCents);
+            if (typeof parsedMeta.monthlyPricePaise === 'number') metaMonthlyPaise = Math.round(parsedMeta.monthlyPricePaise);
+            if (typeof parsedMeta.annualPricePaise === 'number') metaAnnualPaise = Math.round(parsedMeta.annualPricePaise);
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+
+      const annualPaise =
+        dbRow && Number(dbRow.price_annual || 0) > 0
+          ? Math.round(Number(dbRow.price_annual) * 100)
+          : (metaAnnualPaise ?? p.annualPricePaise);
+      const monthlyPaise =
+        dbRow && Number(dbRow.price_monthly || 0) > 0
+          ? Math.round(Number(dbRow.price_monthly) * 100)
+          : (metaMonthlyPaise ?? p.monthlyPricePaise);
+      const usdCents = metaUsdCents ?? usdSeed?.annualCents ?? 0;
+      const monthlyCents = metaMonthlyCents ?? usdSeed?.monthlyCents ?? 0;
+
+      return {
+        ...p,
+        monthlyPricePaise: monthlyPaise,
+        annualPricePaise: annualPaise,
+        monthlyPriceCents: monthlyCents,
+        annualPriceCents: usdCents,
+        usdPriceCents: usdCents,
+      };
+    });
+  };
+
+  // Seed initial pricing version v1 if none exists; otherwise repair stale v1 rows missing mahi_* plans
+  const existingVersion = db.prepare('SELECT version, prices_json FROM pricing_versions ORDER BY version ASC LIMIT 1').get() as
+    | { version: number; prices_json?: string | null }
+    | undefined;
   if (!existingVersion) {
     const now = new Date().toISOString();
     db.prepare(`
       INSERT INTO pricing_versions (version, status, prices_json, annual_discount_percent, existing_subscriber_policy, published_at, published_by, effective_at, provider_sync_status_json, created_at)
       VALUES (1, 'PUBLISHED', ?, ?, 'GRANDFATHER', ?, 'SYSTEM', ?, '{"simulation":"SYNCED"}', ?)
     `).run(
-      JSON.stringify(INITIAL_PLAN_PRICES),
+      JSON.stringify(buildSeedPricingList()),
       INITIAL_ANNUAL_DISCOUNT_PERCENT,
       now,
       now,
       now
     );
+  } else if (existingVersion.version === 1 && existingVersion.prices_json) {
+    try {
+      const parsed = JSON.parse(existingVersion.prices_json) as PlanPrice[];
+      if (Array.isArray(parsed)) {
+        const byId = new Map<string, PlanPrice>(parsed.map((item) => [item.planId, { ...item }]));
+        let changed = false;
+        for (const seed of buildSeedPricingList()) {
+          const cur = byId.get(seed.planId);
+          const isSyncedPaid = (LANDING_PAID_PLAN_IDS as readonly string[]).includes(seed.planId);
+          if (!cur) {
+            byId.set(seed.planId, seed);
+            changed = true;
+          } else if (isSyncedPaid && cur.monthlyPricePaise === 0 && cur.annualPricePaise === 0) {
+            byId.set(seed.planId, { ...cur, ...seed });
+            changed = true;
+          } else if (cur.usdPriceCents === undefined && seed.usdPriceCents !== undefined) {
+            cur.usdPriceCents = seed.usdPriceCents;
+            cur.monthlyPriceCents = cur.monthlyPriceCents ?? seed.monthlyPriceCents;
+            cur.annualPriceCents = cur.annualPriceCents ?? seed.annualPriceCents;
+            byId.set(seed.planId, cur);
+            changed = true;
+          }
+        }
+        if (changed) {
+          db.prepare('UPDATE pricing_versions SET prices_json = ? WHERE version = 1').run(
+            JSON.stringify(Array.from(byId.values()))
+          );
+        }
+      }
+    } catch {
+      // Ignore malformed JSON during best-effort backfill
+    }
   }
 
   // Register schema migration v19
@@ -244,104 +343,15 @@ export function getAllPricingVersions(): PricingVersion[] {
 
 // ─── Plan Catalog API ──────────────────────────────────────────────────────────
 
-/**
- * Builds the public plan catalog from active pricing + canonical plan definitions.
- * This is what all clients (Desktop, Web, Mobile, Landing) must fetch.
- */
-export function buildPlanCatalog(): PlanCatalogResponse {
-  const active = getActivePricingVersion();
-  if (!active) {
-    throw new Error('No active pricing version found. System not initialized.');
-  }
-
-  const activeVersion = active.version;
-  const activeAnnualDiscount = active.annualDiscountPercent;
-  const priceMap = new Map<string, PlanPrice>();
-  for (const p of active.prices) {
-    priceMap.set(p.planId, p);
-  }
-
-  function buildEntry(planId: CanonicalPlanId): PlanCatalogEntry {
-    const def = CANONICAL_PLAN_CATALOG[planId];
-    const price = priceMap.get(planId) || { monthlyPricePaise: 0, annualPricePaise: 0, currency: 'INR', planId };
-
-    return {
-      planId,
-      displayName: def.displayName,
-      category: def.category,
-      monthlyPriceDisplay: formatPaiseToDisplay(price.monthlyPricePaise, price.currency),
-      annualPriceDisplay: formatPaiseToDisplay(price.annualPricePaise, price.currency),
-      monthlyPricePaise: price.monthlyPricePaise,
-      annualPricePaise: price.annualPricePaise,
-      currency: price.currency,
-      profileLimit: def.profileLimit,
-      seatLimit: def.seatLimit,
-      cloudMinutesMonthly: def.cloudMinutesMonthly,
-      proxyDataGbMonthly: def.proxyDataGbMonthly,
-      features: PLAN_DISPLAY_FEATURES[planId] || [],
-      capabilities: def.capabilities,
-      status: def.status,
-      displayOrder: def.displayOrder,
-      isPopular: POPULAR_PLANS.PERSONAL === planId || POPULAR_PLANS.BUSINESS === planId,
-      catalogVersion: activeVersion,
-    };
-  }
-
-  const personal = getCanonicalPlansByCategory('PERSONAL').map(p => buildEntry(p.planId));
-  const business = getCanonicalPlansByCategory('BUSINESS').map(p => buildEntry(p.planId));
-  const free = buildEntry('free');
-
-  return {
-    catalogVersion: activeVersion,
-    annualDiscountPercent: activeAnnualDiscount,
-    currency: 'INR',
-    personal,
-    business,
-    free,
-  };
-}
-
-export interface AdminSyncedCatalogEntry extends PlanCatalogEntry {
-  landingSlug: AdminSyncedPlan['landingSlug'];
-  name: string;
-  tier: AdminSyncedPlan['tier'];
-  billingCycle: AdminSyncedPlan['billingCycle'];
-  termLabel: string;
-  billingLabelInr: string;
-  billingLabelUsd: string;
-  defaultDurationType: AdminSyncedPlan['defaultDurationType'];
-  durationDays: number;
-  priceInr: number;
-  priceUsd: number;
-  monthlyEquivalentInr: number;
-  monthlyEquivalentUsd: number;
-  concurrentLimit: number;
-  proxySlotLimit: number;
-  cloudBackupLimit: number;
-  savingsLabel: string | null;
-  badge: string | null;
-  isFree: boolean;
-  limits: AdminSyncedPlan['limits'];
-}
-
-export interface AdminPlanCatalogResponse {
-  catalogVersion: number;
-  annualDiscountPercent: number;
-  currency: string;
-  syncedSource: string;
-  plans: AdminSyncedCatalogEntry[];
+function buildSyncedCatalogEntries(): {
+  activeVersion: number;
+  activeAnnualDiscount: number;
+  entries: AdminSyncedCatalogEntry[];
   paidPlans: AdminSyncedCatalogEntry[];
-  allPlans: AdminSyncedCatalogEntry[];
   personal: AdminSyncedCatalogEntry[];
   business: AdminSyncedCatalogEntry[];
   free: AdminSyncedCatalogEntry;
-}
-
-/**
- * Builds the Admin Portal commercial catalog synced 100% with the Landing Page
- * (`landing/components/pricing/pricing-data.ts`) and live pricing versions.
- */
-export function buildAdminPlanCatalog(): AdminPlanCatalogResponse {
+} {
   const active = getActivePricingVersion();
   const activeVersion = active?.version ?? 1;
   const activeAnnualDiscount = active?.annualDiscountPercent ?? INITIAL_ANNUAL_DISCOUNT_PERCENT;
@@ -352,6 +362,7 @@ export function buildAdminPlanCatalog(): AdminPlanCatalogResponse {
     const def = CANONICAL_PLAN_CATALOG[canonicalId] || CANONICAL_PLAN_CATALOG.mahi_starter;
     const monthlyPaise = Math.round(plan.monthlyEquivalentInr * 100);
     const annualPaise = Math.round(plan.priceInr * 100);
+    const priceUsdCents = Math.round(plan.priceUsd * 100);
     return {
       planId: canonicalId,
       displayName: plan.name,
@@ -382,6 +393,7 @@ export function buildAdminPlanCatalog(): AdminPlanCatalogResponse {
       durationDays: plan.durationDays,
       priceInr: plan.priceInr,
       priceUsd: plan.priceUsd,
+      priceUsdCents,
       monthlyEquivalentInr: plan.monthlyEquivalentInr,
       monthlyEquivalentUsd: plan.monthlyEquivalentUsd,
       concurrentLimit: plan.limits.maxConcurrentRunning,
@@ -399,17 +411,107 @@ export function buildAdminPlanCatalog(): AdminPlanCatalogResponse {
   const paidPlans = entries.filter((e) => !e.isFree);
 
   return {
-    catalogVersion: activeVersion,
-    annualDiscountPercent: activeAnnualDiscount,
-    currency: 'INR',
-    syncedSource: 'landing/components/pricing/pricing-data.ts',
-    plans: paidPlans,
+    activeVersion,
+    activeAnnualDiscount,
+    entries,
     paidPlans,
-    allPlans: entries,
     personal: paidPlans.filter((e) => e.category === 'PERSONAL'),
     business: paidPlans.filter((e) => e.category === 'BUSINESS'),
     free,
   };
+}
+
+/**
+ * Builds the public plan catalog strictly from authoritative live DB pricing
+ * (`commercial_plans` + published `pricing_versions`) with zero legacy clutter.
+ */
+export function buildPlanCatalog(): PlanCatalogResponse & {
+  plans: AdminSyncedCatalogEntry[];
+  paidPlans: AdminSyncedCatalogEntry[];
+  syncedSource: string;
+} {
+  const { activeVersion, activeAnnualDiscount, paidPlans, personal, business, free } =
+    buildSyncedCatalogEntries();
+
+  return {
+    catalogVersion: activeVersion,
+    annualDiscountPercent: activeAnnualDiscount,
+    currency: 'INR',
+    syncedSource: 'database:commercial_plans',
+    plans: paidPlans,
+    paidPlans,
+    personal,
+    business,
+    free,
+  };
+}
+
+export async function buildPlanCatalogAsync() {
+  await syncPricingFromPostgresAsync();
+  return buildPlanCatalog();
+}
+
+export interface AdminSyncedCatalogEntry extends PlanCatalogEntry {
+  landingSlug: AdminSyncedPlan['landingSlug'];
+  name: string;
+  tier: AdminSyncedPlan['tier'];
+  billingCycle: AdminSyncedPlan['billingCycle'];
+  termLabel: string;
+  billingLabelInr: string;
+  billingLabelUsd: string;
+  defaultDurationType: AdminSyncedPlan['defaultDurationType'];
+  durationDays: number;
+  priceInr: number;
+  priceUsd: number;
+  priceUsdCents: number;
+  monthlyEquivalentInr: number;
+  monthlyEquivalentUsd: number;
+  concurrentLimit: number;
+  proxySlotLimit: number;
+  cloudBackupLimit: number;
+  savingsLabel: string | null;
+  badge: string | null;
+  isFree: boolean;
+  limits: AdminSyncedPlan['limits'];
+}
+
+export interface AdminPlanCatalogResponse {
+  catalogVersion: number;
+  annualDiscountPercent: number;
+  currency: string;
+  syncedSource: string;
+  plans: AdminSyncedCatalogEntry[];
+  paidPlans: AdminSyncedCatalogEntry[];
+  allPlans: AdminSyncedCatalogEntry[];
+  personal: AdminSyncedCatalogEntry[];
+  business: AdminSyncedCatalogEntry[];
+  free: AdminSyncedCatalogEntry;
+}
+
+/**
+ * Builds the Admin Portal commercial catalog synced 100% with the live DB and Landing Page.
+ */
+export function buildAdminPlanCatalog(): AdminPlanCatalogResponse {
+  const { activeVersion, activeAnnualDiscount, entries, paidPlans, personal, business, free } =
+    buildSyncedCatalogEntries();
+
+  return {
+    catalogVersion: activeVersion,
+    annualDiscountPercent: activeAnnualDiscount,
+    currency: 'INR',
+    syncedSource: 'database:commercial_plans',
+    plans: paidPlans,
+    paidPlans,
+    allPlans: entries,
+    personal,
+    business,
+    free,
+  };
+}
+
+export async function buildAdminPlanCatalogAsync(): Promise<AdminPlanCatalogResponse> {
+  await syncPricingFromPostgresAsync();
+  return buildAdminPlanCatalog();
 }
 
 // ─── Admin Pricing Workflow ────────────────────────────────────────────────────
@@ -523,10 +625,24 @@ export function previewPricingChanges(version: number): AdminPricingPreview {
 
     const oldMonthly = oldPrice?.monthlyPricePaise || 0;
     const oldAnnual = oldPrice?.annualPricePaise || 0;
+    const oldUsdCents =
+      oldPrice?.usdPriceCents ??
+      oldPrice?.annualPriceCents ??
+      INITIAL_PLAN_PRICES_USD[newPrice.planId]?.annualCents ??
+      0;
+    const newUsdCents =
+      newPrice.usdPriceCents ??
+      newPrice.annualPriceCents ??
+      oldUsdCents;
 
-    if (oldMonthly !== newPrice.monthlyPricePaise || oldAnnual !== newPrice.annualPricePaise) {
+    if (
+      oldMonthly !== newPrice.monthlyPricePaise ||
+      oldAnnual !== newPrice.annualPricePaise ||
+      oldUsdCents !== newUsdCents
+    ) {
       const monthlyChanged = oldMonthly !== newPrice.monthlyPricePaise;
       const annualChanged = oldAnnual !== newPrice.annualPricePaise;
+      const usdChanged = oldUsdCents !== newUsdCents;
       const pctChange =
         annualChanged && !monthlyChanged && oldAnnual > 0
           ? Math.round(((newPrice.annualPricePaise - oldAnnual) / oldAnnual) * 100)
@@ -540,8 +656,11 @@ export function previewPricingChanges(version: number): AdminPricingPreview {
         newMonthlyPaise: newPrice.monthlyPricePaise,
         oldAnnualPaise: oldAnnual,
         newAnnualPaise: newPrice.annualPricePaise,
+        oldUsdCents,
+        newUsdCents,
         monthlyChanged,
         annualChanged,
+        usdChanged,
         monthlyPercentChange: pctChange,
       });
     }
@@ -607,6 +726,17 @@ export function publishPricingVersion(
   try {
     // Simulation provider always succeeds
     syncStatus.simulation = syncProviderPrices('simulation', draft, version);
+
+    // YouPI-PG (INR) sync
+    const hasYoupi = Boolean(
+      (process.env.YOUPI_PG_BASE_URL || process.env.BASE_PAYMENT_API_URL) &&
+      (process.env.YOUPI_PG_API_KEY || process.env.YOUPI_PG_SECRET)
+    );
+    syncStatus.youpi_pg = hasYoupi ? syncProviderPrices('youpi_pg', draft, version) : 'NOT_CONFIGURED';
+
+    // ChainPayments (USD/USDT) sync
+    const hasChainPayments = Boolean(process.env.CHAINPAYMENTS_API_KEY);
+    syncStatus.chainpayments = hasChainPayments ? syncProviderPrices('chainpayments', draft, version) : 'NOT_CONFIGURED';
 
     // Stripe sync
     const stripeKey = process.env.STRIPE_SECRET_KEY;
@@ -679,6 +809,10 @@ export function publishPricingVersion(
     `).run(now, actorName, now, JSON.stringify(syncStatus), version);
   }
 
+  // Sync SQLite commercial_plans rows & runtime cache atomically
+  syncPublishedPricesToSqlitePlans(db, draft.prices);
+  refreshDynamicPricingCacheFromDb(db);
+
   // Audit log
   logPricingAudit(db, {
     actorId, actorName, action: 'PRICING_PUBLISHED',
@@ -705,6 +839,23 @@ export function publishPricingVersion(
 }
 
 /**
+ * Publishes a pricing version and mirrors updated INR/USD prices + version history to PostgreSQL.
+ */
+export async function publishPricingVersionAsync(
+  version: number,
+  actorId: string,
+  actorName: string
+): Promise<{ success: boolean; message: string; version?: PricingVersion }> {
+  await syncPricingFromPostgresAsync();
+  const res = publishPricingVersion(version, actorId, actorName);
+  if (res.success && res.version) {
+    await persistPlanPricingUpdatesAsync(res.version.prices);
+    await persistPricingVersionsToPostgresAsync();
+  }
+  return res;
+}
+
+/**
  * Rolls back to a previous pricing version for NEW checkouts.
  * Does NOT alter historical transactions.
  */
@@ -727,6 +878,9 @@ export function rollbackPricing(
     WHERE version = ?
   `).run(now, actorName, targetVersion);
 
+  syncPublishedPricesToSqlitePlans(db, target.prices);
+  refreshDynamicPricingCacheFromDb(db);
+
   logCommercialAudit({
     actorId,
     actorName,
@@ -738,6 +892,135 @@ export function rollbackPricing(
   });
 
   return { success: true, message: `Rolled back to pricing version ${targetVersion}.` };
+}
+
+export async function rollbackPricingAsync(
+  targetVersion: number,
+  actorId: string,
+  actorName: string
+): Promise<{ success: boolean; message: string }> {
+  await syncPricingFromPostgresAsync();
+  const res = rollbackPricing(targetVersion, actorId, actorName);
+  if (res.success) {
+    const active = getActivePricingVersion();
+    if (active) {
+      await persistPlanPricingUpdatesAsync(active.prices);
+    }
+    await persistPricingVersionsToPostgresAsync();
+  }
+  return res;
+}
+
+function syncPublishedPricesToSqlitePlans(db: SqliteWrapper, prices: PlanPrice[]): void {
+  const now = new Date().toISOString();
+  for (const p of prices) {
+    const dbId = p.planId === 'free' ? 'plan_free' : p.planId;
+    const row = db
+      .prepare('SELECT * FROM commercial_plans WHERE id = ?')
+      .get(dbId) as { id: string; limits_json?: string | null; price_monthly?: number; price_annual?: number } | undefined;
+    if (!row) continue;
+
+    const months = dbId === 'mahi_growth' ? 6 : dbId === 'mahi_ultimate' ? 12 : 1;
+    const priceInr = Math.round((p.annualPricePaise || 0) / 100);
+    const monthlyInr = dbId === 'mahi_starter' ? priceInr : Math.round((p.monthlyPricePaise || 0) / 100);
+    const usdCents = p.usdPriceCents ?? p.annualPriceCents;
+
+    let limitsObj: Record<string, unknown> = {};
+    try {
+      limitsObj = JSON.parse(row.limits_json || '{}') as Record<string, unknown>;
+    } catch {
+      limitsObj = {};
+    }
+    const existingMeta =
+      limitsObj._pricing && typeof limitsObj._pricing === 'object'
+        ? (limitsObj._pricing as Record<string, unknown>)
+        : {};
+    limitsObj._pricing = {
+      ...existingMeta,
+      priceInr,
+      monthlyPricePaise: p.monthlyPricePaise,
+      annualPricePaise: p.annualPricePaise,
+      ...(typeof usdCents === 'number'
+        ? {
+            priceUsd: Math.round(usdCents) / 100,
+            annualPriceCents: Math.round(usdCents),
+            monthlyPriceCents: Math.round(usdCents / months),
+          }
+        : {}),
+    };
+
+    db.prepare(
+      'UPDATE commercial_plans SET price_monthly = ?, price_annual = ?, limits_json = ?, updated_at = ? WHERE id = ?'
+    ).run(monthlyInr, priceInr, JSON.stringify(limitsObj), now, dbId);
+  }
+}
+
+export async function persistPricingVersionsToPostgresAsync(): Promise<void> {
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (!prisma?.system_runtime_state) return;
+  try {
+    const versions = getAllPricingVersions();
+    await prisma.system_runtime_state.upsert({
+      where: { state_key: PG_PRICING_VERSIONS_STATE_KEY },
+      update: {
+        value_json: JSON.stringify(versions),
+      },
+      create: {
+        state_key: PG_PRICING_VERSIONS_STATE_KEY,
+        value_json: JSON.stringify(versions),
+      },
+    });
+  } catch (err: unknown) {
+    log.warn('[PricingAdminService] Failed mirroring pricing_versions to PostgreSQL:', err instanceof Error ? err.message : String(err));
+  }
+}
+
+/**
+ * Reconciles authoritative PG `commercial_plans` and `system_runtime_state` pricing versions into SQLite & cache.
+ */
+export async function syncPricingFromPostgresAsync(): Promise<void> {
+  const db = getDatabase();
+  initializePricingTables();
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (prisma?.system_runtime_state) {
+    try {
+      const pgState = await prisma.system_runtime_state.findUnique({
+        where: { state_key: PG_PRICING_VERSIONS_STATE_KEY },
+      });
+      if (pgState?.value_json) {
+        const pgVersions = JSON.parse(pgState.value_json) as PricingVersion[];
+        if (Array.isArray(pgVersions) && pgVersions.length > 0) {
+          const localVersions = getAllPricingVersions();
+          const pgMax = Math.max(...pgVersions.map((v) => v.version));
+          const localMax = localVersions.length > 0 ? Math.max(...localVersions.map((v) => v.version)) : 0;
+          if (pgMax > localMax) {
+            for (const v of pgVersions) {
+              db.prepare(`
+                INSERT OR REPLACE INTO pricing_versions (
+                  version, status, prices_json, annual_discount_percent, existing_subscriber_policy,
+                  published_at, published_by, effective_at, provider_sync_status_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              `).run(
+                v.version,
+                v.status,
+                JSON.stringify(v.prices || []),
+                v.annualDiscountPercent,
+                v.existingSubscriberPolicy,
+                v.publishedAt || null,
+                v.publishedBy || null,
+                v.effectiveAt || null,
+                JSON.stringify(v.providerSyncStatus || {}),
+                v.createdAt
+              );
+            }
+          }
+        }
+      }
+    } catch (err: unknown) {
+      log.warn('[PricingAdminService] Failed loading pricing_versions from PostgreSQL:', err instanceof Error ? err.message : String(err));
+    }
+  }
+  await syncCommercialPlansWithPostgresAsync();
 }
 
 // ─── Provider Price Synchronization ────────────────────────────────────────────
@@ -990,7 +1273,10 @@ function mapPricingVersionRow(row: SqlitePricingVersionRow): PricingVersion {
 function mergePrices(basePrices: PlanPrice[], modifications: PlanPrice[]): PlanPrice[] {
   const merged = new Map<string, PlanPrice>();
   for (const p of basePrices) merged.set(p.planId, { ...p });
-  for (const p of modifications) merged.set(p.planId, { ...p });
+  for (const p of modifications) {
+    const existing = merged.get(p.planId);
+    merged.set(p.planId, existing ? { ...existing, ...p } : { ...p });
+  }
   return Array.from(merged.values());
 }
 

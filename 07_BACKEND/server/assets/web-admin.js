@@ -4,6 +4,7 @@
   let cachedAdminTickets = [];
   let initialized = false;
   const currentTicketFilter = { status: '', category: '' };
+  let currentReviewStatusFilter = 'PENDING';
 
   const pricingState = {
     activeVersion: null,
@@ -145,9 +146,11 @@
         const usersCountEl = document.getElementById('nav-users-count');
         const deviceCountEl = document.getElementById('nav-device-count');
         const ticketBadge = document.getElementById('nav-tickets-count');
+        const reviewBadge = document.getElementById('nav-review-claims-count');
         if (usersCountEl) usersCountEl.textContent = String(res.data.totalUsers || 0);
         if (deviceCountEl) deviceCountEl.textContent = String(res.data.activeDevices || 0);
         if (ticketBadge) ticketBadge.textContent = String(res.data.openTickets || 0);
+        if (reviewBadge) reviewBadge.textContent = String(res.data.pendingReviewClaims || 0);
         renderDashboard(res.data);
       } else {
         container.innerHTML = `<div class="p-6 bg-rose-50 border border-rose-200 rounded-2xl text-rose-700 text-xs font-bold">Error loading dashboard: ${escapeHtml(res.error || 'Failed to authenticate')}</div>`;
@@ -182,6 +185,9 @@
     } else if (currentPage === 'support_tickets') {
       title.textContent = 'Customer Support Desk & Ticket Inbox';
       await renderSupportTickets();
+    } else if (currentPage === 'review_claims') {
+      title.textContent = 'Trustpilot Review Reward Claims';
+      await renderReviewClaims(currentReviewStatusFilter);
     }
   }
 
@@ -481,7 +487,10 @@
     const devices = p.limits?.maxDevices ?? p.seatLimit ?? 1;
     const deviceText = `${devices} Device${devices === 1 ? '' : 's'}`;
     const priceInr = p.priceInr ?? p.priceAnnual ?? 0;
-    const priceUsd = p.priceUsd ?? (id === 'mahi_starter' ? 9 : id === 'mahi_growth' ? 15 : 24);
+    const priceUsd =
+      p.priceUsd ??
+      (typeof p.priceUsdCents === 'number' ? Number((p.priceUsdCents / 100).toFixed(2)) : undefined) ??
+      (id === 'mahi_starter' ? 9 : id === 'mahi_growth' ? 15 : 24);
     const term = p.termLabel || (id === 'mahi_starter' ? '1 Month' : id === 'mahi_growth' ? '6 Months' : '1 Year');
     return `${name} (${tier}) — ₹${Number(priceInr).toLocaleString('en-IN')} / $${priceUsd} · ${term} · ${profileText}, ${deviceText}`;
   }
@@ -1135,6 +1144,17 @@
     return 1;
   }
 
+  function syncPlanPriceSummaryLabels(planId, termInr, usdValue) {
+    const pairEl = document.getElementById(`price-term-pair-${planId}`);
+    if (pairEl) {
+      pairEl.textContent = `₹${Number(termInr).toLocaleString('en-IN')} / $${usdValue}`;
+    }
+    const parityEl = document.getElementById(`price-parity-${planId}`);
+    if (parityEl) {
+      parityEl.textContent = `Live parity: ₹${Number(termInr).toLocaleString('en-IN')} INR / $${usdValue} USD across Landing, Desktop & Checkout.`;
+    }
+  }
+
   function onMonthlyPriceChange(planId) {
     const monthlyInput = document.getElementById(`price-monthly-${planId}`);
     const annualInput = document.getElementById(`price-annual-${planId}`);
@@ -1143,22 +1163,27 @@
 
     const monthly = Math.max(0, Number.parseInt(monthlyInput.value || '0', 10));
     const months = getTermMonthsForPlan(planId);
-    const termTotal =
-      months === 1
-        ? monthly
-        : Math.round(monthly * months);
+    const termTotal = months === 1 ? monthly : Math.round(monthly * months);
 
     annualInput.value = String(termTotal);
     if (equivBadge) {
       equivBadge.textContent = `₹${Math.round(termTotal / months).toLocaleString('en-IN')}/mo`;
     }
 
+    const prev = pricingState.draftPrices[planId] || {};
+    const usdInput = document.getElementById(`price-usd-${planId}`);
+    const usdFloat = usdInput ? Math.max(0, Number.parseFloat(usdInput.value || '0') || 0) : (prev.usdPriceCents || 0) / 100;
+    const usdCents = Math.round(usdFloat * 100);
+
     pricingState.draftPrices[planId] = {
+      ...prev,
       planId,
       monthlyPricePaise: monthly * 100,
       annualPricePaise: termTotal * 100,
+      usdPriceCents: usdCents,
       currency: 'INR',
     };
+    syncPlanPriceSummaryLabels(planId, termTotal, Number((usdCents / 100).toFixed(2)));
   }
 
   function onAnnualPriceChange(planId) {
@@ -1177,12 +1202,43 @@
       equivBadge.textContent = `₹${monthlyEq.toLocaleString('en-IN')}/mo`;
     }
 
+    const prev = pricingState.draftPrices[planId] || {};
+    const usdInput = document.getElementById(`price-usd-${planId}`);
+    const usdFloat = usdInput ? Math.max(0, Number.parseFloat(usdInput.value || '0') || 0) : (prev.usdPriceCents || 0) / 100;
+    const usdCents = Math.round(usdFloat * 100);
+
     pricingState.draftPrices[planId] = {
+      ...prev,
       planId,
       monthlyPricePaise: monthlyEq * 100,
       annualPricePaise: termTotal * 100,
+      usdPriceCents: usdCents,
       currency: 'INR',
     };
+    syncPlanPriceSummaryLabels(planId, termTotal, Number((usdCents / 100).toFixed(2)));
+  }
+
+  function onUsdPriceChange(planId) {
+    const usdInput = document.getElementById(`price-usd-${planId}`);
+    if (!usdInput) return;
+
+    const usdFloat = Math.max(0, Number.parseFloat(usdInput.value || '0') || 0);
+    const usdCents = Math.round(usdFloat * 100);
+    const prev = pricingState.draftPrices[planId] || {};
+    const annualInput = document.getElementById(`price-annual-${planId}`);
+    const monthlyInput = document.getElementById(`price-monthly-${planId}`);
+    const termInr = annualInput ? Math.max(0, Number.parseInt(annualInput.value || '0', 10)) : Math.round((prev.annualPricePaise || 0) / 100);
+    const monthlyInr = monthlyInput ? Math.max(0, Number.parseInt(monthlyInput.value || '0', 10)) : Math.round((prev.monthlyPricePaise || 0) / 100);
+
+    pricingState.draftPrices[planId] = {
+      ...prev,
+      planId,
+      monthlyPricePaise: monthlyInr * 100,
+      annualPricePaise: termInr * 100,
+      usdPriceCents: usdCents,
+      currency: 'INR',
+    };
+    syncPlanPriceSummaryLabels(planId, termInr, Number((usdCents / 100).toFixed(2)));
   }
 
   function onDiscountPercentChange() {
@@ -1307,19 +1363,23 @@
                 <th class="p-2.5">Plan</th>
                 <th class="p-2.5">Old Monthly</th>
                 <th class="p-2.5">New Monthly</th>
-                <th class="p-2.5">Old Annual</th>
-                <th class="p-2.5">New Annual</th>
+                <th class="p-2.5">Old Term (INR)</th>
+                <th class="p-2.5">New Term (INR)</th>
+                <th class="p-2.5">Old USD</th>
+                <th class="p-2.5">New USD</th>
                 <th class="p-2.5 text-right">% Change</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100 font-mono text-[11px]">
               ${prev.priceDiffs.map((d) => `
-                <tr class="${d.monthlyChanged ? 'bg-amber-50/50' : ''}">
+                <tr class="${d.monthlyChanged || d.usdChanged ? 'bg-amber-50/50' : ''}">
                   <td class="p-2.5 font-bold font-sans text-slate-800">${escapeHtml(d.displayName)}</td>
                   <td class="p-2.5 text-slate-400">₹${(d.oldMonthlyPaise / 100).toLocaleString('en-IN')}</td>
                   <td class="p-2.5 font-bold ${d.monthlyChanged ? 'text-emerald-700' : 'text-slate-700'}">₹${(d.newMonthlyPaise / 100).toLocaleString('en-IN')}</td>
                   <td class="p-2.5 text-slate-400">₹${(d.oldAnnualPaise / 100).toLocaleString('en-IN')}</td>
                   <td class="p-2.5 font-bold ${d.annualChanged ? 'text-emerald-700' : 'text-slate-700'}">₹${(d.newAnnualPaise / 100).toLocaleString('en-IN')}</td>
+                  <td class="p-2.5 text-slate-400">$${Number(((d.oldUsdCents || 0) / 100).toFixed(2))}</td>
+                  <td class="p-2.5 font-bold ${d.usdChanged ? 'text-emerald-700' : 'text-slate-700'}">$${Number(((d.newUsdCents || 0) / 100).toFixed(2))}</td>
                   <td class="p-2.5 text-right font-bold ${d.monthlyPercentChange > 0 ? 'text-rose-600' : d.monthlyPercentChange < 0 ? 'text-emerald-600' : 'text-slate-400'}">
                     ${d.monthlyPercentChange > 0 ? '+' : ''}${Number(d.monthlyPercentChange || 0)}%
                   </td>
@@ -1419,7 +1479,7 @@
             <div>
               <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
                 <span>${escapeHtml(termLabel)} Price (${escapeHtml(p.billingCycle || '')})</span>
-                <span class="font-mono text-slate-500">₹${termInr.toLocaleString('en-IN')} / $${priceUsd}</span>
+                <span id="price-term-pair-${escapedPlanId}" class="font-mono text-slate-500">₹${termInr.toLocaleString('en-IN')} / $${priceUsd}</span>
               </div>
               <div class="relative">
                 <span class="absolute left-3 top-2 text-xs font-bold text-slate-400">₹</span>
@@ -1429,14 +1489,25 @@
 
             <div>
               <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                <span>Effective Monthly Rate</span>
+                <span>Effective Monthly Rate (INR)</span>
                 <span id="price-equiv-${escapedPlanId}" class="font-mono text-emerald-700 text-[10px] font-bold">₹${monthlyEqInr.toLocaleString('en-IN')}/mo${p.savingsLabel ? ` (${escapeHtml(p.savingsLabel)})` : ''}</span>
               </div>
               <div class="relative">
                 <span class="absolute left-3 top-2 text-xs font-bold text-slate-400">₹</span>
                 <input id="price-monthly-${escapedPlanId}" data-price-type="monthly" data-plan-id="${escapedPlanId}" type="number" step="1" value="${monthlyEqInr}" class="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-black font-mono text-slate-900 focus:outline-none focus:border-emerald-500">
               </div>
-              <p class="text-[9px] text-slate-400 mt-1">Landing Page parity: ₹${termInr.toLocaleString('en-IN')} INR / $${priceUsd} USD.</p>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                <span>USD / USDT Term Price (ChainPayments)</span>
+                <span class="font-mono text-indigo-600 text-[10px] font-bold">USD</span>
+              </div>
+              <div class="relative">
+                <span class="absolute left-3 top-2 text-xs font-bold text-slate-400">$</span>
+                <input id="price-usd-${escapedPlanId}" data-price-type="usd" data-plan-id="${escapedPlanId}" type="number" step="0.01" min="0" value="${priceUsd}" class="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-black font-mono text-slate-900 focus:outline-none focus:border-indigo-500">
+              </div>
+              <p id="price-parity-${escapedPlanId}" class="text-[9px] text-slate-400 mt-1">Live parity: ₹${termInr.toLocaleString('en-IN')} INR / $${priceUsd} USD across Landing, Desktop & Checkout.</p>
             </div>
           </div>
 
@@ -1519,6 +1590,10 @@
         planId: p.planId,
         monthlyPricePaise: p.monthlyPricePaise,
         annualPricePaise: p.annualPricePaise,
+        usdPriceCents:
+          typeof p.priceUsdCents === 'number'
+            ? p.priceUsdCents
+            : Math.round(Number(p.priceUsd || 0) * 100),
         currency: 'INR',
       };
     }
@@ -1538,11 +1613,15 @@
             <p class="text-xs text-slate-500">Exact parity across Landing Page, Desktop App, Backend DB, and Owner Grant Console.</p>
           </div>
 
-          <div class="flex items-center space-x-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200 text-xs">
+          <div class="flex flex-wrap items-center gap-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200 text-xs">
             <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1">Gateways:</span>
             <div class="flex items-center space-x-1.5 px-2 py-1 bg-white rounded-xl border border-slate-200 font-mono text-[11px]">
-              <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-              <span class="text-slate-700 font-bold">Simulation</span>
+              <span class="w-2 h-2 rounded-full ${pricingState.syncStatus.youpi_pg === 'SYNCED' ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
+              <span class="text-slate-700 font-bold">YouPI-PG</span>
+            </div>
+            <div class="flex items-center space-x-1.5 px-2 py-1 bg-white rounded-xl border border-slate-200 font-mono text-[11px]">
+              <span class="w-2 h-2 rounded-full ${pricingState.syncStatus.chainpayments === 'SYNCED' ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
+              <span class="text-slate-700 font-bold">ChainPayments</span>
             </div>
             <div class="flex items-center space-x-1.5 px-2 py-1 bg-white rounded-xl border border-slate-200 font-mono text-[11px]">
               <span class="w-2 h-2 rounded-full ${pricingState.syncStatus.stripe === 'SYNCED' ? 'bg-emerald-500' : 'bg-slate-300'}"></span>
@@ -2191,6 +2270,166 @@
     `;
   }
 
+  function resolveSafeTrustpilotVerifyUrl(reviewerNameOrUrl) {
+    const raw = String(reviewerNameOrUrl || '').trim();
+    if (/^https:\/\//i.test(raw)) {
+      try {
+        const parsed = new URL(raw);
+        if (parsed.hostname === 'trustpilot.com' || parsed.hostname.endsWith('.trustpilot.com')) {
+          return parsed.toString();
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    return 'https://www.trustpilot.com/review/mahibrowser.com';
+  }
+
+  async function renderReviewClaims(statusFilter = currentReviewStatusFilter) {
+    currentReviewStatusFilter = statusFilter;
+    const container = document.getElementById('content-container');
+    if (!container) return;
+
+    const query = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+    const res = await apiFetch(`/api/v1/admin/review-claims${query}`);
+    if (!res.success) {
+      container.innerHTML = `<div class="p-6 bg-rose-50 text-rose-700 rounded-2xl text-xs font-bold">Failed to load review claims: ${escapeHtml(res.error || 'Unknown error')}</div>`;
+      return;
+    }
+
+    const claims = Array.isArray(res.claims) ? res.claims : Array.isArray(res.data) ? res.data : [];
+    const pendingCount = Number(res.pendingCount || 0);
+    const reviewBadge = document.getElementById('nav-review-claims-count');
+    if (reviewBadge) reviewBadge.textContent = String(pendingCount);
+
+    const tabs = [
+      { key: 'PENDING', label: `Pending (${pendingCount})` },
+      { key: '', label: 'All Claims' },
+      { key: 'APPROVED', label: 'Approved' },
+      { key: 'REJECTED', label: 'Rejected' },
+    ];
+
+    container.innerHTML = `
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center space-x-2">
+            ${tabs.map((tab) => `
+              <button type="button" data-action="filter-review-claims" data-status="${escapeHtml(tab.key)}" class="px-3 py-1.5 rounded-xl text-xs font-bold ${statusFilter === tab.key ? 'bg-emerald-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}">
+                ${escapeHtml(tab.label)}
+              </button>
+            `).join('')}
+          </div>
+          <button type="button" data-action="filter-review-claims" data-status="${escapeHtml(statusFilter)}" class="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-50">
+            Refresh
+          </button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+              <tr>
+                <th class="p-3">Submitted</th>
+                <th class="p-3">User</th>
+                <th class="p-3">Plan / Reward</th>
+                <th class="p-3">Trustpilot Proof</th>
+                <th class="p-3">Status</th>
+                <th class="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${
+                claims.length === 0
+                  ? '<tr><td colspan="6" class="p-8 text-center text-slate-400">No review claims found for this filter.</td></tr>'
+                  : claims
+                      .map((c) => {
+                        const verifyUrl = resolveSafeTrustpilotVerifyUrl(c.reviewerNameOrUrl);
+                        const rewardBadge =
+                          c.rewardType === 'SUBSCRIPTION_DAYS_7' ? '+7 Extra Days' : '+5 Bonus Profiles';
+                        const statusClass =
+                          c.status === 'APPROVED'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : c.status === 'REJECTED'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200';
+                        return `
+                          <tr class="hover:bg-slate-50">
+                            <td class="p-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHtml(new Date(c.createdAt).toLocaleString())}</td>
+                            <td class="p-3">
+                              <div class="font-bold text-slate-900">${escapeHtml(c.userEmail || c.userId)}</div>
+                              <div class="text-[11px] text-slate-500">${escapeHtml(c.userName || '')}</div>
+                            </td>
+                            <td class="p-3">
+                              <div class="font-bold text-slate-800">${escapeHtml(rewardBadge)}</div>
+                              <div class="text-[10px] text-slate-400 uppercase">${escapeHtml(c.userPlanId || 'free')}</div>
+                            </td>
+                            <td class="p-3 max-w-xs">
+                              <div class="text-xs font-medium text-slate-800 break-all">${escapeHtml(c.reviewerNameOrUrl)}</div>
+                              <a href="${escapeHtml(verifyUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center text-[11px] font-bold text-emerald-700 hover:underline mt-0.5">
+                                Verify on Trustpilot ↗
+                              </a>
+                            </td>
+                            <td class="p-3">
+                              <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase ${statusClass}">${escapeHtml(c.status)}</span>
+                              ${c.rejectionReason ? `<div class="text-[10px] text-rose-600 mt-1">${escapeHtml(c.rejectionReason)}</div>` : ''}
+                            </td>
+                            <td class="p-3 text-right">
+                              ${
+                                c.status === 'PENDING'
+                                  ? `
+                                <div class="flex items-center justify-end space-x-1.5">
+                                  <button type="button" data-action="approve-review-claim" data-claim-id="${escapeHtml(c.id)}" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-bold shadow-xs transition">
+                                    Approve
+                                  </button>
+                                  <button type="button" data-action="reject-review-claim" data-claim-id="${escapeHtml(c.id)}" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold transition">
+                                    Reject
+                                  </button>
+                                </div>
+                              `
+                                  : `<span class="text-[11px] text-slate-400">${escapeHtml(c.reviewedAt ? new Date(c.reviewedAt).toLocaleDateString() : 'Processed')}</span>`
+                              }
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  async function approveReviewClaimAdmin(claimId) {
+    const res = await apiFetch(`/api/v1/admin/review-claims/${encodeURIComponent(claimId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    if (res.success) {
+      const msg =
+        res.appliedRewardType === 'SUBSCRIPTION_DAYS_7'
+          ? 'Approved! +7 subscription days credited.'
+          : 'Approved! +5 bonus profiles credited.';
+      showToast(msg);
+      await renderReviewClaims(currentReviewStatusFilter);
+    } else {
+      showToast(`Approval failed: ${res.error || 'Unknown error'}`, 'error');
+    }
+  }
+
+  async function rejectReviewClaimAdmin(claimId) {
+    const res = await apiFetch(`/api/v1/admin/review-claims/${encodeURIComponent(claimId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'Review could not be verified on Trustpilot' }),
+    });
+    if (res.success) {
+      showToast('Review claim rejected. User can update and resubmit.');
+      await renderReviewClaims(currentReviewStatusFilter);
+    } else {
+      showToast(`Rejection failed: ${res.error || 'Unknown error'}`, 'error');
+    }
+  }
+
   async function approvePayment(id) {
     if (!confirm('Approve this payment and immediately activate the user subscription?')) return;
     const res = await apiFetch(`/api/v1/admin/payments/${encodeURIComponent(id)}/approve`, { method: 'POST' });
@@ -2356,6 +2595,21 @@
         if (pid) rejectPayment(pid);
         break;
       }
+      case 'filter-review-claims': {
+        const status = actionEl.getAttribute('data-status') ?? '';
+        renderReviewClaims(status);
+        break;
+      }
+      case 'approve-review-claim': {
+        const claimId = actionEl.getAttribute('data-claim-id');
+        if (claimId) approveReviewClaimAdmin(claimId);
+        break;
+      }
+      case 'reject-review-claim': {
+        const claimId = actionEl.getAttribute('data-claim-id');
+        if (claimId) rejectReviewClaimAdmin(claimId);
+        break;
+      }
       default:
         break;
     }
@@ -2411,6 +2665,7 @@
       if (priceType && planId) {
         if (priceType === 'monthly') onMonthlyPriceChange(planId);
         else if (priceType === 'annual') onAnnualPriceChange(planId);
+        else if (priceType === 'usd') onUsdPriceChange(planId);
       }
     });
 

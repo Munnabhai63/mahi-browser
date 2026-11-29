@@ -28,6 +28,7 @@ import { handleAuthRoutes } from '../commercial/routes/auth-routes.js';
 import { handleAdminOwnerRoutes } from '../commercial/routes/admin-owner-routes.js';
 import { handleCloudSyncRoutes } from '../commercial/routes/cloud-sync-routes.js';
 import { handleRemoteApiRoutes } from '../commercial/remote-api-router.js';
+import { syncPricingFromPostgresAsync } from '../commercial/pricing-admin-service.js';
 import {
   handlePortalAndStaticRoutes,
   handleBinaryDownloadRoutes,
@@ -358,6 +359,11 @@ export async function createFastifyCloudGateway(
 export async function startFastifyCloudGateway(
   options: FastifyGatewayOptions = {}
 ): Promise<{ app: FastifyInstance; address: string; port: number }> {
+  await syncPricingFromPostgresAsync().catch((err) => {
+    log.warn('Initial PostgreSQL pricing sync deferred', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  });
   const app = await createFastifyCloudGateway(options);
   const port = options.port ?? parseInt(process.env.PORT || '32123', 10);
   const host = options.host ?? (process.env.HOST || '0.0.0.0');

@@ -8,7 +8,7 @@ import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('payment-types');
 
-export type PaymentProviderType = 'stripe' | 'razorpay' | 'youpi_pg' | 'simulation';
+export type PaymentProviderType = 'stripe' | 'razorpay' | 'youpi_pg' | 'chainpayments' | 'simulation';
 
 export type PgBillingClient = Partial<PrismaClient>;
 
@@ -43,7 +43,9 @@ export interface CheckoutSessionRequest {
   userId: string;
   planId: string;
   billingCycle: BillingCycleType;
-  currency?: 'INR' | 'USD';
+  currency?: 'INR' | 'USD' | 'USDT';
+  chain?: string;
+  token?: string;
   successUrl?: string;
   cancelUrl?: string;
   idempotencyKey?: string;
@@ -66,7 +68,13 @@ export interface CheckoutSessionResponse {
 
 export interface PaymentWebhookEvent {
   id: string;
-  type: 'payment.succeeded' | 'payment.failed' | 'subscription.cancelled' | 'subscription.renewed';
+  type:
+    | 'payment.succeeded'
+    | 'payment.failed'
+    | 'payment.pending'
+    | 'webhook.test'
+    | 'subscription.cancelled'
+    | 'subscription.renewed';
   provider: PaymentProviderType;
   userId: string;
   planId: string;

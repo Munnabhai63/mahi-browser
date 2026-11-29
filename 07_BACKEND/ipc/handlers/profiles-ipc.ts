@@ -36,7 +36,7 @@ import type { CreateProfileFromStarterOptions } from '../../../10_CONFIG/shared/
 import { CloneProfileDTOSchema, CreateProfileDTOSchema, UpdateProfileDTOSchema } from '../../../10_CONFIG/shared/validation/schemas.js';
 import { getActiveUserId } from '../../commercial/session-context.js';
 import { getActivityLogs } from '../../services/audit-service.js';
-import { getProfileStats } from '../../services/stats-service.js';
+import { getProfileStats, getTotalProfileLaunchCount } from '../../services/stats-service.js';
 import { createLogger } from '../../utils/logger.js';
 import { getActiveOwnerId } from './ipc-shared.js';
 
@@ -313,6 +313,10 @@ export function registerProfileIpcHandlers(): void {
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
+  });
+
+  ipcMain.handle('profiles:getTotalLaunchCount', async () => {
+    return { totalLaunches: getTotalProfileLaunchCount() };
   });
 
   ipcMain.handle('profiles:warm', async (_event, id: string, options?: CookieWarmProfileOptions) => {

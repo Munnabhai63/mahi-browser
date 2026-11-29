@@ -200,3 +200,18 @@ export function formatUptime(totalSeconds: number): string {
   if (minutes > 0) return `${minutes}m`;
   return '< 1m';
 }
+
+/**
+ * Returns total cumulative successful browser launches across all profiles.
+ */
+export function getTotalProfileLaunchCount(): number {
+  try {
+    const db = getDatabase();
+    const row = db
+      .prepare('SELECT COALESCE(SUM(total_sessions), 0) AS total FROM profile_statistics')
+      .get() as { total?: number } | undefined;
+    return typeof row?.total === 'number' && Number.isFinite(row.total) ? row.total : 0;
+  } catch {
+    return 0;
+  }
+}

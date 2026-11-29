@@ -16,12 +16,14 @@ import {
   createDesktopOAuthRequest,
   exchangeDesktopAuthCode,
   fetchAndCacheStatus as accountFetchStatus,
+  fetchBillingGatewaysFromServer,
   fetchMyLicenseFromServer,
   fetchPaymentStatusFromServer,
   fetchPricingCatalogFromServer,
   forgotPassword as accountForgotPassword,
   getAccountSession,
   getPaymentInfo as accountGetPaymentInfo,
+  getReviewClaimStatusFromServer,
   getTrialStatusFromServer,
   listActiveSessions as accountListActiveSessions,
   login as accountLogin,
@@ -36,8 +38,11 @@ import {
   signup as accountSignup,
   submitManualCryptoPayment as accountSubmitManualCryptoPayment,
   submitManualUpiPayment as accountSubmitManualUpiPayment,
+  submitReviewClaimToServer,
+  submitSupportFeedbackToServer,
   switchDevice as accountSwitchDevice,
   verifyEmail as accountVerifyEmail,
+  verifyOrderStatusFromServer,
 } from '../../../08_SECURITY/account-service.js';
 import {
   acquireCloudLock,
@@ -65,6 +70,8 @@ import type {
   CommercialRole,
   CommercialUserStatus,
   FeatureCapability,
+  ReviewClaimSubmitPayload,
+  SupportFeedbackPayload,
 } from '../../../10_CONFIG/shared/types/commercial.js';
 import type { CloudSyncConfig, CloudSyncConflictResolution, CloudSyncRestoreOptions } from '../../../10_CONFIG/shared/types/sync.js';
 import { loginUser, registerUser } from '../../commercial/commercial-auth-service.js';
@@ -72,8 +79,10 @@ import { getUserDevices, revokeCommercialDevice } from '../../commercial/commerc
 import { activateCommercialLicenseForUser, checkCapability, evaluateUserEntitlements, activateUserTrial, getUserTrialStatus } from '../../commercial/commercial-entitlement-service.js';
 import { getCommercialPlans } from '../../commercial/commercial-plan-service.js';
 import { paymentService } from '../../commercial/payment-service.js';
-import { buildPlanCatalog } from '../../commercial/pricing-admin-service.js';
+import { buildPlanCatalog, buildPlanCatalogAsync } from '../../commercial/pricing-admin-service.js';
+import { getReviewClaimStatusForUser, submitReviewClaim } from '../../commercial/review-reward-service.js';
 import { clearActiveSession, getActiveUserId, setActiveUserId } from '../../commercial/session-context.js';
+import { handleSupportChatMessage } from '../../commercial/support-ticket-service.js';
 import { createLogger } from '../../utils/logger.js';
 import { getWritableUserDataDir } from '../../utils/runtime-paths.js';
 import {
@@ -551,10 +560,39 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   ipcMain.handle('account:getPaymentInfo', async () => {
     return accountGetPaymentInfo();
   });
+  ipcMain.handle('account:getBillingGateways', async () => {
+    if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
+      const hasChainPayments = Boolean(process.env.CHAINPAYMENTS_API_KEY);
+      const hasYoupi = Boolean(
+        (process.env.YOUPI_PG_BASE_URL || process.env.BASE_PAYMENT_API_URL) &&
+        (process.env.YOUPI_PG_API_KEY || process.env.YOUPI_PG_SECRET)
+      );
+      return {
+        success: true,
+        gateways: [
+          {
+            id: 'youpi_pg',
+            name: 'Instant UPI / Dynamic QR (0% Fee)',
+            enabled: hasYoupi || process.env.NODE_ENV === 'test',
+            currency: 'INR',
+            isDirect: true,
+          },
+          {
+            id: 'chainpayments',
+            name: 'Crypto USDT / USDC (Instant)',
+            enabled: hasChainPayments || process.env.NODE_ENV === 'test',
+            currency: 'USD',
+            isDirect: false,
+          },
+        ],
+      };
+    }
+    return await fetchBillingGatewaysFromServer();
+  });
   ipcMain.handle('account:getPricingCatalog', async () => {
     if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
       try {
-        return { success: true, catalog: buildPlanCatalog() };
+        return { success: true, catalog: await buildPlanCatalogAsync() };
       } catch (err: unknown) {
         return { success: false, error: toErrMsg(err) };
       }
@@ -572,6 +610,13 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   });
 
   ipcMain.handle('account:createCheckoutSession', async (_e, payload: AccountCheckoutPayload) => {
+    const rawCurr = String(payload.currency || 'INR').toUpperCase();
+    const currency: 'INR' | 'USD' =
+      rawCurr === 'USD' || rawCurr === 'USDT' || rawCurr === 'USDC' ? 'USD' : 'INR';
+    const provider = (
+      payload.provider || (currency === 'USD' ? 'chainpayments' : 'youpi_pg')
+    ).toLowerCase() as 'stripe' | 'razorpay' | 'youpi_pg' | 'chainpayments' | 'simulation';
+
     if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
       try {
         const session = getAccountSession();
@@ -580,19 +625,19 @@ export function registerAccountAndLicensingIpcHandlers(): void {
           userId,
           planId: payload.planId || payload.plan_id || 'free',
           billingCycle: normalizeBillingCycle(payload.billingCycle || payload.billing_cycle, 'ANNUAL'),
-          currency: (payload.currency || 'INR').toUpperCase() === 'USD' ? 'USD' : 'INR',
+          currency,
           extraMembers: payload.extraMembers,
           extraProxyGb: payload.extraProxyGb,
           successUrl: payload.successUrl,
           cancelUrl: payload.cancelUrl,
-        }, (payload.provider || 'youpi_pg') as 'stripe' | 'razorpay' | 'youpi_pg' | 'simulation');
+        }, provider);
         return { success: true, session: result };
       } catch (err: unknown) {
         return { success: false, error: toErrMsg(err) };
       }
     }
 
-    const remoteRes = await createCheckoutSessionFromServer(payload);
+    const remoteRes = await createCheckoutSessionFromServer({ ...payload, currency, provider });
     if (remoteRes.success && remoteRes.session?.checkoutUrl) {
       const url = remoteRes.session.checkoutUrl;
       if (url.startsWith('https://') || url.startsWith('http://127.0.0.1') || url.startsWith('http://localhost')) {
@@ -607,6 +652,32 @@ export function registerAccountAndLicensingIpcHandlers(): void {
     }
     return remoteRes;
   });
+
+  ipcMain.handle(
+    'account:verifyOrderStatus',
+    async (_e, dto: { provider: 'youpi_pg' | 'chainpayments'; orderId: string }) => {
+      if (!dto?.orderId) {
+        return { success: false, status: 'INVALID_REQUEST', error: 'orderId is required' };
+      }
+      if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
+        const session = getAccountSession();
+        const userId = session?.account_id || getActiveUserId() || 'SYSTEM_OWNER';
+        const res =
+          dto.provider === 'chainpayments'
+            ? await paymentService.verifyChainPaymentsOrder(dto.orderId, userId)
+            : await paymentService.verifyYoupiPgOrder(dto.orderId, userId);
+        if (res.status === 'SUCCEEDED') {
+          await refreshAccountPlanLimits(true).catch(() => undefined);
+        }
+        return res;
+      }
+      const res = await verifyOrderStatusFromServer(dto.provider, dto.orderId);
+      if (res.status === 'SUCCEEDED') {
+        await refreshAccountPlanLimits(true).catch(() => undefined);
+      }
+      return res;
+    }
+  );
 
   ipcMain.handle('account:submitManualUpiPayment', async (_e, payload: ManualUpiPaymentInput) => {
     if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
@@ -750,5 +821,83 @@ export function registerAccountAndLicensingIpcHandlers(): void {
       return { success: true, ...getUserTrialStatus(activeUserId) };
     }
     return getTrialStatusFromServer();
+  });
+
+  ipcMain.handle('account:getReviewClaimStatus', async () => {
+    if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
+      try {
+        const session = getAccountSession();
+        const userId = session?.account_id || getActiveUserId();
+        if (!userId) {
+          return {
+            success: false,
+            eligible: false,
+            hasClaimed: false,
+            canSubmit: false,
+            recommendedRewardType: 'PROFILE_QUOTA_5',
+            isPaidUser: false,
+            claim: null,
+            error: 'Authentication required',
+          };
+        }
+        return await getReviewClaimStatusForUser(userId);
+      } catch (err: unknown) {
+        return {
+          success: false,
+          eligible: false,
+          hasClaimed: false,
+          canSubmit: false,
+          recommendedRewardType: 'PROFILE_QUOTA_5',
+          isPaidUser: false,
+          claim: null,
+          error: toErrMsg(err),
+        };
+      }
+    }
+    return getReviewClaimStatusFromServer();
+  });
+
+  ipcMain.handle('account:submitReviewClaim', async (_e, payload: ReviewClaimSubmitPayload) => {
+    if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
+      try {
+        const session = getAccountSession();
+        const userId = session?.account_id || getActiveUserId();
+        if (!userId) {
+          return { success: false, error: 'Please sign in to your MAHI account to claim your reward.' };
+        }
+        const res = await submitReviewClaim(userId, {
+          platform: payload?.platform || 'trustpilot',
+          reviewerNameOrUrl: payload?.reviewerNameOrUrl || '',
+        });
+        return {
+          success: true,
+          claim: res.claim,
+          message: res.resubmitted
+            ? 'Review claim updated and resubmitted for verification.'
+            : 'Review claim submitted! Your reward will be credited once verified by our team.',
+        };
+      } catch (err: unknown) {
+        return { success: false, error: toErrMsg(err) };
+      }
+    }
+    return submitReviewClaimToServer(payload);
+  });
+
+  ipcMain.handle('support:submitFeedback', async (_e, payload: SupportFeedbackPayload) => {
+    if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
+      try {
+        const session = getAccountSession();
+        return await handleSupportChatMessage({
+          message: payload?.message || '',
+          userEmail: payload?.userEmail || session?.email,
+          userName: payload?.userName || session?.name,
+          source: payload?.source || 'desktop_review_support_flow',
+          accountOrPlan: payload?.accountOrPlan || session?.plan,
+        });
+      } catch (err: unknown) {
+        return { success: false, error: toErrMsg(err) };
+      }
+    }
+    return submitSupportFeedbackToServer(payload);
   });
 }

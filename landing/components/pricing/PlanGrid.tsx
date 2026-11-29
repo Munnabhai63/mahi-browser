@@ -5,6 +5,7 @@ interface PlanGridProps {
   currency: 'INR' | 'USD';
   activeCheckoutPlanId: string | null;
   isYoupiEnabled: boolean;
+  isChainPaymentsEnabled: boolean;
   isStripeEnabled: boolean;
   isUsdtEnabled: boolean;
   usdtAddress: string;
@@ -18,6 +19,7 @@ export function PlanGrid({
   currency,
   activeCheckoutPlanId,
   isYoupiEnabled,
+  isChainPaymentsEnabled,
   isStripeEnabled,
   isUsdtEnabled,
   usdtAddress,
@@ -127,11 +129,13 @@ export function PlanGrid({
                     ? (isYoupiEnabled
                         ? 'Pay Now (Instant UPI)'
                         : `Pay with UPI (${symbol}${price.toLocaleString()})`)
-                    : (isStripeEnabled
-                        ? `Pay with Card (${symbol}${price})`
-                        : isUsdtEnabled
-                          ? `Pay with USDT (${symbol}${price})`
-                          : `Pay with Card (${symbol}${price})`)}
+                    : (isChainPaymentsEnabled
+                        ? `Pay with USDT / Crypto ($${price})`
+                        : isStripeEnabled
+                          ? `Pay with Card (${symbol}${price})`
+                          : isUsdtEnabled
+                            ? `Pay with USDT (${symbol}${price})`
+                            : `Pay with Crypto / Card (${symbol}${price})`)}
               </button>
               {currency === 'INR' && !isYoupiEnabled && (
                 <p className="text-[11px] text-zinc-500 font-mono text-center mt-2.5">
@@ -141,13 +145,15 @@ export function PlanGrid({
               {currency === 'USD' && (
                 <div className="mt-2.5 text-center space-y-1">
                   <p className="text-[11px] text-zinc-500 font-mono">
-                    {isStripeEnabled
-                      ? 'Secure international Stripe checkout • Instant activation'
-                      : isUsdtEnabled
-                        ? `Zero-fee USDT (${usdtNetwork}) transfer • Verified activation`
-                        : 'Secure international USD checkout'}
+                    {isChainPaymentsEnabled
+                      ? 'Instant USDT / USDC settlement via ChainPayments • Auto-activates in seconds'
+                      : isStripeEnabled
+                        ? 'Secure international Stripe checkout • Instant activation'
+                        : isUsdtEnabled
+                          ? `Zero-fee USDT (${usdtNetwork}) transfer • Verified activation`
+                          : 'Secure international USD checkout'}
                   </p>
-                  {isStripeEnabled && isUsdtEnabled && usdtAddress && (
+                  {isStripeEnabled && isUsdtEnabled && usdtAddress && !isChainPaymentsEnabled && (
                     <button
                       type="button"
                       onClick={() => onOpenCryptoModal(plan)}

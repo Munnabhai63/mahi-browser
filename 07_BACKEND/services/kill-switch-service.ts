@@ -42,9 +42,19 @@ interface PersistedKillSwitchRecord {
 
 const KILL_SWITCH_REDIS_KEY = 'mahi:system:emergency_kill_switch';
 const KILL_SWITCH_DB_KEY = 'emergency_kill_switch';
+const KILL_SWITCH_CACHE_TTL_MS = 5_000;
 const pgFlagsTableReady = new WeakSet<object>();
 
 let memoryKillSwitchRecord: PersistedKillSwitchRecord | null = null;
+let killSwitchReadCache: {
+  record: PersistedKillSwitchRecord | null;
+  source: 'redis' | 'database' | 'memory' | 'default';
+  expiresAtMs: number;
+} | null = null;
+
+function isTestEnv(): boolean {
+  return process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+}
 
 export function isEnvKillSwitchEnabled(): boolean {
   const raw = (process.env.EMERGENCY_KILL_SWITCH || '').trim().toLowerCase();
@@ -139,13 +149,26 @@ async function readPersistedKillSwitchRecordAsync(): Promise<{
   record: PersistedKillSwitchRecord | null;
   source: 'redis' | 'database' | 'memory' | 'default';
 }> {
+  if (!isTestEnv() && killSwitchReadCache && Date.now() < killSwitchReadCache.expiresAtMs) {
+    return { record: killSwitchReadCache.record, source: killSwitchReadCache.source };
+  }
+  const cacheAndReturn = (
+    record: PersistedKillSwitchRecord | null,
+    source: 'redis' | 'database' | 'memory' | 'default'
+  ) => {
+    if (!isTestEnv()) {
+      killSwitchReadCache = { record, source, expiresAtMs: Date.now() + KILL_SWITCH_CACHE_TTL_MS };
+    }
+    return { record, source };
+  };
+
   const redis = getRedisKvClient();
   if (redis) {
     try {
       const raw = await redis.get(KILL_SWITCH_REDIS_KEY);
       const parsed = parsePersistedRecord(raw);
       if (parsed) {
-        return { record: parsed, source: 'redis' };
+        return cacheAndReturn(parsed, 'redis');
       }
     } catch (err: unknown) {
       log.warn('[KillSwitch] Redis read warning, checking database:', err instanceof Error ? err.message : String(err));
@@ -168,7 +191,7 @@ async function readPersistedKillSwitchRecordAsync(): Promise<{
               });
             });
           }
-          return { record: parsed, source: 'database' };
+          return cacheAndReturn(parsed, 'database');
         }
       }
     } catch (err: unknown) {
@@ -192,7 +215,7 @@ async function readPersistedKillSwitchRecordAsync(): Promise<{
               });
             });
           }
-          return { record: parsed, source: 'database' };
+          return cacheAndReturn(parsed, 'database');
         }
       }
     } catch (sqliteErr) {
@@ -204,10 +227,10 @@ async function readPersistedKillSwitchRecordAsync(): Promise<{
   }
 
   if (memoryKillSwitchRecord) {
-    return { record: memoryKillSwitchRecord, source: 'memory' };
+    return cacheAndReturn(memoryKillSwitchRecord, 'memory');
   }
 
-  return { record: null, source: 'default' };
+  return cacheAndReturn(null, 'default');
 }
 
 export async function getEmergencyKillSwitchStateAsync(): Promise<EmergencyKillSwitchState> {
@@ -248,6 +271,7 @@ export async function setEmergencyKillSwitchAsync(params: {
     updatedBy: cleanActor,
     updatedAt: now,
   };
+  killSwitchReadCache = null;
   const payload = JSON.stringify(record);
 
   let persistedToDb = false;
@@ -334,6 +358,7 @@ export async function rejectIfEmergencyFrozen(
 
 export async function resetKillSwitchForTesting(): Promise<void> {
   memoryKillSwitchRecord = null;
+  killSwitchReadCache = null;
   const redis = getRedisKvClient();
   if (redis && typeof redis.del === 'function') {
     await redis.del(KILL_SWITCH_REDIS_KEY).catch((redisErr: unknown) => {

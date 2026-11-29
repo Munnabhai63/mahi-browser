@@ -79,23 +79,27 @@ export default function SignupPage() {
         }
 
         if (isUsdPaidFlow) {
-          let stripeEnabled = false;
+          let usdProvider: 'chainpayments' | 'stripe' | null = null;
           try {
             const gwResp = await fetch(`${BRAND.apiUrl}/api/v1/billing/gateways`, {
               credentials: 'include',
             });
             if (gwResp.ok) {
               const gwData = await gwResp.json();
-              stripeEnabled = Boolean(
-                Array.isArray(gwData?.gateways) &&
-                  gwData.gateways.find((g: { id?: string; enabled?: boolean }) => g.id === 'stripe')?.enabled
-              );
+              const gws = Array.isArray(gwData?.gateways)
+                ? (gwData.gateways as Array<{ id?: string; enabled?: boolean }>)
+                : [];
+              if (gws.find((g) => g.id === 'chainpayments')?.enabled) {
+                usdProvider = 'chainpayments';
+              } else if (gws.find((g) => g.id === 'stripe')?.enabled) {
+                usdProvider = 'stripe';
+              }
             }
           } catch (err) {
             console.debug('[signup] gateway capability probe failed', err);
           }
 
-          if (stripeEnabled) {
+          if (usdProvider) {
             const checkoutResp = await fetch(`${BRAND.apiUrl}/api/v1/billing/checkout`, {
               method: 'POST',
               credentials: 'include',
@@ -105,9 +109,9 @@ export default function SignupPage() {
               body: JSON.stringify({
                 planId,
                 billingCycle: cycle,
-                provider: 'stripe',
+                provider: usdProvider,
                 currency: 'USD',
-                successUrl: `${BRAND.website}/pricing?status=success&plan=${encodeURIComponent(planId)}&currency=USD`,
+                successUrl: `${BRAND.website}/pricing?status=success&provider=${usdProvider}&plan=${encodeURIComponent(planId)}&currency=USD`,
                 cancelUrl: `${BRAND.website}/pricing?plan=${encodeURIComponent(planId)}&currency=USD`,
               }),
             });

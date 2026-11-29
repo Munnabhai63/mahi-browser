@@ -4,6 +4,7 @@ interface ComparisonMatrixProps {
   plans: PlanTier[];
   currency: 'INR' | 'USD';
   isYoupiEnabled: boolean;
+  isChainPaymentsEnabled: boolean;
   isStripeEnabled: boolean;
   isUsdtEnabled: boolean;
   onPlanClick: (plan: PlanTier) => void;
@@ -13,6 +14,7 @@ export function ComparisonMatrix({
   plans,
   currency,
   isYoupiEnabled,
+  isChainPaymentsEnabled,
   isStripeEnabled,
   isUsdtEnabled,
   onPlanClick,
@@ -67,7 +69,11 @@ export function ComparisonMatrix({
                     >
                       {currency === 'INR'
                         ? (isYoupiEnabled ? 'Pay Now (Instant UPI)' : 'Pay with UPI')
-                        : (isStripeEnabled ? 'Get Started' : isUsdtEnabled ? 'Pay with USDT' : 'Get Started')}
+                        : (isChainPaymentsEnabled || isUsdtEnabled
+                            ? 'Pay with USDT / Crypto'
+                            : isStripeEnabled
+                              ? 'Get Started'
+                              : 'Get Started')}
                     </button>
                   </div>
                 );

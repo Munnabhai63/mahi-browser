@@ -175,24 +175,30 @@ describe('Wave 2: Configuration & Business Info Centralization', () => {
     });
 
     it('serves comprehensive default plans in fallbackMahiAPI.accountGetPricingCatalog', async () => {
-      const res = await fallbackMahiAPI.accountGetPricingCatalog();
-      expect(res.success).toBe(true);
-      expect(res.catalog).toBeDefined();
-      expect(Array.isArray(res.catalog.personal)).toBe(true);
-      expect(Array.isArray(res.catalog.business)).toBe(true);
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = (async () => {
+        throw new Error('offline unit test');
+      }) as typeof fetch;
+      try {
+        const res = await fallbackMahiAPI.accountGetPricingCatalog();
+        expect(res.success).toBe(true);
+        expect(res.catalog).toBeDefined();
+        expect(Array.isArray(res.catalog.personal)).toBe(true);
+        expect(Array.isArray(res.catalog.business)).toBe(true);
 
-      expect(res.catalog.personal.length).toBeGreaterThanOrEqual(4);
-      expect(res.catalog.business.length).toBeGreaterThanOrEqual(2);
+        expect(res.catalog.personal.length).toBeGreaterThanOrEqual(3);
+        expect(res.catalog.business.length).toBeGreaterThanOrEqual(1);
 
-      const personalIds = res.catalog.personal.map((p: any) => p.planId);
-      expect(personalIds).toContain('free');
-      expect(personalIds).toContain('professional_10');
-      expect(personalIds).toContain('professional_25');
-      expect(personalIds).toContain('professional_100');
+        const personalIds = res.catalog.personal.map((p: any) => p.planId);
+        expect(personalIds).toContain('free');
+        expect(personalIds).toContain('mahi_starter');
+        expect(personalIds).toContain('mahi_growth');
 
-      const businessIds = res.catalog.business.map((p: any) => p.planId);
-      expect(businessIds).toContain('business_scale');
-      expect(businessIds).toContain('business_enterprise');
+        const businessIds = res.catalog.business.map((p: any) => p.planId);
+        expect(businessIds).toContain('mahi_ultimate');
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     });
 
     it('serves contact payment coordinates via fallbackMahiAPI.accountGetPaymentInfo', async () => {

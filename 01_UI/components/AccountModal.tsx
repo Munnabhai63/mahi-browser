@@ -26,6 +26,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
     accountSession,
     planLimits,
     paymentInfo,
+    billingGateways,
     pricingCatalog,
     paymentHistory,
     selectedPlanTier,
@@ -40,9 +41,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
     accountSwitchDevice,
     fetchPlanLimits,
     fetchPaymentInfo,
+    fetchBillingGateways,
     fetchPricingCatalog,
     fetchPaymentHistory,
     createCheckoutSession,
+    verifyOrderStatus,
     activeSessions,
     fetchActiveSessions,
     revokeSession,
@@ -70,8 +73,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
   const priceInr = activePlanMeta.priceInr;
   const priceUsd = activePlanMeta.priceUsd;
   const latestPayment = (paymentHistory && paymentHistory.length > 0) ? paymentHistory[0] : null;
+  const chainPaymentsEnabled = Boolean(
+    billingGateways.find((g) => g.id === 'chainpayments')?.enabled
+  );
 
   const actions = useAccountModalActions({
+    isOpen,
     onClose,
     showToast,
     selectedPlanId,
@@ -95,6 +102,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
     forgotPassword,
     resetPassword,
     createCheckoutSession,
+    verifyOrderStatus,
     submitManualUpiPayment,
     submitManualCryptoPayment,
     activateTrial,
@@ -131,6 +139,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
     if (isOpen) {
       fetchPlanLimits({ force: true }).catch((err) => { console.debug('[AccountModal] plan limits fetch failed', err); });
       fetchPaymentInfo().catch((err) => { console.debug('[AccountModal] payment info fetch failed', err); });
+      fetchBillingGateways().catch((err) => { console.debug('[AccountModal] billing gateways fetch failed', err); });
       fetchPricingCatalog().catch((err) => { console.debug('[AccountModal] pricing catalog fetch failed', err); });
       fetchPaymentHistory().catch((err) => { console.debug('[AccountModal] payment history fetch failed', err); });
       if (isUserLoggedIn) {
@@ -149,6 +158,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
     fetchPlanLimits,
     fetchPricingCatalog,
     fetchPaymentInfo,
+    fetchBillingGateways,
     fetchPaymentHistory,
     fetchActiveSessions,
     setErrorMessage,
@@ -158,8 +168,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
 
   useEffect(() => {
     fetchPaymentInfo().catch((err) => { console.debug('[AccountModal] mount payment info fetch failed', err); });
+    fetchBillingGateways().catch((err) => { console.debug('[AccountModal] mount billing gateways fetch failed', err); });
     fetchPricingCatalog().catch((err) => { console.debug('[AccountModal] mount pricing catalog fetch failed', err); });
-  }, [fetchPaymentInfo, fetchPricingCatalog]);
+  }, [fetchPaymentInfo, fetchBillingGateways, fetchPricingCatalog]);
 
   useEffect(() => {
     if (selectedPlanTier === 'BUSINESS') {
@@ -276,6 +287,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
                   priceInr={priceInr}
                   priceUsd={priceUsd}
                   paymentMethod={actions.paymentMethod}
+                  chainPaymentsEnabled={chainPaymentsEnabled}
+                  isPollingOnlinePayment={actions.isPollingOnlinePayment}
                   showPaymentForm={actions.showPaymentForm}
                   utrInput={actions.utrInput}
                   txHashInput={actions.txHashInput}
@@ -295,9 +308,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
                   onCopyToClipboard={actions.copyToClipboard}
                   onOnlineCheckout={actions.handleOnlineCheckout}
                   onRefreshPaymentStatus={() => {
-                    fetchPaymentHistory();
-                    fetchPlanLimits({ force: true });
-                    showToast({ type: 'info', title: 'Refreshed', message: 'Payment status updated.' });
+                    void actions.handleRefreshActiveCheckoutOrHistory();
                   }}
                   onSubmitPayment={actions.handleSubmitPayment}
                   onSubmitCryptoPayment={actions.handleSubmitCryptoPayment}

@@ -139,14 +139,16 @@ export async function handleAuthSessionAndProfileRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized. Valid Bearer token required.' });
       return true;
     }
+    const entitlements = evaluateUserEntitlements(auth.userId);
+    const trialStatus = getUserTrialStatus(auth.userId);
     const centralUser = await getCentralUserByIdAsync(auth.userId);
     const commUser = getUserById(auth.userId);
     if (!centralUser && !commUser) {
       sendJSON(res, 404, { success: false, error: 'User not found.' });
       return true;
     }
-    const trialStatus = getUserTrialStatus(auth.userId);
-    const entitlements = evaluateUserEntitlements(auth.userId);
+    const effectivePlanId = entitlements?.planId || commUser?.planId || centralUser?.planId || 'plan_free';
+    const isFree = effectivePlanId === 'plan_free' || effectivePlanId === 'free';
     const user = {
       ...(commUser || {}),
       ...(centralUser || {}),
@@ -155,8 +157,10 @@ export async function handleAuthSessionAndProfileRoutes(
       name: commUser?.name || centralUser?.name,
       emailVerified: centralUser ? centralUser.emailVerified : true,
       status: centralUser?.status || commUser?.status || 'ACTIVE',
-      planId: commUser?.planId || centralUser?.planId || 'plan_free',
-      profileQuota: entitlements?.maxProfiles || centralUser?.profileQuota || 15,
+      planId: effectivePlanId,
+      profileQuota: isFree
+        ? Math.max(15, entitlements?.maxProfiles || 15)
+        : (entitlements?.maxProfiles || centralUser?.profileQuota || 15),
     };
     sendJSON(res, 200, { success: true, user, trialStatus, entitlements });
     return true;

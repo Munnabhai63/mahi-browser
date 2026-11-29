@@ -1,7 +1,11 @@
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
 import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
-import { getCommercialPlans, getCommercialPlanById } from '../commercial-plan-service.js';
+import {
+  getCommercialPlans,
+  getCommercialPlanById,
+  syncCommercialPlansWithPostgresAsync,
+} from '../commercial-plan-service.js';
 import type { BillingCycleType } from '../../../10_CONFIG/shared/types/commercial.js';
 import type {
   CommercialPaymentRow,
@@ -10,8 +14,11 @@ import type {
   PaymentProviderType,
   UserSubscriptionSummary,
 } from './payment-types.js';
-import type { YoupiPgPaymentAdapter } from './payment-adapters.js';
-import { activateSubscriptionFromPaymentImpl } from './payment-activation.js';
+import type { ChainPaymentsAdapter, YoupiPgPaymentAdapter } from './payment-adapters.js';
+import {
+  activateSubscriptionFromPaymentImpl,
+  sendAutomatedPaymentReceiptEmail,
+} from './payment-activation.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('payment-queries');
@@ -235,6 +242,40 @@ export function listAdminPaymentsImpl(statusFilter?: string): PaymentRecordSumma
   return rows.map(mapPaymentRow);
 }
 
+async function findPaymentForVerification(
+  paymentOrOrderId: string,
+  providers: string[]
+): Promise<CommercialPaymentRow | null> {
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (prisma) {
+    return prisma.commercial_payments.findFirst({
+      where: {
+        AND: [
+          {
+            OR: [
+              { external_payment_id: paymentOrOrderId },
+              { external_order_id: paymentOrOrderId },
+              { id: paymentOrOrderId },
+            ],
+          },
+          { provider: { in: providers } },
+        ],
+      },
+    });
+  }
+  const db = getDatabase();
+  const placeholders = providers.map(() => '?').join(', ');
+  return (
+    (db
+      .prepare(
+        `SELECT * FROM commercial_payments
+         WHERE (external_payment_id = ? OR external_order_id = ? OR id = ?)
+         AND provider IN (${placeholders})`
+      )
+      .get(paymentOrOrderId, paymentOrOrderId, paymentOrOrderId, ...providers) as CommercialPaymentRow | undefined) || null
+  );
+}
+
 export async function verifyYoupiPgOrderImpl(
   paymentOrOrderId: string,
   getProvider: (type?: PaymentProviderType) => PaymentProvider,
@@ -246,31 +287,7 @@ export async function verifyYoupiPgOrderImpl(
   invoice?: PaymentInvoiceRecord;
   error?: string;
 }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
-  let payment: CommercialPaymentRow | null = null;
-  if (prisma) {
-    payment = await prisma.commercial_payments.findFirst({
-      where: {
-        AND: [
-          {
-            OR: [
-              { external_payment_id: paymentOrOrderId },
-              { external_order_id: paymentOrOrderId },
-              { id: paymentOrOrderId },
-            ],
-          },
-          { provider: { in: ['youpi_pg', 'simulation'] } },
-        ],
-      },
-    });
-  } else {
-    const db = getDatabase();
-    payment = (db.prepare(`
-      SELECT * FROM commercial_payments 
-      WHERE (external_payment_id = ? OR external_order_id = ? OR id = ?) 
-      AND provider IN ('youpi_pg', 'simulation')
-    `).get(paymentOrOrderId, paymentOrOrderId, paymentOrOrderId) as CommercialPaymentRow | undefined) || null;
-  }
+  const payment = await findPaymentForVerification(paymentOrOrderId, ['youpi_pg', 'simulation']);
 
   if (!payment) {
     return { success: false, status: 'NOT_FOUND', error: 'Payment record not found.' };
@@ -311,6 +328,7 @@ export async function verifyYoupiPgOrderImpl(
           }
         }
 
+        await syncCommercialPlansWithPostgresAsync();
         const act = await activateSubscriptionFromPaymentImpl({
           userId: payment.user_id,
           planId: payment.plan_id,
@@ -321,11 +339,146 @@ export async function verifyYoupiPgOrderImpl(
           externalPaymentId: details.paymentId || details.id || queryId,
           externalOrderId: details.orderId || payment.external_order_id || undefined,
         });
+        if (!act.alreadyProcessed) {
+          await sendAutomatedPaymentReceiptEmail({
+            userId: payment.user_id,
+            planId: act.subscription.planId,
+            planName: act.subscription.planName,
+            amountCents: payment.amount_cents,
+            currency: payment.currency,
+            licenceKey: act.licence?.rawKey,
+            validUntil: act.subscription.expiresAt,
+          });
+        }
         return { success: true, status: 'SUCCEEDED', subscription: act.subscription, invoice: act.invoice };
       }
       return { success: true, status: details.status || payment.status };
     }
   } catch {
+    if (isTest) {
+      return { success: true, status: payment.status };
+    }
+  }
+
+  return { success: true, status: payment.status };
+}
+
+export async function verifyChainPaymentsOrderImpl(
+  paymentOrOrderId: string,
+  getProvider: (type?: PaymentProviderType) => PaymentProvider,
+  expectedUserId?: string
+): Promise<{
+  success: boolean;
+  status: string;
+  gatewayStatus?: string;
+  subscription?: UserSubscriptionSummary | null;
+  invoice?: PaymentInvoiceRecord;
+  error?: string;
+}> {
+  const payment = await findPaymentForVerification(paymentOrOrderId, ['chainpayments', 'simulation']);
+
+  if (!payment) {
+    return { success: false, status: 'NOT_FOUND', error: 'Payment record not found.' };
+  }
+
+  if (expectedUserId && payment.user_id !== expectedUserId) {
+    return { success: false, status: 'FORBIDDEN', error: 'Payment does not belong to authenticated user.' };
+  }
+
+  if (payment.status === 'SUCCEEDED') {
+    const sub = await getUserSubscriptionAsyncImpl(payment.user_id);
+    return { success: true, status: 'SUCCEEDED', subscription: sub || undefined };
+  }
+
+  const adapter = getProvider('chainpayments') as ChainPaymentsAdapter;
+  const isTest = process.env.NODE_ENV === 'test' || process.env.PAYMENT_ALLOW_TEST_ADAPTERS === 'true';
+
+  try {
+    const queryId = payment.external_payment_id || payment.id;
+    const details = await adapter.verifyPayment(queryId);
+    if (details) {
+      const gatewayStatus = String(details.status || '').toLowerCase();
+      const isPaid =
+        details.paid === true ||
+        gatewayStatus === 'confirmed' ||
+        gatewayStatus === 'overpaid';
+
+      if (isPaid) {
+        const rawAmount = details.receivedAmount ?? details.expectedAmount ?? details.amount;
+        if (rawAmount !== undefined && rawAmount !== null && rawAmount !== '') {
+          const parsedUsd = Number(rawAmount);
+          if (Number.isFinite(parsedUsd) && Math.round(parsedUsd * 100) < payment.amount_cents) {
+            return {
+              success: false,
+              status: 'AMOUNT_MISMATCH',
+              gatewayStatus: details.status,
+              error: `AMOUNT_TAMPERING_DETECTED: Gateway verified USD amount (${rawAmount}) is less than payment record (${(payment.amount_cents / 100).toFixed(2)} USD).`,
+            };
+          }
+        }
+
+        await syncCommercialPlansWithPostgresAsync();
+        const act = await activateSubscriptionFromPaymentImpl({
+          userId: payment.user_id,
+          planId: payment.plan_id,
+          billingCycle: payment.billing_cycle as BillingCycleType,
+          amountCents: payment.amount_cents,
+          currency: payment.currency || 'USD',
+          provider: 'chainpayments',
+          externalPaymentId: details.id || queryId,
+          externalOrderId: details.externalId || payment.external_order_id || undefined,
+          metadata: {
+            ...(details.metadata || {}),
+            txHash: details.txHash,
+            chain: details.chain,
+            token: details.token,
+            gatewayStatus: details.status,
+          },
+        });
+        if (!act.alreadyProcessed) {
+          await sendAutomatedPaymentReceiptEmail({
+            userId: payment.user_id,
+            planId: act.subscription.planId,
+            planName: act.subscription.planName,
+            amountCents: payment.amount_cents,
+            currency: payment.currency || 'USD',
+            licenceKey: act.licence?.rawKey,
+            validUntil: act.subscription.expiresAt,
+          });
+        }
+        return {
+          success: true,
+          status: 'SUCCEEDED',
+          gatewayStatus: details.status,
+          subscription: act.subscription,
+          invoice: act.invoice,
+        };
+      }
+
+      if (
+        gatewayStatus === 'expired' ||
+        gatewayStatus === 'expired_received' ||
+        gatewayStatus === 'failed'
+      ) {
+        return {
+          success: true,
+          status: 'FAILED',
+          gatewayStatus: details.status,
+          error: `Crypto payment ${gatewayStatus}. Please create a fresh checkout session.`,
+        };
+      }
+
+      return {
+        success: true,
+        status: payment.status === 'FAILED' ? 'FAILED' : 'PENDING',
+        gatewayStatus: details.status || 'pending',
+      };
+    }
+  } catch (pollErr: unknown) {
+    log.warn('ChainPayments order status verification failed', {
+      orderId: paymentOrOrderId,
+      err: pollErr instanceof Error ? pollErr.message : String(pollErr),
+    });
     if (isTest) {
       return { success: true, status: payment.status };
     }

@@ -4,6 +4,7 @@ import { saveIdempotentResponse } from '../../../services/remote-api-service.js'
 import { rejectIfEmergencyFrozen } from '../../../services/kill-switch-service.js';
 import { getErrorStatusCode } from '../../../utils/http-security.js';
 import { paymentService } from '../../payment-service.js';
+import { syncCommercialPlansWithPostgresAsync } from '../../commercial-plan-service.js';
 import type { BillingCycleType } from '../../../../10_CONFIG/shared/types/commercial.js';
 import type { PaymentProviderType } from '../../payments/payment-types.js';
 import { parseRawBody, parseBody, sendRemoteJSON, type RemoteRouteContext } from './remote-shared.js';
@@ -20,6 +21,7 @@ export async function handleRemotePublicBillingRoutes(params: {
   const { req, res, normalizedPath, method, parsedUrl, requestId } = params;
 
   if (normalizedPath === '/api/v1/remote/billing/plans' && method === 'GET') {
+    await syncCommercialPlansWithPostgresAsync();
     sendRemoteJSON(
       req,
       res,
@@ -40,6 +42,7 @@ export async function handleRemotePublicBillingRoutes(params: {
       normalizedPath.startsWith('/api/v1/remote/billing/webhook/')) &&
     method === 'POST'
   ) {
+    let resolvedProvider: PaymentProviderType = 'simulation';
     try {
       const rawBody = await parseRawBody(req);
       const signature = (
@@ -65,16 +68,20 @@ export async function handleRemotePublicBillingRoutes(params: {
         provider = 'youpi_pg';
       } else if (req.headers['x-razorpay-signature']) {
         provider = 'razorpay';
+      } else if (normalizedPath.endsWith('/chainpayments') || req.headers['x-signature']) {
+        provider = 'chainpayments';
       } else if (
         queryProvider === 'stripe' ||
         queryProvider === 'razorpay' ||
         queryProvider === 'youpi_pg' ||
+        queryProvider === 'chainpayments' ||
         queryProvider === 'simulation'
       ) {
         provider = queryProvider;
       } else if (normalizedPath.endsWith('/youpi') || normalizedPath.endsWith('/youpi_pg')) {
         provider = 'youpi_pg';
       }
+      resolvedProvider = provider;
 
       const result = await paymentService.handleWebhook(provider, rawBody, signature);
       sendRemoteJSON(req, res, 200, { success: true, data: result }, requestId);
@@ -83,7 +90,8 @@ export async function handleRemotePublicBillingRoutes(params: {
       const message = err instanceof Error ? err.message : String(err);
       const isSig = message.includes('INVALID_WEBHOOK_SIGNATURE');
       const isTamper = message.includes('AMOUNT_TAMPERING_DETECTED');
-      const status = getErrorStatusCode(err, isSig || isTamper ? 400 : 500);
+      const sigStatus = isSig && resolvedProvider === 'chainpayments' ? 401 : 400;
+      const status = getErrorStatusCode(err, isSig ? sigStatus : isTamper ? 400 : 500);
       sendRemoteJSON(
         req,
         res,
@@ -113,6 +121,9 @@ export async function handleRemoteBillingRoutes(ctx: RemoteRouteContext): Promis
     const body = await parseBody<{
       planId: string;
       billingCycle?: BillingCycleType;
+      currency?: 'INR' | 'USD' | 'USDT';
+      chain?: string;
+      token?: string;
       successUrl?: string;
       cancelUrl?: string;
       idempotencyKey?: string;
@@ -123,6 +134,9 @@ export async function handleRemoteBillingRoutes(ctx: RemoteRouteContext): Promis
         userId: auth.userId,
         planId: body.planId,
         billingCycle: body.billingCycle || 'MONTHLY',
+        currency: body.currency,
+        chain: body.chain,
+        token: body.token,
         successUrl: body.successUrl,
         cancelUrl: body.cancelUrl,
         idempotencyKey: idempotencyKey || body.idempotencyKey,

@@ -42,6 +42,7 @@ const api: MahiBrowserAPI = {
 
 
   getProfileStats: (id) => ipcRenderer.invoke('profiles:getStats', id),
+  getTotalProfileLaunchCount: () => ipcRenderer.invoke('profiles:getTotalLaunchCount'),
   warmProfile: (id, options) => ipcRenderer.invoke('profiles:warm', id, options),
   warmBulkProfiles: (ids, options) => ipcRenderer.invoke('profiles:warmBulk', ids, options),
 
@@ -141,6 +142,7 @@ const api: MahiBrowserAPI = {
   clearActivityLogs: () => ipcRenderer.invoke('logs:clear'),
 
   // System
+  openExternalUrl: (url) => ipcRenderer.invoke('system:openExternalUrl', url),
   getSystemBrowsers: () => ipcRenderer.invoke('system:getBrowsers'),
   openFileDialog: (options) => ipcRenderer.invoke('dialog:openFile', options),
   openSaveDialog: (options) => ipcRenderer.invoke('dialog:openSave', options),
@@ -322,8 +324,10 @@ const api: MahiBrowserAPI = {
   accountGetStatus: () => ipcRenderer.invoke('account:getStatus'),
   accountSwitchDevice: () => ipcRenderer.invoke('account:switchDevice'),
   accountGetPaymentInfo: () => ipcRenderer.invoke('account:getPaymentInfo'),
+  accountGetBillingGateways: () => ipcRenderer.invoke('account:getBillingGateways'),
   accountGetPricingCatalog: () => ipcRenderer.invoke('account:getPricingCatalog'),
   accountCreateCheckoutSession: (payload) => ipcRenderer.invoke('account:createCheckoutSession', payload),
+  accountVerifyOrderStatus: (dto) => ipcRenderer.invoke('account:verifyOrderStatus', dto),
   accountSubmitManualUpiPayment: (payload) => ipcRenderer.invoke('account:submitManualUpiPayment', payload),
   accountSubmitManualCryptoPayment: (payload) => ipcRenderer.invoke('account:submitManualCryptoPayment', payload),
   accountGetPaymentStatus: () => ipcRenderer.invoke('account:getPaymentStatus'),
@@ -346,6 +350,9 @@ const api: MahiBrowserAPI = {
   },
   accountActivateTrial: (planId) => ipcRenderer.invoke('account:activateTrial', planId),
   accountGetTrialStatus: () => ipcRenderer.invoke('account:getTrialStatus'),
+  accountGetReviewClaimStatus: () => ipcRenderer.invoke('account:getReviewClaimStatus'),
+  accountSubmitReviewClaim: (payload) => ipcRenderer.invoke('account:submitReviewClaim', payload),
+  submitSupportFeedback: (payload) => ipcRenderer.invoke('support:submitFeedback', payload),
   onAccountStatusChanged: (callback) => subscribeIpc('account:statusChanged', callback),
   isDesktop: true,
 };

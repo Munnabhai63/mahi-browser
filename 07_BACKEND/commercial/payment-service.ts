@@ -21,6 +21,7 @@ import {
   verifyRazorpayPaymentSignature,
 } from './payments/payment-types.js';
 import {
+  ChainPaymentsAdapter,
   RazorpayPaymentAdapter,
   SimulationPaymentAdapter,
   StripePaymentAdapter,
@@ -47,6 +48,7 @@ import {
   getUserSubscriptionAsyncImpl,
   getUserSubscriptionImpl,
   listAdminPaymentsImpl,
+  verifyChainPaymentsOrderImpl,
   verifyYoupiPgOrderImpl,
 } from './payments/payment-queries.js';
 
@@ -68,6 +70,7 @@ export {
   RazorpayPaymentAdapter,
   SimulationPaymentAdapter,
   YoupiPgPaymentAdapter,
+  ChainPaymentsAdapter,
 };
 
 export class PaymentService {
@@ -79,6 +82,14 @@ export class PaymentService {
     this.registerProvider(new StripePaymentAdapter());
     this.registerProvider(new RazorpayPaymentAdapter());
     this.registerProvider(new YoupiPgPaymentAdapter());
+    if (
+      process.env.CHAINPAYMENTS_API_KEY ||
+      process.env.CHAINPAYMENTS_WEBHOOK_SECRET ||
+      process.env.NODE_ENV === 'test' ||
+      process.env.PAYMENT_ALLOW_TEST_ADAPTERS === 'true'
+    ) {
+      this.registerProvider(new ChainPaymentsAdapter());
+    }
     if (process.env.NODE_ENV === 'test' || process.env.PAYMENT_ALLOW_TEST_ADAPTERS === 'true') {
       this.registerProvider(new SimulationPaymentAdapter());
     }
@@ -106,6 +117,16 @@ export class PaymentService {
 
   public getProvider(type?: PaymentProviderType): PaymentProvider {
     const target = type || this.defaultProvider;
+    if (target === 'chainpayments' && !this.providers.has('chainpayments')) {
+      if (
+        process.env.CHAINPAYMENTS_API_KEY ||
+        process.env.CHAINPAYMENTS_WEBHOOK_SECRET ||
+        process.env.NODE_ENV === 'test' ||
+        process.env.PAYMENT_ALLOW_TEST_ADAPTERS === 'true'
+      ) {
+        this.registerProvider(new ChainPaymentsAdapter());
+      }
+    }
     const prov = this.providers.get(target);
     if (!prov) {
       throw new Error(`Payment provider "${target}" is not configured.`);
@@ -209,6 +230,10 @@ export class PaymentService {
 
   public verifyYoupiPgOrder(paymentOrOrderId: string, expectedUserId?: string) {
     return verifyYoupiPgOrderImpl(paymentOrOrderId, (t) => this.getProvider(t), expectedUserId);
+  }
+
+  public verifyChainPaymentsOrder(paymentOrOrderId: string, expectedUserId?: string) {
+    return verifyChainPaymentsOrderImpl(paymentOrOrderId, (t) => this.getProvider(t), expectedUserId);
   }
 }
 

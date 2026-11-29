@@ -8,6 +8,7 @@ import type {
   ProfileStatus,
 } from '../../10_CONFIG/shared/types/profile.js';
 import { useToastStore } from './useToastStore.js';
+import { useReviewRewardStore } from './useReviewRewardStore.js';
 
 type BridgeApi = NonNullable<Window['mahiAPI']>;
 
@@ -326,6 +327,9 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       if (res.notesUpdated) {
         await get().fetchProfiles();
       }
+      if (res.success) {
+        useReviewRewardStore.getState().recordLaunch(1);
+      }
       if (!res.success) {
         if (!(options?.suppressConflictToast && res.code === 'MOBILE_MODE_CONFLICT')) {
           useToastStore.getState().showToast({
@@ -382,6 +386,9 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       const res = await window.mahiAPI.bulkStartProfiles(ids, delayMs);
       await get().fetchProfiles();
       const successCount = res.results.filter((r) => r.success).length;
+      if (successCount > 0) {
+        useReviewRewardStore.getState().recordLaunch(successCount);
+      }
       useToastStore.getState().showToast({
         type: successCount > 0 ? 'success' : 'error',
         title: 'Batch Launch Complete',

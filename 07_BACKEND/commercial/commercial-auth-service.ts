@@ -38,6 +38,7 @@ function mapUnifiedAuthRowToCommercialUser(row: AuthUserUnifiedRow): CommercialU
     role: row.role as CommercialRole,
     status: row.status as CommercialUserStatus,
     planId: row.plan_id || 'plan_free',
+    profileQuota: row.profile_quota,
     bonusProfiles: row.bonus_profiles || 0,
     bonusProxyBytes: row.bonus_proxy_bytes || 0,
     featureOverrides,

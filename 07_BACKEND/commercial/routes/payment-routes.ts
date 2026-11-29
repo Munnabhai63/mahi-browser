@@ -22,6 +22,9 @@ import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js
 import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
 import { evaluateUserEntitlements } from '../commercial-entitlement-service.js';
 import { rejectIfEmergencyFrozen } from '../../services/kill-switch-service.js';
+import { createLogger } from '../../utils/logger.js';
+
+const log = createLogger('payment-routes');
 
 interface SqliteCommercialPaymentPendingRow {
   user_id: string;
@@ -217,6 +220,7 @@ export async function handlePaymentRoutes(
   // -------------------------------------------------------------
   if (routePath === '/api/v1/billing/gateways' && method === 'GET') {
     const hasStripe = Boolean(process.env.STRIPE_SECRET_KEY);
+    const hasChainPayments = Boolean(process.env.CHAINPAYMENTS_API_KEY);
     const isTest = process.env.NODE_ENV === 'test' || process.env.PAYMENT_ALLOW_TEST_ADAPTERS === 'true';
     const hasYoupi = Boolean(
       (process.env.YOUPI_PG_BASE_URL || process.env.BASE_PAYMENT_API_URL) &&
@@ -233,15 +237,25 @@ export async function handlePaymentRoutes(
         description: 'Instant 0% fee peer-to-bank settlement via GPay, PhonePe, Paytm & BHIM',
       },
       {
+        id: 'chainpayments',
+        name: 'Crypto USDT / USDC (Instant)',
+        enabled: hasChainPayments || isTest,
+        currency: 'USD',
+        isDirect: false,
+        supportedCurrencies: ['USD', 'USDT', 'USDC'],
+        description: 'Instant automated crypto checkout (USDT / USDC) via ChainPayments with automatic license activation',
+      },
+      {
         id: 'usdt_trc20',
         name: 'Crypto USDT (TRC-20)',
-        enabled: contact.usdt.enabled,
+        enabled: hasChainPayments ? false : contact.usdt.enabled,
         currency: 'USD',
         isDirect: true,
+        isFallback: true,
         walletAddress: contact.usdt.address,
         network: contact.usdt.network,
         qrAsset: contact.usdt.qrAssetWeb,
-        description: 'Zero-fee USDT (TRC-20 / TRON) payment with 64-character TX hash verification',
+        description: 'Manual fallback USDT (TRC-20 / TRON) transfer with 64-character TX hash verification',
       },
       {
         id: 'stripe',
@@ -257,6 +271,7 @@ export async function handlePaymentRoutes(
         enabled: contact.upi.enabled,
         currency: 'INR',
         isDirect: true,
+        isFallback: true,
         upiId: contact.upi.id,
         accountHolder: contact.upi.accountHolder,
         qrAsset: contact.upi.qrAssetWeb,
@@ -300,11 +315,11 @@ export async function handlePaymentRoutes(
       planId
     );
     const provider = ((body.provider || 'youpi_pg') as string).toLowerCase() as PaymentProviderType;
-    const currency = (
-      String(body.currency || (provider === 'stripe' ? 'USD' : 'INR')).toUpperCase() === 'USD'
-        ? 'USD'
-        : 'INR'
-    ) as 'INR' | 'USD';
+    const rawCurrency = String(
+      body.currency || (provider === 'stripe' || provider === 'chainpayments' ? 'USD' : 'INR')
+    ).toUpperCase();
+    const currency: 'INR' | 'USD' | 'USDT' =
+      rawCurrency === 'USDT' ? 'USDT' : rawCurrency === 'USD' || rawCurrency === 'USDC' ? 'USD' : 'INR';
     const extraMembers = Number(body.extraMembers || 0);
     const extraProxyGb = Number(body.extraProxyGb || 0);
 
@@ -314,6 +329,8 @@ export async function handlePaymentRoutes(
         planId,
         billingCycle,
         currency,
+        chain: body.chain,
+        token: body.token,
         extraMembers,
         extraProxyGb,
         successUrl: body.successUrl,
@@ -465,32 +482,58 @@ export async function handlePaymentRoutes(
     }
   }
 
+  const chainPaymentsStatusMatch = routePath.match(/^\/api\/v1\/billing\/chainpayments\/status\/([a-zA-Z0-9_.-]+)$/);
+  if (chainPaymentsStatusMatch && method === 'GET') {
+    const auth = await getAuthUserAsync(req);
+    if (!auth) {
+      sendJSON(res, 401, { success: false, error: 'Unauthorized. Bearer token required.' });
+      return true;
+    }
+    const orderId = chainPaymentsStatusMatch[1];
+    try {
+      const result = await paymentService.verifyChainPaymentsOrder(orderId, auth.userId);
+      const statusCode = result.status === 'FORBIDDEN' ? 403 : result.status === 'NOT_FOUND' ? 404 : result.success ? 200 : 400;
+      sendJSON(res, statusCode, result);
+      return true;
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 500 });
+      return true;
+    }
+  }
+
   if (
     (routePath === '/api/v1/billing/webhook' ||
       routePath === '/api/v1/billing/webhook/youpi' ||
       routePath === '/api/v1/billing/webhook/youpi_pg' ||
+      routePath === '/api/v1/billing/webhook/chainpayments' ||
       routePath === '/api/v1/commercial/checkout/webhook' ||
-      routePath === '/api/v1/commercial/checkout/webhook/youpi') &&
+      routePath === '/api/v1/commercial/checkout/webhook/youpi' ||
+      routePath === '/api/v1/commercial/checkout/webhook/chainpayments') &&
     method === 'POST'
   ) {
     if (await rejectIfEmergencyFrozen(res, 'payment_webhook')) return true;
+    const webhookStartMs = Date.now();
+    let resolvedProvider: PaymentProviderType = 'youpi_pg';
     try {
       const rawBody = (await parseRawBuffer(req, { maxBytes: 2 * 1024 * 1024, timeoutMs: 30_000 })).toString('utf-8');
       const signature = (
         req.headers['x-gateway-signature'] ||
         req.headers['x-gateway-signature-v2'] ||
         req.headers['x-youpi-signature'] ||
+        req.headers['x-signature'] ||
         req.headers['stripe-signature'] ||
         req.headers['x-razorpay-signature'] ||
         ''
       ) as string;
 
-      const ALLOWED_WEBHOOK_PROVIDERS = ['youpi_pg', 'razorpay', 'stripe'];
+      const ALLOWED_WEBHOOK_PROVIDERS = ['youpi_pg', 'chainpayments', 'razorpay', 'stripe'];
       let provider: PaymentProviderType = 'youpi_pg';
       if (req.headers['stripe-signature']) {
         provider = 'stripe';
       } else if (req.headers['x-razorpay-signature']) {
         provider = 'razorpay';
+      } else if (routePath.endsWith('/chainpayments') || req.headers['x-signature']) {
+        provider = 'chainpayments';
       } else if (
         req.headers['x-gateway-signature'] ||
         req.headers['x-gateway-signature-v2'] ||
@@ -507,15 +550,36 @@ export async function handlePaymentRoutes(
         }
         provider = requested as PaymentProviderType;
       }
+      resolvedProvider = provider;
 
       const result = await paymentService.handleWebhook(provider, rawBody, signature);
+      log.info('Payment webhook processed', {
+        provider,
+        eventType: result.type,
+        eventId: result.eventId,
+        durationMs: Date.now() - webhookStartMs,
+      });
       sendJSON(res, 200, { success: true, data: result });
       return true;
     } catch (err: unknown) {
       const isSig = getErrMessage(err).includes('INVALID_WEBHOOK_SIGNATURE');
-      const fallbackStatus = isSig ? 400 : 500;
+      const fallbackStatus = isSig ? (resolvedProvider === 'chainpayments' ? 401 : 400) : 500;
       const errStatus = getErrStatusCode(err);
       const status = typeof errStatus === 'number' && errStatus >= 400 && errStatus < 600 ? errStatus : fallbackStatus;
+      log.warn('Payment webhook rejected', {
+        provider: resolvedProvider,
+        status,
+        hasSignature: Boolean(
+          req.headers['x-signature'] ||
+            req.headers['x-gateway-signature'] ||
+            req.headers['x-gateway-signature-v2'] ||
+            req.headers['x-youpi-signature'] ||
+            req.headers['stripe-signature'] ||
+            req.headers['x-razorpay-signature']
+        ),
+        durationMs: Date.now() - webhookStartMs,
+        err: getErrMessage(err),
+      });
       sendSafeError(res, err, { fallbackStatus: status });
       return true;
     }

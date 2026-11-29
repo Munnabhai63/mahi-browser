@@ -9,7 +9,13 @@ import {
   AdminRevokeLicenseSchema,
   AdminExtendLicenseSchema,
   AdminPaymentDecisionSchema,
+  AdminReviewClaimDecisionSchema,
 } from '../../validation/commercial-schemas.js';
+import {
+  listReviewClaimsAdmin,
+  approveReviewClaim,
+  rejectReviewClaim,
+} from '../../review-reward-service.js';
 import {
   adminListPlans,
   adminListLicenses,
@@ -17,7 +23,7 @@ import {
 } from '../../admin-data-service.js';
 import {
   createCommercialPlan,
-  updateCommercialPlan,
+  updateCommercialPlanAsync,
 } from '../../commercial-plan-service.js';
 import {
   getAllPricingVersions,
@@ -25,11 +31,13 @@ import {
   createPricingDraft,
   updatePricingDraft,
   previewPricingChanges,
-  publishPricingVersion,
-  rollbackPricing,
+  publishPricingVersionAsync,
+  rollbackPricingAsync,
   getAdminRevenueSummary,
   getProviderSyncStatus,
-  buildAdminPlanCatalog,
+  buildAdminPlanCatalogAsync,
+  syncPricingFromPostgresAsync,
+  persistPricingVersionsToPostgresAsync,
 } from '../../pricing-admin-service.js';
 import { revokeLicense, extendLicense } from '../../../../04_LICENSING/license-engine.js';
 import { paymentService } from '../../payment-service.js';
@@ -72,7 +80,11 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     const parsed = validateStrictBody(AdminUpdatePlanSchema, rawBody, res);
     if (!parsed.ok) return true;
     const planId = planIdMatch[1];
-    const updated = updateCommercialPlan(planId, parsed.data as unknown as Parameters<typeof updateCommercialPlan>[1], adminGate.actor);
+    const updated = await updateCommercialPlanAsync(
+      planId,
+      parsed.data as unknown as Parameters<typeof updateCommercialPlanAsync>[1],
+      adminGate.actor
+    );
     sendJSON(res, updated ? 200 : 404, { success: Boolean(updated), data: updated });
     return true;
   }
@@ -81,7 +93,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
     try {
-      const catalog = buildAdminPlanCatalog();
+      const catalog = await buildAdminPlanCatalogAsync();
       sendJSON(res, 200, { success: true, data: catalog });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 500 });
@@ -92,6 +104,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
   if (pathname === '/api/v1/admin/pricing/versions' && method === 'GET') {
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
+    await syncPricingFromPostgresAsync();
     sendJSON(res, 200, { success: true, data: getAllPricingVersions() });
     return true;
   }
@@ -99,6 +112,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
   if (pathname === '/api/v1/admin/pricing/active' && method === 'GET') {
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
+    await syncPricingFromPostgresAsync();
     sendJSON(res, 200, { success: true, data: getActivePricingVersion() });
     return true;
   }
@@ -110,7 +124,9 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     const parsed = validateStrictBody(AdminPricingDraftSchema, rawBody, res);
     if (!parsed.ok) return true;
     try {
+      await syncPricingFromPostgresAsync();
       const draft = createPricingDraft(parsed.data as unknown as Partial<AdminPricingDraft>, adminGate.actor.id, adminGate.actor.name);
+      await persistPricingVersionsToPostgresAsync();
       sendJSON(res, 201, { success: true, data: draft });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -126,8 +142,10 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     const parsed = validateStrictBody(AdminPricingDraftSchema, rawBody, res);
     if (!parsed.ok) return true;
     try {
+      await syncPricingFromPostgresAsync();
       const version = parseInt(pricingDraftUpdateMatch[1], 10);
       const updated = updatePricingDraft(version, parsed.data as unknown as Partial<AdminPricingDraft>, adminGate.actor.id, adminGate.actor.name);
+      if (updated) await persistPricingVersionsToPostgresAsync();
       sendJSON(res, updated ? 200 : 404, { success: Boolean(updated), data: updated });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -140,6 +158,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
     try {
+      await syncPricingFromPostgresAsync();
       const version = parseInt(pricingPreviewMatch[1], 10);
       const preview = previewPricingChanges(version);
       sendJSON(res, 200, { success: true, data: preview });
@@ -158,7 +177,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     if (!parsed.ok) return true;
     try {
       const version = parseInt(pricingPublishMatch[1], 10);
-      const resPublish = publishPricingVersion(version, adminGate.actor.id, adminGate.actor.name);
+      const resPublish = await publishPricingVersionAsync(version, adminGate.actor.id, adminGate.actor.name);
       sendJSON(res, resPublish.success ? 200 : 400, resPublish);
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -175,7 +194,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     if (!parsed.ok) return true;
     try {
       const version = parseInt(pricingRollbackMatch[1], 10);
-      const rolledBack = rollbackPricing(version, adminGate.actor.id, adminGate.actor.name);
+      const rolledBack = await rollbackPricingAsync(version, adminGate.actor.id, adminGate.actor.name);
       sendJSON(res, rolledBack.success ? 200 : 400, rolledBack);
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -310,6 +329,71 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
       sendSafeError(res, err, { fallbackStatus: 400 });
       return true;
     }
+  }
+
+  if (pathname === '/api/v1/admin/review-claims' && method === 'GET') {
+    const adminGate = await requireAdminAccess(req, res);
+    if (!adminGate.ok) return true;
+    const status = parsedUrl.searchParams.get('status') || undefined;
+    try {
+      const result = await listReviewClaimsAdmin({ status });
+      sendJSON(res, 200, {
+        success: true,
+        data: result.items,
+        claims: result.items,
+        pendingCount: result.pendingCount,
+      });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 500 });
+    }
+    return true;
+  }
+
+  const reviewApproveMatch = pathname.match(/^\/api\/v1\/admin\/review-claims\/([a-zA-Z0-9_-]+)\/approve$/);
+  if (reviewApproveMatch && method === 'POST') {
+    const rawBody = await parseBody(req);
+    const adminGate = await requireAdminAccess(req, res, rawBody);
+    if (!adminGate.ok) return true;
+    const parsed = validateStrictBody(AdminReviewClaimDecisionSchema, rawBody, res);
+    if (!parsed.ok) return true;
+    const claimId = reviewApproveMatch[1];
+    try {
+      const result = await approveReviewClaim(claimId, adminGate.actor, { ipAddress: ctx.clientIp });
+      sendJSON(res, 200, {
+        success: true,
+        claim: result.claim,
+        data: result.claim,
+        appliedRewardType: result.appliedRewardType,
+        newProfileQuota: result.newProfileQuota,
+        newExpiresAt: result.newExpiresAt,
+        message: 'Review claim approved and reward credited.',
+      });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 400 });
+    }
+    return true;
+  }
+
+  const reviewRejectMatch = pathname.match(/^\/api\/v1\/admin\/review-claims\/([a-zA-Z0-9_-]+)\/reject$/);
+  if (reviewRejectMatch && method === 'POST') {
+    const rawBody = await parseBody(req);
+    const adminGate = await requireAdminAccess(req, res, rawBody);
+    if (!adminGate.ok) return true;
+    const parsed = validateStrictBody(AdminReviewClaimDecisionSchema, rawBody, res);
+    if (!parsed.ok) return true;
+    const claimId = reviewRejectMatch[1];
+    try {
+      const result = await rejectReviewClaim(claimId, adminGate.actor, parsed.data.reason, { ipAddress: ctx.clientIp });
+      sendJSON(res, 200, {
+        success: true,
+        claim: result.claim,
+        data: result.claim,
+        message: 'Review claim marked as rejected.',
+      });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 400 });
+    }
+    return true;
   }
 
   return false;

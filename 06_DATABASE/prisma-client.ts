@@ -73,6 +73,13 @@ export function getPrismaClient(): PrismaClientType | null {
 
       const poolConfig = parsePgPoolConfig(connectionString);
       const pool = new PoolCtor(poolConfig);
+      if (typeof pool.on === 'function') {
+        pool.on('error', (poolErr: unknown) => {
+          log.warn('[PrismaClient] PostgreSQL idle pool client error', {
+            err: poolErr instanceof Error ? poolErr.message : String(poolErr),
+          });
+        });
+      }
       const adapter = new PrismaPgCtor(pool, { disposeExternalPool: true });
 
       pgPoolInstance = pool;

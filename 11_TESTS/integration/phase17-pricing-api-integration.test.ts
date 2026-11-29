@@ -76,24 +76,30 @@ describe('Phase 17: Pricing & Business Model HTTP Integration Pipeline', () => {
     expect(catalog.currency).toBe('INR');
     expect(catalog.annualDiscountPercent).toBe(50);
 
-    // 4 Personal plans
-    expect(catalog.personal.length).toBeGreaterThanOrEqual(4);
-    const proIds = catalog.personal.map((p: any) => p.planId);
+    // Synced Starter + Growth tiers
+    expect(catalog.personal.length).toBeGreaterThanOrEqual(2);
+    const proIds = catalog.personal.map((p: { planId: string }) => p.planId);
     expect(proIds).toEqual(
-      expect.arrayContaining(['professional_10', 'professional_25', 'professional_50', 'professional_100'])
+      expect.arrayContaining(['mahi_starter', 'mahi_growth'])
     );
 
-    // 4 Business plans
-    expect(catalog.business.length).toBeGreaterThanOrEqual(4);
-    const bizIds = catalog.business.map((p: any) => p.planId);
+    // Synced Ultimate tier
+    expect(catalog.business.length).toBeGreaterThanOrEqual(1);
+    const bizIds = catalog.business.map((p: { planId: string }) => p.planId);
     expect(bizIds).toEqual(
-      expect.arrayContaining(['business_starter', 'business_growth', 'business_scale', 'business_enterprise'])
+      expect.arrayContaining(['mahi_ultimate'])
     );
 
-    // Free plan
+    // Paid plans expose authoritative non-zero INR & USD pricing
+    const starter = catalog.personal.find((p: { planId: string }) => p.planId === 'mahi_starter');
+    expect(starter).toBeDefined();
+    expect(starter.priceInr).toBeGreaterThan(0);
+    expect(starter.priceUsd).toBeGreaterThan(0);
+
+    // Free plan (15 profiles parity)
     expect(catalog.free).toBeDefined();
     expect(catalog.free.planId).toBe('free');
-    expect(catalog.free.profileLimit).toBe(1);
+    expect(catalog.free.profileLimit).toBe(15);
   });
 
   // 2. Admin Authentication Enforcement
@@ -115,13 +121,13 @@ describe('Phase 17: Pricing & Business Model HTTP Integration Pipeline', () => {
     expect(body.data.length).toBeGreaterThanOrEqual(1);
   });
 
-  // 3. Draft → Preview → Publish Workflow
+  // 3. Draft → Preview → Publish Workflow (INR + USD dynamic sync)
   it('executes full Draft → Preview → Publish cycle via admin REST endpoints', async () => {
     // A. Create Draft
     const draftPayload = {
       prices: [
-        { planId: 'professional_10', monthlyPricePaise: 69900, annualPricePaise: 419400, currency: 'INR' },
-        { planId: 'professional_25', monthlyPricePaise: 169900, annualPricePaise: 1019400, currency: 'INR' },
+        { planId: 'mahi_starter', monthlyPricePaise: 69900, annualPricePaise: 69900, usdPriceCents: 1100, currency: 'INR' },
+        { planId: 'mahi_growth', monthlyPricePaise: 20000, annualPricePaise: 119900, usdPriceCents: 1900, currency: 'INR' },
       ],
       annualDiscountPercent: 50,
       existingSubscriberPolicy: 'GRANDFATHER',
@@ -152,11 +158,13 @@ describe('Phase 17: Pricing & Business Model HTTP Integration Pipeline', () => {
     expect(previewBody.success).toBe(true);
     expect(previewBody.data.priceDiffs).toBeDefined();
 
-    // Check professional_10 diff
-    const pro10Diff = previewBody.data.priceDiffs.find((d: any) => d.planId === 'professional_10');
-    expect(pro10Diff).toBeDefined();
-    expect(pro10Diff.monthlyChanged).toBe(true);
-    expect(pro10Diff.newMonthlyPaise).toBe(69900);
+    // Check mahi_starter diff (INR + USD)
+    const starterDiff = previewBody.data.priceDiffs.find((d: { planId: string }) => d.planId === 'mahi_starter');
+    expect(starterDiff).toBeDefined();
+    expect(starterDiff.monthlyChanged).toBe(true);
+    expect(starterDiff.newMonthlyPaise).toBe(69900);
+    expect(starterDiff.usdChanged).toBe(true);
+    expect(starterDiff.newUsdCents).toBe(1100);
 
     // C. Publish Version
     const publishRes = await fetch(`${baseUrl}/api/v1/admin/pricing/publish/${draftVersion}`, {
@@ -173,12 +181,14 @@ describe('Phase 17: Pricing & Business Model HTTP Integration Pipeline', () => {
     expect(publishBody.success).toBe(true);
     expect(publishBody.version.version).toBe(draftVersion);
 
-    // D. Verify public catalog reflects published version immediately
+    // D. Verify public catalog reflects published INR & USD prices immediately
     const updatedCatRes = await fetch(`${baseUrl}/api/v1/pricing/catalog`);
     const updatedCat = await updatedCatRes.json();
     expect(updatedCat.data.catalogVersion).toBe(draftVersion);
-    const updatedPro10 = updatedCat.data.personal.find((p: any) => p.planId === 'professional_10');
-    expect(updatedPro10.monthlyPricePaise).toBe(69900);
+    const updatedStarter = updatedCat.data.personal.find((p: { planId: string }) => p.planId === 'mahi_starter');
+    expect(updatedStarter.monthlyPricePaise).toBe(69900);
+    expect(updatedStarter.priceInr).toBe(699);
+    expect(updatedStarter.priceUsd).toBe(11);
   });
 
   // 4. Provider Sync Status & Revenue Summary

@@ -97,12 +97,18 @@ import type {
   AccountAuthActionResponse,
   AccountStatusSummary,
   AccountPaymentInfo,
+  AccountBillingGatewayInfo,
   AccountPricingCatalog,
   AccountCheckoutPayload,
   AccountCheckoutSession,
   AccountPaymentRecord,
   AccountActiveSessionRecord,
   AccountTrialStatus,
+  ReviewClaimStatusResponse,
+  ReviewClaimSubmitPayload,
+  ReviewClaimSubmitResponse,
+  SupportFeedbackPayload,
+  SupportFeedbackResponse,
 } from './commercial.js';
 
 import type { AppSettings } from './settings.js';
@@ -235,6 +241,7 @@ export interface MahiBrowserAPI {
   applyProfileCacheCleanup: () => Promise<ProfileCacheCleanupResult>;
 
   getProfileStats: (id: string) => Promise<{ totalSessions: number; totalUptimeSeconds: number; lastSessionStartedAt: string | null; lastSessionStoppedAt: string | null } | null>;
+  getTotalProfileLaunchCount: () => Promise<{ totalLaunches: number }>;
   warmProfile: (id: string, options?: CookieWarmProfileOptions) => Promise<CookieWarmProfileResult>;
   warmBulkProfiles: (ids: string[], options?: CookieWarmProfileOptions) => Promise<CookieWarmBulkProfilesResult>;
 
@@ -335,6 +342,7 @@ export interface MahiBrowserAPI {
   clearActivityLogs: () => Promise<boolean>;
 
   // System & Dialogs
+  openExternalUrl: (url: string) => Promise<{ success: boolean; error?: string }>;
   openFileDialog: (options?: { title?: string; filters?: { name: string; extensions: string[] }[]; properties?: string[] }) => Promise<string[] | null>;
   openSaveDialog: (options?: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<string | null>;
   getSystemBrowsers: () => Promise<{ name: string; path: string; engine: string }[]>;
@@ -504,8 +512,10 @@ export interface MahiBrowserAPI {
   accountGetStatus: () => Promise<AccountStatusSummary>;
   accountSwitchDevice: () => Promise<{ success: boolean; message: string }>;
   accountGetPaymentInfo: () => Promise<AccountPaymentInfo>;
+  accountGetBillingGateways?: () => Promise<{ success: boolean; gateways?: AccountBillingGatewayInfo[]; error?: string }>;
   accountGetPricingCatalog?: () => Promise<{ success: boolean; catalog?: AccountPricingCatalog; error?: string }>;
   accountCreateCheckoutSession?: (payload: AccountCheckoutPayload) => Promise<{ success: boolean; session?: AccountCheckoutSession; error?: string }>;
+  accountVerifyOrderStatus?: (dto: { provider: 'youpi_pg' | 'chainpayments'; orderId: string }) => Promise<{ success: boolean; status: string; gatewayStatus?: string; error?: string }>;
   accountSubmitManualUpiPayment: (payload: { plan_id: string; utr: string; proof_asset?: string; billing_cycle?: string; amount_paise?: number; extra_members?: number; extra_proxy_gb?: number }) => Promise<{ success: boolean; payment_id?: string; status?: string; message?: string; error?: string }>;
   accountSubmitManualCryptoPayment?: (payload: { plan_id: string; tx_hash: string; network?: string; proof_asset?: string; billing_cycle?: string; extra_members?: number; extra_proxy_gb?: number }) => Promise<{ success: boolean; payment_id?: string; status?: string; tx_hash?: string; message?: string; error?: string }>;
   accountGetPaymentStatus?: () => Promise<{ success: boolean; payments?: AccountPaymentRecord[]; error?: string }>;
@@ -525,6 +535,9 @@ export interface MahiBrowserAPI {
   accountExchangeDesktopCode?: (dto: { ticket: string; code: string } | string, code?: string) => Promise<AccountAuthActionResponse>;
   accountActivateTrial?: (planId?: string) => Promise<{ success: boolean; error?: string; trialStatus?: AccountTrialStatus; entitlements?: CommercialEntitlements; message?: string }>;
   accountGetTrialStatus?: () => Promise<{ success: boolean; isTrialActive?: boolean; daysRemaining?: number; isEligibleForTrial?: boolean; error?: string }>;
+  accountGetReviewClaimStatus?: () => Promise<ReviewClaimStatusResponse>;
+  accountSubmitReviewClaim?: (payload: ReviewClaimSubmitPayload) => Promise<ReviewClaimSubmitResponse>;
+  submitSupportFeedback?: (payload: SupportFeedbackPayload) => Promise<SupportFeedbackResponse>;
   onAccountStatusChanged?: (callback: (data: AccountSession | AccountStatusSummary | null) => void) => () => void;
 
   // Event Listeners

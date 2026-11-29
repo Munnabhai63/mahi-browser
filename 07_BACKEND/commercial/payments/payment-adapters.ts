@@ -30,6 +30,58 @@ interface YoupiCreatePaymentResponse {
   queuePosition?: number;
 }
 
+export interface ChainPaymentsCreateResponse {
+  id?: string;
+  paymentId?: string;
+  payment_id?: string;
+  externalId?: string;
+  external_id?: string;
+  status?: string;
+  paid?: boolean;
+  amount?: number | string;
+  expectedAmount?: number | string;
+  receivedAmount?: number | string;
+  checkoutUrl?: string;
+  checkout_url?: string;
+  paymentUrl?: string;
+  payment_url?: string;
+  redirectUrl?: string;
+  redirect_url?: string;
+  checkoutLink?: string;
+  checkout_link?: string;
+  paymentLink?: string | null;
+  url?: string;
+  walletAddress?: string | null;
+  expiresAt?: string | null;
+  chain?: string | null;
+  token?: string | null;
+  xrpDestinationTag?: string | null;
+  solMemoString?: string | null;
+}
+
+export interface ChainPaymentsPaymentStatusResponse extends ChainPaymentsCreateResponse {
+  txHash?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+function unwrapChainPaymentsPayload<T extends object>(raw: unknown): T {
+  if (raw && typeof raw === 'object') {
+    const envelope = raw as { payment?: unknown; data?: unknown };
+    if (envelope.payment && typeof envelope.payment === 'object') {
+      return envelope.payment as T;
+    }
+    if (envelope.data && typeof envelope.data === 'object') {
+      const inner = envelope.data as { payment?: unknown };
+      if (inner.payment && typeof inner.payment === 'object') {
+        return inner.payment as T;
+      }
+      return envelope.data as T;
+    }
+    return raw as T;
+  }
+  return {} as T;
+}
+
 function getAdapterErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -610,6 +662,314 @@ export class YoupiPgPaymentAdapter implements PaymentProvider {
       externalOrderId: payload.orderId,
       receiptUrl: payload.receiptUrl || `${this.baseUrl}/receipt/${payload.paymentId || payload.orderId}`,
       metadata: payload.metadata,
+      rawPayload: payload,
+    };
+  }
+}
+
+function appendOrderQueryParams(urlStr: string, provider: string, orderId: string, statusHint: 'success' | 'cancel'): string {
+  const withOrderPlaceholder = urlStr.replace('{ORDER_ID}', encodeURIComponent(orderId));
+  try {
+    const parsed = new URL(withOrderPlaceholder);
+    if (!parsed.searchParams.has('status')) parsed.searchParams.set('status', statusHint);
+    if (!parsed.searchParams.has('provider')) parsed.searchParams.set('provider', provider);
+    if (!parsed.searchParams.has('orderId')) parsed.searchParams.set('orderId', orderId);
+    return parsed.toString();
+  } catch {
+    const sep = withOrderPlaceholder.includes('?') ? '&' : '?';
+    return `${withOrderPlaceholder}${sep}status=${encodeURIComponent(statusHint)}&provider=${encodeURIComponent(provider)}&orderId=${encodeURIComponent(orderId)}`;
+  }
+}
+
+export class ChainPaymentsAdapter implements PaymentProvider {
+  public readonly name: PaymentProviderType = 'chainpayments';
+  private readonly configuredBaseUrl?: string;
+  private readonly configuredApiKey?: string;
+  private readonly configuredWebhookSecret?: string;
+  private readonly configuredChain?: string;
+  private readonly configuredToken?: string;
+
+  constructor(config?: {
+    baseUrl?: string;
+    apiKey?: string;
+    webhookSecret?: string;
+    chain?: string;
+    token?: string;
+  }) {
+    this.configuredBaseUrl = config?.baseUrl;
+    this.configuredApiKey = config?.apiKey;
+    this.configuredWebhookSecret = config?.webhookSecret;
+    this.configuredChain = config?.chain;
+    this.configuredToken = config?.token;
+  }
+
+  public get baseUrl(): string {
+    return (this.configuredBaseUrl ?? process.env.CHAINPAYMENTS_BASE_URL ?? 'https://chainpayments.io/api/public/v1').replace(/\/$/, '');
+  }
+
+  public get apiKey(): string {
+    return (this.configuredApiKey ?? process.env.CHAINPAYMENTS_API_KEY ?? '').trim();
+  }
+
+  public get webhookSecret(): string {
+    return (this.configuredWebhookSecret ?? process.env.CHAINPAYMENTS_WEBHOOK_SECRET ?? '').trim();
+  }
+
+  public get defaultChain(): string | undefined {
+    const val = (this.configuredChain ?? process.env.CHAINPAYMENTS_CHAIN ?? '').trim();
+    return val || undefined;
+  }
+
+  public get defaultToken(): string | undefined {
+    const val = (this.configuredToken ?? process.env.CHAINPAYMENTS_TOKEN ?? '').trim();
+    return val || undefined;
+  }
+
+  public async createCheckoutSession(
+    req: CheckoutSessionRequest,
+    plan: CommercialPlan,
+    amountCents: number
+  ): Promise<CheckoutSessionResponse> {
+    const isTest = process.env.NODE_ENV === 'test' || process.env.PAYMENT_ALLOW_TEST_ADAPTERS === 'true';
+    if (!this.apiKey && (!isTest || process.env.CHAINPAYMENTS_LIVE_CALL === 'true')) {
+      throw new PaymentGatewayNotConfiguredError(
+        'chainpayments',
+        'CHAINPAYMENTS_API_KEY is missing. Automated crypto checkout requires ChainPayments credentials.'
+      );
+    }
+
+    const orderId = req.idempotencyKey || `cp_ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const amountUsd = Number((amountCents / 100).toFixed(2));
+    const defaultSuccess = websiteUrl(
+      `/pricing?status=success&provider=chainpayments&orderId=${encodeURIComponent(orderId)}`,
+      { productionFallback: true }
+    );
+    const defaultCancel = websiteUrl(
+      `/pricing?status=cancel&provider=chainpayments&orderId=${encodeURIComponent(orderId)}`,
+      { productionFallback: true }
+    );
+    const successUrl = req.successUrl
+      ? appendOrderQueryParams(req.successUrl, 'chainpayments', orderId, 'success')
+      : defaultSuccess;
+    const cancelUrl = req.cancelUrl
+      ? appendOrderQueryParams(req.cancelUrl, 'chainpayments', orderId, 'cancel')
+      : defaultCancel;
+
+    if (!this.apiKey && isTest && process.env.CHAINPAYMENTS_LIVE_CALL !== 'true') {
+      const sessionId = `cp_pay_${crypto.randomBytes(12).toString('hex')}`;
+      return {
+        sessionId,
+        checkoutUrl: `https://chainpayments.io/pay/${sessionId}`,
+        orderId,
+        amountCents,
+        currency: 'USD',
+        provider: 'chainpayments',
+        planId: plan.id,
+        billingCycle: req.billingCycle,
+        createdAt: new Date().toISOString(),
+        gatewayMeta: {
+          chainpaymentsPaymentId: sessionId,
+          orderId,
+          amountUsd,
+          simulatedTest: true,
+        },
+      };
+    }
+
+    const body: Record<string, unknown> = {
+      amount: amountUsd,
+      externalId: orderId,
+      successUrl,
+      cancelUrl,
+      metadata: {
+        userId: req.userId,
+        planId: plan.id,
+        billingCycle: req.billingCycle,
+        orderId,
+        source: 'mahibrowser',
+      },
+    };
+    const effectiveChain = req.chain?.trim() || this.defaultChain;
+    const effectiveToken = req.token?.trim() || this.defaultToken;
+    if (effectiveChain) body.chain = effectiveChain;
+    if (effectiveToken) body.token = effectiveToken;
+
+    const response = await fetch(`${this.baseUrl}/payments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`ChainPayments checkout failed (${response.status}): ${text}`);
+    }
+
+    const rawData: unknown = await response.json();
+    const data = unwrapChainPaymentsPayload<ChainPaymentsCreateResponse>(rawData);
+    const resolvedId = data.id || data.paymentId || data.payment_id;
+    const resolvedCheckoutUrl =
+      data.checkoutUrl ||
+      data.checkout_url ||
+      data.paymentUrl ||
+      data.payment_url ||
+      data.redirectUrl ||
+      data.redirect_url ||
+      data.checkoutLink ||
+      data.checkout_link ||
+      data.paymentLink ||
+      data.url;
+    if (!resolvedId || !resolvedCheckoutUrl) {
+      throw new Error('ChainPayments returned an incomplete checkout response (missing payment id or checkoutUrl).');
+    }
+
+    const resolvedExternalId = data.externalId || data.external_id || orderId;
+    return {
+      sessionId: resolvedId,
+      checkoutUrl: resolvedCheckoutUrl,
+      orderId: resolvedExternalId,
+      amountCents,
+      currency: 'USD',
+      provider: 'chainpayments',
+      planId: plan.id,
+      billingCycle: req.billingCycle,
+      createdAt: new Date().toISOString(),
+      gatewayMeta: {
+        chainpaymentsPaymentId: resolvedId,
+        orderId: resolvedExternalId,
+        status: data.status || 'pending',
+        paid: Boolean(data.paid),
+        amountUsd,
+        chain: data.chain,
+        token: data.token,
+      },
+    };
+  }
+
+  public async verifyPayment(paymentId: string): Promise<ChainPaymentsPaymentStatusResponse | null> {
+    if (!this.apiKey) return null;
+    const res = await fetch(`${this.baseUrl}/payments/${encodeURIComponent(paymentId)}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${this.apiKey}`,
+      },
+    });
+    if (!res.ok) return null;
+    const rawData: unknown = await res.json();
+    return unwrapChainPaymentsPayload<ChainPaymentsPaymentStatusResponse>(rawData);
+  }
+
+  public verifyWebhookSignature(rawBody: string, signature: string, secret?: string): boolean {
+    if (!signature) return false;
+    const effectiveSecret = (secret || this.webhookSecret || '').trim();
+    if (!effectiveSecret) return false;
+
+    const trimmedSig = signature.trim();
+    const normalizedSig = (trimmedSig.startsWith('sha256=') ? trimmedSig.slice(7) : trimmedSig).toLowerCase();
+    const expectedSig = crypto.createHmac('sha256', effectiveSecret).update(rawBody, 'utf8').digest('hex').toLowerCase();
+
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    const actualBuf = Buffer.from(normalizedSig, 'utf8');
+    if (expectedBuf.length !== actualBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, actualBuf);
+  }
+
+  public parseWebhookPayload(rawBody: string): PaymentWebhookEvent {
+    const payload = JSON.parse(rawBody) as {
+      event?: string;
+      eventId?: string;
+      id?: string;
+      payment?: ChainPaymentsPaymentStatusResponse;
+      metadata?: Record<string, unknown>;
+      externalId?: string;
+      status?: string;
+      paid?: boolean;
+      amount?: number | string;
+      expectedAmount?: number | string;
+      receivedAmount?: number | string;
+    };
+    const contentHash = hashWebhookContent(rawBody);
+    const eventName = String(payload.event || '').toLowerCase();
+
+    if (eventName === 'webhook.test') {
+      return {
+        id: payload.eventId || payload.id || `evt_cp_test_${contentHash.slice(0, 24)}`,
+        type: 'webhook.test',
+        provider: 'chainpayments',
+        userId: '',
+        planId: '',
+        billingCycle: 'ANNUAL',
+        amountCents: 0,
+        currency: 'USD',
+        externalPaymentId: `cp_test_${contentHash.slice(0, 16)}`,
+        rawPayload: payload,
+      };
+    }
+
+    const paymentObj = unwrapChainPaymentsPayload<ChainPaymentsPaymentStatusResponse>(payload);
+    const metadata =
+      (paymentObj.metadata && typeof paymentObj.metadata === 'object' ? paymentObj.metadata : undefined) ||
+      (payload.metadata && typeof payload.metadata === 'object' ? payload.metadata : undefined) ||
+      {};
+    const pStatus = String(paymentObj.status || '').toLowerCase();
+
+    let resolvedType: PaymentWebhookEvent['type'];
+    if (
+      paymentObj.paid === true ||
+      ((paymentObj.paid === undefined || paymentObj.paid === null) &&
+        (pStatus === 'confirmed' || pStatus === 'overpaid' || eventName === 'payment.confirmed'))
+    ) {
+      resolvedType = 'payment.succeeded';
+    } else if (
+      pStatus === 'expired' ||
+      pStatus === 'expired_received' ||
+      pStatus === 'failed' ||
+      eventName === 'payment.expired' ||
+      eventName === 'payment.failed'
+    ) {
+      resolvedType = 'payment.failed';
+    } else {
+      resolvedType = 'payment.pending';
+    }
+
+    const rawAmount = paymentObj.receivedAmount ?? paymentObj.expectedAmount ?? paymentObj.amount ?? 0;
+    const parsedUsd = Number(rawAmount);
+    const amountCents = Number.isFinite(parsedUsd) ? Math.round(parsedUsd * 100) : 0;
+
+    const metaUserId = typeof metadata.userId === 'string' ? metadata.userId : '';
+    const metaPlanId = typeof metadata.planId === 'string' ? metadata.planId : '';
+    const metaCycle = typeof metadata.billingCycle === 'string' ? metadata.billingCycle : 'ANNUAL';
+    const externalOrderId =
+      (typeof paymentObj.externalId === 'string' && paymentObj.externalId) ||
+      (typeof metadata.orderId === 'string' && metadata.orderId) ||
+      undefined;
+    const externalPaymentId = paymentObj.id || externalOrderId || `cp_pi_${contentHash.slice(0, 24)}`;
+
+    return {
+      id: payload.eventId || payload.id || `evt_cp_${contentHash.slice(0, 32)}`,
+      type: resolvedType,
+      provider: 'chainpayments',
+      userId: metaUserId,
+      planId: metaPlanId,
+      billingCycle: metaCycle as PaymentWebhookEvent['billingCycle'],
+      amountCents,
+      currency: 'USD',
+      externalPaymentId,
+      externalOrderId,
+      receiptUrl: `${this.baseUrl.replace(/\/api\/public\/v1$/, '')}/checkout/${encodeURIComponent(externalPaymentId)}`,
+      metadata: {
+        ...metadata,
+        chain: paymentObj.chain,
+        token: paymentObj.token,
+        txHash: paymentObj.txHash,
+        gatewayStatus: paymentObj.status,
+        paid: paymentObj.paid,
+        expectedAmount: paymentObj.expectedAmount,
+        receivedAmount: paymentObj.receivedAmount,
+      },
       rawPayload: payload,
     };
   }

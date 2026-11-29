@@ -26,6 +26,12 @@ const EngineDownloadModal = lazy(() =>
 const AccountModal = lazy(() =>
   import('./components/AccountModal.js').then((m) => ({ default: m.AccountModal }))
 );
+const TrustpilotReviewCard = lazy(() =>
+  import('./components/TrustpilotReviewCard.js').then((m) => ({ default: m.TrustpilotReviewCard }))
+);
+const SupportFeedbackModal = lazy(() =>
+  import('./components/SupportFeedbackModal.js').then((m) => ({ default: m.SupportFeedbackModal }))
+);
 
 // Lazy-loaded Pages
 const Dashboard = lazy(() => import('./pages/Dashboard.js').then((m) => ({ default: m.Dashboard })));
@@ -89,6 +95,7 @@ import { useProfileStore } from './stores/useProfileStore.js';
 import { useLogStore } from './stores/useLogStore.js';
 import { useSettingsStore } from './stores/useSettingsStore.js';
 import { useToastStore } from './stores/useToastStore.js';
+import { useReviewRewardStore } from './stores/useReviewRewardStore.js';
 
 export const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<NavigationPage>('profiles');
@@ -103,8 +110,16 @@ export const App: React.FC = () => {
 
   const currentUser = useAccountStore((state) => state.currentUser);
   const commercialUser = useAccountStore((state) => state.commercialUser);
+  const accountSession = useAccountStore((state) => state.accountSession);
   const isAccountModalOpen = useAccountStore((state) => state.isAccountModalOpen);
   const closeAccountModal = useAccountStore((state) => state.closeAccountModal);
+
+  useEffect(() => {
+    void useReviewRewardStore.getState().initialize({
+      accountCreatedAt: commercialUser?.createdAt,
+      sessionSavedAt: accountSession?.saved_at,
+    });
+  }, [accountSession?.saved_at, commercialUser?.createdAt]);
 
   const handleNavigate = useCallback((page: NavigationPage) => {
     startTransition(() => {
@@ -420,6 +435,8 @@ export const App: React.FC = () => {
             onClose={closeAccountModal}
           />
         )}
+        <TrustpilotReviewCard />
+        <SupportFeedbackModal />
       </Suspense>
       <ToastContainer />
     </div>

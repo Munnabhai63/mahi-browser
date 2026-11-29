@@ -105,6 +105,8 @@ export const BillingCheckoutSchema = z.strictObject({
   billing_cycle: optionalTrimmedString,
   provider: optionalTrimmedString,
   currency: optionalTrimmedString,
+  chain: optionalTrimmedString,
+  token: optionalTrimmedString,
   extraMembers: z.union([z.number(), z.string()]).optional(),
   extraProxyGb: z.union([z.number(), z.string()]).optional(),
   successUrl: z.string().max(2048).optional(),
@@ -342,6 +344,8 @@ export const AdminUpdatePlanSchema = z.strictObject({
   tier: z.string().max(64).optional(),
   priceMonthly: z.number().finite().nonnegative().optional(),
   priceAnnual: z.number().finite().nonnegative().optional(),
+  priceUsd: z.number().finite().nonnegative().optional(),
+  priceUsdCents: z.number().finite().nonnegative().optional(),
   limits: z.record(z.string(), z.unknown()).optional(),
   isActive: z.boolean().optional(),
   adminSecret: optionalTrimmedString,
@@ -532,4 +536,18 @@ export const ShareProfileToWorkspaceSchema = z.strictObject({
 export const SetWorkspaceKeyEnvelopeSchema = z.strictObject({
   targetUserId: nonEmptyString('targetUserId', 256),
   encryptedKey: nonEmptyString('encryptedKey', 8192),
+});
+
+// ============================================================================
+// 6. TRUSTPILOT REVIEW & REWARD CLAIM SCHEMAS
+// ============================================================================
+
+export const ReviewClaimSubmitSchema = z.strictObject({
+  platform: z.enum(['trustpilot']).optional(),
+  reviewerNameOrUrl: nonEmptyString('reviewerNameOrUrl', 500),
+});
+
+export const AdminReviewClaimDecisionSchema = z.strictObject({
+  reason: z.string().max(1000).optional(),
+  adminSecret: optionalTrimmedString,
 });

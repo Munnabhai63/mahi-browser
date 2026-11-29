@@ -688,10 +688,85 @@ export const INITIAL_PLAN_PRICES_USD: Record<CanonicalPlanId, { monthlyCents: nu
   'mahi_ultimate': { monthlyCents: 200, annualCents: 2400 },
 };
 
+export type BillingCurrencyInput = 'INR' | 'USD' | 'USDT' | 'USDC' | string;
+
+export interface DynamicPlanPriceOverride {
+  monthlyPricePaise?: number;
+  annualPricePaise?: number;
+  monthlyPriceCents?: number;
+  annualPriceCents?: number;
+}
+
+export type DbPricingResolverFn = (planId: CanonicalPlanId) => DynamicPlanPriceOverride | null;
+
+let dynamicPlanPriceOverrides = new Map<CanonicalPlanId, DynamicPlanPriceOverride>();
+let dbPricingResolver: DbPricingResolverFn | null = null;
+
+/** Registers a synchronous database resolver for authoritative live plan pricing. */
+export function registerDbPricingResolver(resolver: DbPricingResolverFn | null): void {
+  dbPricingResolver = resolver;
+}
+
+/** Replaces the in-memory PG-synced plan pricing snapshot used by sync order calculations. */
+export function setDynamicPlanPrices(entries: Record<string, DynamicPlanPriceOverride>): void {
+  const next = new Map<CanonicalPlanId, DynamicPlanPriceOverride>();
+  for (const [k, v] of Object.entries(entries)) {
+    const canonical = legacyPlanIdToCanonical(k);
+    if (canonical && v) {
+      next.set(canonical, { ...v });
+    }
+  }
+  dynamicPlanPriceOverrides = next;
+}
+
+/** Clears dynamic plan pricing cache (useful for isolated tests). */
+export function clearDynamicPlanPrices(): void {
+  dynamicPlanPriceOverrides.clear();
+}
+
+/** Normalizes INR / USD / USDT / USDC currency inputs into canonical 'INR' or 'USD'. */
+export function normalizeBillingCurrency(currency?: string | null): 'INR' | 'USD' {
+  const upper = (currency || 'INR').toUpperCase().trim();
+  if (upper === 'USD' || upper === 'USDT' || upper === 'USDC') {
+    return 'USD';
+  }
+  return 'INR';
+}
+
+function resolveAuthoritativePlanRates(canonicalId: CanonicalPlanId): {
+  inrMonthlyPaise: number;
+  inrAnnualPaise: number;
+  usdMonthlyCents: number;
+  usdAnnualCents: number;
+} {
+  const seedInr = INITIAL_PLAN_PRICES.find((p) => p.planId === canonicalId);
+  const seedUsd = INITIAL_PLAN_PRICES_USD[canonicalId];
+  const liveDb = (dbPricingResolver ? dbPricingResolver(canonicalId) : null) || dynamicPlanPriceOverrides.get(canonicalId) || null;
+
+  const inrMonthlyPaise =
+    typeof liveDb?.monthlyPricePaise === 'number' && Number.isFinite(liveDb.monthlyPricePaise) && liveDb.monthlyPricePaise >= 0
+      ? Math.round(liveDb.monthlyPricePaise)
+      : (seedInr?.monthlyPricePaise || 0);
+  const inrAnnualPaise =
+    typeof liveDb?.annualPricePaise === 'number' && Number.isFinite(liveDb.annualPricePaise) && liveDb.annualPricePaise >= 0
+      ? Math.round(liveDb.annualPricePaise)
+      : (seedInr?.annualPricePaise || 0);
+  const usdMonthlyCents =
+    typeof liveDb?.monthlyPriceCents === 'number' && Number.isFinite(liveDb.monthlyPriceCents) && liveDb.monthlyPriceCents >= 0
+      ? Math.round(liveDb.monthlyPriceCents)
+      : (seedUsd?.monthlyCents || 0);
+  const usdAnnualCents =
+    typeof liveDb?.annualPriceCents === 'number' && Number.isFinite(liveDb.annualPriceCents) && liveDb.annualPriceCents >= 0
+      ? Math.round(liveDb.annualPriceCents)
+      : (seedUsd?.annualCents || 0);
+
+  return { inrMonthlyPaise, inrAnnualPaise, usdMonthlyCents, usdAnnualCents };
+}
+
 export interface OrderTotalOptions {
   planId: string;
   billingCycle: BillingCycleType | string;
-  currency?: 'INR' | 'USD';
+  currency?: BillingCurrencyInput;
   extraMembers?: number;
   extraProxyGb?: number;
 }
@@ -787,18 +862,17 @@ export function calculateAuthoritativeOrderTotal(options: OrderTotalOptions): Au
     );
   }
   const canonicalId = resolved;
-  const currency = options.currency === 'USD' ? 'USD' : 'INR';
+  const currency = normalizeBillingCurrency(options.currency);
   const billingCycle = normalizeBillingCycle(options.billingCycle, canonicalId);
   const extraMembers = Math.max(0, Math.floor(options.extraMembers || 0));
   const extraProxyGb = Math.max(0, Math.floor(options.extraProxyGb || 0));
 
-  const inrEntry = INITIAL_PLAN_PRICES.find((p) => p.planId === canonicalId);
-  const usdEntry = INITIAL_PLAN_PRICES_USD[canonicalId];
+  const rates = resolveAuthoritativePlanRates(canonicalId);
 
   const baseMonthlyRateMinor =
-    currency === 'INR' ? (inrEntry?.monthlyPricePaise || 0) : (usdEntry?.monthlyCents || 0);
+    currency === 'INR' ? rates.inrMonthlyPaise : rates.usdMonthlyCents;
   const authoritativeTermRateMinor =
-    currency === 'INR' ? (inrEntry?.annualPricePaise || 0) : (usdEntry?.annualCents || 0);
+    currency === 'INR' ? rates.inrAnnualPaise : rates.usdAnnualCents;
 
   const extraMemberMonthlyMinor =
     currency === 'USD' ? ADDON_PRICING.EXTRA_MEMBER.monthlyPriceCents : ADDON_PRICING.EXTRA_MEMBER.monthlyPricePaise;
@@ -812,18 +886,23 @@ export function calculateAuthoritativeOrderTotal(options: OrderTotalOptions): Au
 
   if (canonicalId === 'mahi_ultimate') {
     billingMonths = 12;
-    baseChargeMinor = authoritativeTermRateMinor || baseMonthlyRateMinor * 12;
+    baseChargeMinor = authoritativeTermRateMinor > 0 ? authoritativeTermRateMinor : baseMonthlyRateMinor * 12;
     discountedMonthlyRateMinor = Math.round(baseChargeMinor / 12);
     discountPercent = 79;
   } else if (canonicalId === 'mahi_growth') {
     billingMonths = 6;
-    baseChargeMinor = authoritativeTermRateMinor || baseMonthlyRateMinor * 6;
+    baseChargeMinor = authoritativeTermRateMinor > 0 ? authoritativeTermRateMinor : baseMonthlyRateMinor * 6;
     discountedMonthlyRateMinor = Math.round(baseChargeMinor / 6);
     discountPercent = 72;
   } else if (canonicalId === 'mahi_starter') {
     billingMonths = billingCycle === 'QUARTERLY' ? 3 : billingCycle === 'SEMI_ANNUAL' ? 6 : 1;
-    discountedMonthlyRateMinor = baseMonthlyRateMinor;
-    baseChargeMinor = baseMonthlyRateMinor * billingMonths;
+    const starterSingleMonthMinor =
+      authoritativeTermRateMinor > 0 ? authoritativeTermRateMinor : baseMonthlyRateMinor;
+    discountedMonthlyRateMinor = baseMonthlyRateMinor > 0 ? baseMonthlyRateMinor : starterSingleMonthMinor;
+    baseChargeMinor =
+      billingMonths === 1
+        ? starterSingleMonthMinor
+        : discountedMonthlyRateMinor * billingMonths;
     discountPercent = 0;
   } else {
     discountPercent = billingCycle === 'ANNUAL' ? INITIAL_ANNUAL_DISCOUNT_PERCENT : 0;

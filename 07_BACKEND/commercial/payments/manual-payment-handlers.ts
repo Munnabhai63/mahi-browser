@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import type { BillingCycleType, CommercialRole } from '../../../10_CONFIG/shared/types/commercial.js';
 import { calculateAuthoritativeOrderTotal, normalizeBillingCycle } from '../canonical-plan-catalog.js';
+import { syncCommercialPlansWithPostgresAsync } from '../commercial-plan-service.js';
 import { logCommercialAudit } from '../commercial-audit-service.js';
 import { getEmailProvider } from '../../../05_AUTH/email-service.js';
 import { getRuntimeContactConfig } from '../../../10_CONFIG/contact-config.js';
@@ -55,6 +56,7 @@ export async function submitManualUpiPaymentImpl(params: {
   extraProxyGb?: number;
 }): Promise<{ paymentId: string; status: string; utr: string; amountPaise: number; createdAt: string }> {
   await assertNotEmergencyFrozen('manual_upi_checkout');
+  await syncCommercialPlansWithPostgresAsync();
   const cleanUtr = (params.utr || '').trim();
 
   if (!cleanUtr || cleanUtr.length < 6 || cleanUtr.length > 30 || !/^[a-zA-Z0-9]+$/.test(cleanUtr)) {
@@ -265,6 +267,7 @@ export async function submitManualCryptoPaymentImpl(params: {
   createdAt: string;
 }> {
   await assertNotEmergencyFrozen('manual_crypto_checkout');
+  await syncCommercialPlansWithPostgresAsync();
   const cleanHash = (params.txHash || '').trim();
   if (!/^[a-fA-F0-9]{64}$/.test(cleanHash)) {
     throw new Error('INVALID_TX_HASH: Please enter a valid 64-character TRON (TRC-20) transaction hash.');

@@ -1,5 +1,5 @@
 import type { OpenDialogOptions } from 'electron';
-import { app, dialog, ipcMain } from '../../../08_SECURITY/electron-bridge.js';
+import { app, dialog, ipcMain, shell } from '../../../08_SECURITY/electron-bridge.js';
 import { detectSystemBrowsers } from '../../../02_BROWSER/detector.js';
 import {
   ensureManagedEngineInstalled,
@@ -434,5 +434,18 @@ export function registerSystemIpcHandlers(): void {
       });
     }
     return APP_VERSION;
+  });
+
+  ipcMain.handle('system:openExternalUrl', async (_event, rawUrl: string) => {
+    try {
+      const parsed = new URL(String(rawUrl || '').trim());
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'mailto:') {
+        return { success: false, error: 'Only https:// and mailto: URLs are permitted.' };
+      }
+      await shell.openExternal(parsed.toString());
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: sanitizeError(err) };
+    }
   });
 }

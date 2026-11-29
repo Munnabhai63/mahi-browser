@@ -193,7 +193,96 @@ export function getPricingFaqs(upiId: string) {
 }
 
 export function getPlanBillingCycle(planId: string): BillingCycle {
-  if (planId === 'starter') return 'MONTHLY';
-  if (planId === 'growth') return 'SEMI_ANNUAL';
+  if (planId === 'starter' || planId === 'mahi_starter') return 'MONTHLY';
+  if (planId === 'growth' || planId === 'mahi_growth') return 'SEMI_ANNUAL';
   return 'ANNUAL';
+}
+
+const LANDING_TO_CANONICAL_ID: Record<string, string> = {
+  starter: 'mahi_starter',
+  growth: 'mahi_growth',
+  ultimate: 'mahi_ultimate',
+};
+
+interface CatalogPlanRowLike {
+  planId?: string;
+  id?: string;
+  displayName?: string;
+  name?: string;
+  monthlyPricePaise?: number;
+  annualPricePaise?: number;
+  priceMonthly?: number;
+  priceAnnual?: number;
+  priceInr?: number;
+  priceUsd?: number;
+  priceUsdCents?: number;
+  usdPriceCents?: number;
+}
+
+export function mergeCatalogIntoPricingPlans(basePlans: PlanTier[], catalogPayload: unknown): PlanTier[] {
+  if (!catalogPayload || typeof catalogPayload !== 'object') return basePlans;
+  const cat = catalogPayload as Record<string, unknown>;
+  const dataObj = (cat.data && typeof cat.data === 'object' ? (cat.data as Record<string, unknown>) : cat);
+
+  const candidates: CatalogPlanRowLike[] = [];
+  for (const key of ['paidPlans', 'plans', 'personal', 'business']) {
+    const arr = dataObj[key];
+    if (Array.isArray(arr)) {
+      for (const item of arr) {
+        if (item && typeof item === 'object') {
+          candidates.push(item as CatalogPlanRowLike);
+        }
+      }
+    }
+  }
+  if (candidates.length === 0) return basePlans;
+
+  const starterMatch = candidates.find((c) => (c.planId || c.id) === 'mahi_starter');
+  const starterMonthlyInr = starterMatch
+    ? (typeof starterMatch.priceInr === 'number' && starterMatch.priceInr > 0
+        ? starterMatch.priceInr
+        : Math.round(((starterMatch.annualPricePaise ?? starterMatch.monthlyPricePaise ?? 0) / 100) || (starterMatch.priceMonthly ?? 0)))
+    : (basePlans.find((p) => p.id === 'starter')?.priceINR || 599);
+
+  return basePlans.map((plan) => {
+    const canonicalId = LANDING_TO_CANONICAL_ID[plan.id] || plan.id;
+    const remote = candidates.find((c) => (c.planId || c.id) === canonicalId || (c.planId || c.id) === plan.id);
+    if (!remote) return plan;
+
+    const months = plan.id === 'starter' ? 1 : plan.id === 'growth' ? 6 : 12;
+    const termInr =
+      typeof remote.priceInr === 'number' && remote.priceInr >= 0
+        ? remote.priceInr
+        : typeof remote.annualPricePaise === 'number' && remote.annualPricePaise > 0
+          ? Math.round(remote.annualPricePaise / 100)
+          : typeof remote.priceAnnual === 'number' && remote.priceAnnual > 0
+            ? Math.round(remote.priceAnnual)
+            : plan.priceINR;
+
+    const rawUsdCents = remote.priceUsdCents ?? remote.usdPriceCents;
+    const priceUsd =
+      typeof remote.priceUsd === 'number' && remote.priceUsd >= 0
+        ? remote.priceUsd
+        : typeof rawUsdCents === 'number' && rawUsdCents >= 0
+          ? Number((rawUsdCents / 100).toFixed(2))
+          : plan.priceUSD;
+
+    const monthlyEqInr = months === 1 ? termInr : Math.round(termInr / months);
+    const monthlyEqUsd = months === 1 ? priceUsd : Number((priceUsd / months).toFixed(2));
+    const savePct =
+      months > 1 && starterMonthlyInr > 0
+        ? Math.max(0, Math.round((1 - monthlyEqInr / starterMonthlyInr) * 100))
+        : 0;
+    const termPrefix = months === 1 ? '1 MONTH ACCESS' : months === 6 ? '6 MONTHS ACCESS' : 'ANNUAL ACCESS';
+    const saveSuffix = savePct > 0 ? ` (SAVE ${savePct}%)` : '';
+
+    return {
+      ...plan,
+      name: remote.displayName || remote.name || plan.name,
+      priceINR: termInr,
+      priceUSD: priceUsd,
+      billingLabelINR: `${termPrefix} • ₹${monthlyEqInr.toLocaleString()} / MO${saveSuffix}`,
+      billingLabelUSD: `${termPrefix} • $${monthlyEqUsd} / MO${saveSuffix}`,
+    };
+  });
 }

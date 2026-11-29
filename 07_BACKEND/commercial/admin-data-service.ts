@@ -22,10 +22,9 @@ import { getAllCommercialDevices } from './commercial-device-service.js';
 import { getUserById } from './commercial-auth-service.js';
 import { stripCentralUserPrefix } from '../../05_AUTH/user-model-unifier.js';
 import {
-  DEFAULT_COMMERCIAL_PLANS,
-  LANDING_SYNCED_PLAN_IDS,
   getAdminSyncedPlans,
   getCommercialPlans,
+  syncCommercialPlansWithPostgresAsync,
   type AdminSyncedPlan,
 } from './commercial-plan-service.js';
 import { getCommercialAuditLogs } from './commercial-audit-service.js';
@@ -85,6 +84,7 @@ export interface DashboardSummaryResponse {
   recentSignups: AdminRecentSignupItem[];
   openTickets: number;
   escalatedTickets: number;
+  pendingReviewClaims?: number;
   source: 'postgres' | 'sqlite';
 }
 
@@ -278,6 +278,7 @@ export async function adminGetDashboardSummary(): Promise<DashboardSummaryRespon
         recentLogs,
         openTicketsCount,
         escalatedTicketsCount,
+        pendingReviewClaimsCount,
       ] = await Promise.all([
         prisma.commercial_users.findMany(),
         prisma.auth_users.findMany(),
@@ -291,6 +292,7 @@ export async function adminGetDashboardSummary(): Promise<DashboardSummaryRespon
         }),
         prisma.support_tickets.count({ where: { status: 'OPEN' } }),
         prisma.support_tickets.count({ where: { is_escalated: 1 } }),
+        prisma.review_reward_claims.count({ where: { status: 'PENDING' } }),
       ]);
 
       const commByEmail = new Map(commUsers.map((u) => [u.email.toLowerCase().trim(), u]));
@@ -376,6 +378,7 @@ export async function adminGetDashboardSummary(): Promise<DashboardSummaryRespon
         recentSignups,
         openTickets: openTicketsCount,
         escalatedTickets: escalatedTicketsCount,
+        pendingReviewClaims: pendingReviewClaimsCount,
         source: 'postgres',
       };
     } catch (err: unknown) {
@@ -423,6 +426,15 @@ function sqliteGetDashboardSummary(): DashboardSummaryResponse {
 
   const { logs: recentAuditLogs } = getCommercialAuditLogs({ limit: 10 });
   const ticketMetrics = getSupportTicketMetrics();
+  let pendingReviewClaims = 0;
+  try {
+    const row = db
+      .prepare("SELECT COUNT(*) as c FROM review_reward_claims WHERE status = 'PENDING'")
+      .get() as SqliteCountRow | undefined;
+    pendingReviewClaims = Number(row?.c ?? 0);
+  } catch {
+    pendingReviewClaims = 0;
+  }
 
   const allSignups: AdminRecentSignupItem[] = users.map((u: CommercialUser) => ({
     id: u.id,
@@ -471,6 +483,7 @@ function sqliteGetDashboardSummary(): DashboardSummaryResponse {
     recentSignups,
     openTickets: ticketMetrics.open,
     escalatedTickets: ticketMetrics.escalated,
+    pendingReviewClaims,
     source: 'sqlite',
   };
 }
@@ -1249,37 +1262,10 @@ export async function adminListPlans(
   const includeFree = !(options?.paidOnly ?? false);
   const prisma = isPostgresConfigured() ? getPrismaClient() : null;
 
+  await syncCommercialPlansWithPostgresAsync();
+
   if (prisma) {
     try {
-      const now = new Date().toISOString();
-      const syncedSet = new Set<string>(LANDING_SYNCED_PLAN_IDS);
-      for (const p of DEFAULT_COMMERCIAL_PLANS) {
-        if (!syncedSet.has(p.id)) continue;
-        await prisma.commercial_plans.upsert({
-          where: { id: p.id },
-          update: {
-            name: p.name,
-            tier: p.tier,
-            price_monthly: p.priceMonthly,
-            price_annual: p.priceAnnual,
-            limits_json: JSON.stringify(p.limits),
-            is_active: p.isActive ? 1 : 0,
-            updated_at: now,
-          },
-          create: {
-            id: p.id,
-            name: p.name,
-            tier: p.tier,
-            price_monthly: p.priceMonthly,
-            price_annual: p.priceAnnual,
-            limits_json: JSON.stringify(p.limits),
-            is_active: p.isActive ? 1 : 0,
-            created_at: p.createdAt,
-            updated_at: now,
-          },
-        });
-      }
-
       if (syncedOnly) {
         const items = getAdminSyncedPlans({ includeFree });
         return { items, total: items.length, source: 'postgres' };
@@ -1291,9 +1277,12 @@ export async function adminListPlans(
 
       if (rows.length > 0) {
         let items: AdminPlanItem[] = rows.map((p) => {
-          let limits: Record<string, unknown> = {};
+          const limits: Record<string, unknown> = {};
           try {
-            limits = JSON.parse(p.limits_json || '{}') as Record<string, unknown>;
+            const parsedLimits = JSON.parse(p.limits_json || '{}') as Record<string, unknown>;
+            for (const [k, v] of Object.entries(parsedLimits)) {
+              if (k !== '_pricing') limits[k] = v;
+            }
           } catch (parseErr) {
             log.warn('Failed parsing plan limits_json in adminListPlans', {
               planId: p.id,
