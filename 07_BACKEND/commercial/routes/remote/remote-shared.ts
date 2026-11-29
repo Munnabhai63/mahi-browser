@@ -15,7 +15,7 @@ import {
   type BoundedBodyOptions,
   isTrustedOrigin,
 } from '../../../utils/http-security.js';
-import { checkCapability } from '../../commercial-entitlement-service.js';
+import { checkCapabilityAsync } from '../../commercial-entitlement-service.js';
 import type { CommercialRole, FeatureCapability } from '../../../../10_CONFIG/shared/types/commercial.js';
 import type {
   RemoteAuthContext,
@@ -42,8 +42,8 @@ export interface RemoteRouteContext {
   idempotencyKey: string;
   remoteService: RemoteApiService;
   webhookService: WebhookService;
-  requireAccess: (scope: RemoteApiScope, permission?: TeamPermission, workspaceId?: string) => boolean;
-  requireFeature: (capability: FeatureCapability) => boolean;
+  requireAccess: (scope: RemoteApiScope, permission?: TeamPermission, workspaceId?: string) => Promise<boolean>;
+  requireFeature: (capability: FeatureCapability) => Promise<boolean>;
 }
 
 export function parseRawBody(req: http.IncomingMessage, options: BoundedBodyOptions = {}): Promise<string> {
@@ -163,7 +163,7 @@ export async function resolveRemoteAuthAsync(req: http.IncomingMessage): Promise
       };
     }
 
-    const keyAuth = remoteService.authenticateApiKey(candidateApiKey);
+    const keyAuth = await remoteService.authenticateApiKeyAsync(candidateApiKey);
     if (!keyAuth) return null;
 
     return {
@@ -287,12 +287,12 @@ export function makeAccessGuards(
   rateLimit: RemoteRateLimitInfo,
   remoteService: RemoteApiService
 ): Pick<RemoteRouteContext, 'requireAccess' | 'requireFeature'> {
-  const requireAccess = (
+  const requireAccess = async (
     scope: RemoteApiScope,
     permission?: TeamPermission,
     workspaceId?: string
-  ): boolean => {
-    const access = remoteService.evaluateAccess(auth, scope, permission, workspaceId);
+  ): Promise<boolean> => {
+    const access = await remoteService.evaluateAccessAsync(auth, scope, permission, workspaceId);
     if (!access.allowed) {
       sendRemoteJSON(
         req,
@@ -313,8 +313,8 @@ export function makeAccessGuards(
     return true;
   };
 
-  const requireFeature = (capability: FeatureCapability): boolean => {
-    const check = checkCapability(auth.userId, capability);
+  const requireFeature = async (capability: FeatureCapability): Promise<boolean> => {
+    const check = await checkCapabilityAsync(auth.userId, capability);
     if (!check.allowed) {
       sendRemoteJSON(
         req,

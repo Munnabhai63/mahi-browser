@@ -26,12 +26,19 @@ import {
   resetPasswordWithToken,
   getCentralUserByEmail,
 } from '../../../05_AUTH/central-auth-service.js';
-import { registerUser, loginUser, getUserById } from '../commercial-auth-service.js';
-import { evaluateUserEntitlementsAsync, getUserTrialStatus } from '../commercial-entitlement-service.js';
+import {
+  registerUserAsync as registerUser,
+  loginUserAsync as loginUser,
+  getUserByIdAsync as getUserById,
+} from '../commercial-auth-service.js';
+import {
+  evaluateUserEntitlementsAsync,
+  getUserTrialStatusAsync as getUserTrialStatus,
+} from '../commercial-entitlement-service.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import { isPostgresConfigured, getCentralRepository } from '../../../06_DATABASE/central-repository.js';
-import { recordFunnelEvent } from '../funnel-service.js';
+import { recordFunnelEventAsync as recordFunnelEvent } from '../funnel-service.js';
 import { reconcileUserPlanOnLogin } from '../commercial-reconcile-service.js';
 import { CURRENT_TERMS_VERSION } from '../../../10_CONFIG/shared/types/commercial.js';
 import { createLogger } from '../../utils/logger.js';
@@ -186,21 +193,21 @@ export async function handleAuthCredentialRoutes(
     let termsSaved = false;
 
     if (result.user?.id) {
-      try {
-        const db = getDatabase();
-        const info = db.prepare('UPDATE auth_users SET accepted_terms = ?, terms_version = ? WHERE id = ?').run(acceptedTermsVal, termsVersionVal, result.user.id);
-        if (info.changes > 0) termsSaved = true;
-        db.prepare('UPDATE commercial_users SET accepted_terms = ?, terms_version = ? WHERE id = ?').run(acceptedTermsVal, termsVersionVal, result.user.id);
-      } catch (err) {
-        log.error('[Registration] SQLite auth_users terms write error', err);
-      }
-
       if (isPostgresConfigured()) {
         try {
           const pgOk = await getCentralRepository().updateAuthUserTerms(result.user.id, acceptedTermsVal, termsVersionVal);
           if (pgOk) termsSaved = true;
         } catch (err) {
           log.error('[Registration] PG terms write error', err);
+        }
+      } else {
+        try {
+          const db = getDatabase();
+          const info = db.prepare('UPDATE auth_users SET accepted_terms = ?, terms_version = ? WHERE id = ?').run(acceptedTermsVal, termsVersionVal, result.user.id);
+          if (info.changes > 0) termsSaved = true;
+          db.prepare('UPDATE commercial_users SET accepted_terms = ?, terms_version = ? WHERE id = ?').run(acceptedTermsVal, termsVersionVal, result.user.id);
+        } catch (err) {
+          log.error('[Registration] SQLite auth_users terms write error', err);
         }
       }
     }
@@ -211,9 +218,9 @@ export async function handleAuthCredentialRoutes(
       return true;
     }
 
-    let commUserResult: ReturnType<typeof registerUser> | undefined;
+    let commUserResult: Awaited<ReturnType<typeof registerUser>> | undefined;
     try {
-      commUserResult = registerUser({
+      commUserResult = await registerUser({
         email: regEmail,
         password: regPassword,
         name: body.name,
@@ -235,7 +242,7 @@ export async function handleAuthCredentialRoutes(
     const planId = registeredUser?.planId || (isTrial ? TRIAL_CONFIG.trialPlanId : 'plan_free');
 
     try {
-      recordFunnelEvent({
+      await recordFunnelEvent({
         eventName: 'signup_completed',
         userId: registeredUser?.id,
         planId,
@@ -244,7 +251,7 @@ export async function handleAuthCredentialRoutes(
         metadata: { intent: body.intent },
       });
       if (isTrial) {
-        recordFunnelEvent({
+        await recordFunnelEvent({
           eventName: 'trial_activated',
           userId: registeredUser?.id,
           planId,
@@ -258,7 +265,9 @@ export async function handleAuthCredentialRoutes(
     }
 
     const registeredUserId = registeredUser?.id || result.user?.id;
-    const trialStatus = registeredUserId ? getUserTrialStatus(registeredUserId) : { isTrialActive: isTrial, daysRemaining: isTrial ? 7 : 0, isEligibleForTrial: !isTrial };
+    const trialStatus = registeredUserId
+      ? await getUserTrialStatus(registeredUserId)
+      : { isTrialActive: isTrial, daysRemaining: isTrial ? 7 : 0, isEligibleForTrial: !isTrial };
     const entitlements = registeredUserId ? await evaluateUserEntitlementsAsync(registeredUserId) : null;
 
     const authCookieToken = result.tokens?.accessToken || token;
@@ -358,7 +367,7 @@ export async function handleAuthCredentialRoutes(
       } catch (err) {
         log.error('[Login] Reconcile error:', err);
       }
-      const commUser = getUserById(centralRes.user.id);
+      const commUser = await getUserById(centralRes.user.id);
       const isTrial = Boolean(commUser?.trialExpiresAt && new Date(commUser.trialExpiresAt).getTime() > Date.now());
       const entitlements = await evaluateUserEntitlementsAsync(centralRes.user.id, body.deviceId, body.deviceName);
       appendSetCookies(
@@ -386,37 +395,39 @@ export async function handleAuthCredentialRoutes(
       return true;
     }
 
-    const loginEmail = (body.email || '').trim();
-    const loginPassword = body.password || '';
-    const centralUserExists = loginEmail ? getCentralUserByEmail(loginEmail) : null;
-    if (!centralUserExists && loginEmail && loginPassword) {
-      const legacyResult = loginUser(
-        { ...body, email: loginEmail, password: loginPassword },
-        clientIp
-      );
-      if (legacyResult.success && legacyResult.user) {
-        try {
-          await reconcileUserPlanOnLogin(legacyResult.user.id);
-        } catch (err) {
-          log.error('[Login] Reconcile error:', err);
+    if (!isPostgresConfigured()) {
+      const loginEmail = (body.email || '').trim();
+      const loginPassword = body.password || '';
+      const centralUserExists = loginEmail ? getCentralUserByEmail(loginEmail) : null;
+      if (!centralUserExists && loginEmail && loginPassword) {
+        const legacyResult = await loginUser(
+          { ...body, email: loginEmail, password: loginPassword },
+          clientIp
+        );
+        if (legacyResult.success && legacyResult.user) {
+          try {
+            await reconcileUserPlanOnLogin(legacyResult.user.id);
+          } catch (err) {
+            log.error('[Login] Reconcile error:', err);
+          }
+          const entitlements = await evaluateUserEntitlementsAsync(legacyResult.user.id, body.deviceId, body.deviceName);
+          if (legacyResult.token) {
+            appendSetCookies(
+              res,
+              buildWebAuthCookies({
+                req,
+                accessToken: legacyResult.token,
+              })
+            );
+          }
+          sendJSON(res, 200, {
+            success: true,
+            token: legacyResult.token,
+            user: legacyResult.user,
+            entitlements,
+          });
+          return true;
         }
-        const entitlements = await evaluateUserEntitlementsAsync(legacyResult.user.id, body.deviceId, body.deviceName);
-        if (legacyResult.token) {
-          appendSetCookies(
-            res,
-            buildWebAuthCookies({
-              req,
-              accessToken: legacyResult.token,
-            })
-          );
-        }
-        sendJSON(res, 200, {
-          success: true,
-          token: legacyResult.token,
-          user: legacyResult.user,
-          entitlements,
-        });
-        return true;
       }
     }
 

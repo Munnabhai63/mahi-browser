@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import { getDatabase, type SqliteWrapper } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import type { CommercialDevice, CommercialDeviceStatus, CommercialRole } from '../../10_CONFIG/shared/types/commercial.js';
 import {
   getDeviceId,
@@ -10,7 +11,7 @@ import {
   isSameDevice,
   type HardwareSignals,
 } from '../../03_HARDWARE/device-id.js';
-import { logCommercialAudit } from './commercial-audit-service.js';
+import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('commercial-device-service');
@@ -322,6 +323,255 @@ export function resetAllUserDevices(
   }
 
   return { success: true, unbindCount };
+}
+
+function findMatchingDeviceRow<T extends { device_id: string; legacy_device_id?: string | null; hardware_signals_json?: string | null }>(
+  userRows: T[],
+  deviceId: string,
+  legacyDeviceId?: string,
+  hardwareSignals?: Partial<HardwareSignals>
+): T | undefined {
+  const exact = userRows.find((r) => r.device_id === deviceId);
+  if (exact) return exact;
+  return userRows.find((r) => {
+    let parsedSignals: Partial<HardwareSignals> | undefined;
+    if (r.hardware_signals_json) {
+      try {
+        parsedSignals = JSON.parse(r.hardware_signals_json);
+      } catch (parseErr) {
+        log.warn('Failed parsing stored device hardware_signals_json', {
+          deviceId: r.device_id,
+          err: parseErr instanceof Error ? parseErr.message : String(parseErr),
+        });
+      }
+    }
+    return isSameDevice(
+      { deviceId, legacyDeviceId, signals: hardwareSignals },
+      { deviceId: r.device_id, legacyDeviceId: r.legacy_device_id || undefined, signals: parsedSignals }
+    );
+  });
+}
+
+function resolveDeviceIdentityParams(params: {
+  userId: string;
+  licenseId?: string;
+  deviceId?: string;
+  legacyDeviceId?: string;
+  hardwareSignals?: Partial<HardwareSignals>;
+  deviceName?: string;
+  maxAllowedDevices?: number;
+  ipAddress?: string;
+}) {
+  const usingDefaultMachine = !params.deviceId;
+  const deviceId = params.deviceId || getDeviceId();
+  const legacyDeviceId = params.legacyDeviceId ?? (usingDefaultMachine ? getLegacyDeviceId() : undefined);
+  const hardwareSignals = params.hardwareSignals ?? (usingDefaultMachine ? collectHardwareSignals() : undefined);
+  return {
+    deviceId,
+    legacyDeviceId,
+    signalsJson: hardwareSignals ? JSON.stringify(hardwareSignals) : null,
+    hardwareSignals,
+    deviceName: params.deviceName || getDeviceName(),
+    osInfo: `${os.type()} ${os.release()} (${os.arch()})`,
+    clientVersion: '1.0.0',
+    now: new Date().toISOString(),
+    maxAllowed: params.maxAllowedDevices && params.maxAllowedDevices > 0 ? params.maxAllowedDevices : 1,
+  };
+}
+
+export async function registerOrUpdateDeviceAsync(params: {
+  userId: string;
+  licenseId?: string;
+  deviceId?: string;
+  legacyDeviceId?: string;
+  hardwareSignals?: Partial<HardwareSignals>;
+  deviceName?: string;
+  maxAllowedDevices?: number;
+  ipAddress?: string;
+}): Promise<{ success: boolean; device?: CommercialDevice; message?: string }> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) {
+    return registerOrUpdateDevice(params);
+  }
+
+  const resolved = resolveDeviceIdentityParams(params);
+  const userRows = await pg.commercial_devices.findMany({ where: { user_id: params.userId } });
+  const existing = findMatchingDeviceRow(userRows, resolved.deviceId, resolved.legacyDeviceId, resolved.hardwareSignals);
+
+  if (existing) {
+    if (existing.status === 'REVOKED') {
+      return {
+        success: false,
+        message: 'This device has been revoked. Please contact an administrator or remove other devices to reactivate.',
+      };
+    }
+
+    const updated = await pg.commercial_devices.update({
+      where: { id: existing.id },
+      data: {
+        last_seen_at: resolved.now,
+        device_id: resolved.deviceId,
+        legacy_device_id: resolved.legacyDeviceId ?? existing.legacy_device_id,
+        hardware_signals_json: resolved.signalsJson ?? existing.hardware_signals_json,
+        device_name: resolved.deviceName,
+        ip_address: params.ipAddress || existing.ip_address || '127.0.0.1',
+        status: 'ACTIVE',
+      },
+    });
+    return { success: true, device: mapRowToDevice(updated), message: 'Device active.' };
+  }
+
+  const activeCount = userRows.filter((r) => r.status === 'ACTIVE').length;
+  if (activeCount >= resolved.maxAllowed) {
+    if (shouldLogDeviceLimitDenied(params.userId, resolved.deviceId)) {
+      await logCommercialAuditAsync({
+        actorId: params.userId,
+        actorName: 'User',
+        actorRole: 'USER',
+        action: 'DEVICE_LIMIT_DENIED',
+        targetType: 'DEVICE',
+        targetId: resolved.deviceId,
+        details: `Device activation denied. Active devices (${activeCount}/${resolved.maxAllowed}) reached for device "${resolved.deviceName}"`,
+        ipAddress: params.ipAddress,
+        result: 'WARNING',
+      });
+    }
+    return {
+      success: false,
+      message: `Device activation limit reached (${activeCount}/${resolved.maxAllowed}). Please remove an existing device first.`,
+    };
+  }
+
+  const id = `dev_${crypto.randomUUID()}`;
+  const created = await pg.commercial_devices.create({
+    data: {
+      id,
+      user_id: params.userId,
+      license_id: params.licenseId || null,
+      device_id: resolved.deviceId,
+      legacy_device_id: resolved.legacyDeviceId || null,
+      hardware_signals_json: resolved.signalsJson,
+      device_name: resolved.deviceName,
+      os_info: resolved.osInfo,
+      client_version: resolved.clientVersion,
+      ip_address: params.ipAddress || '127.0.0.1',
+      activated_at: resolved.now,
+      last_seen_at: resolved.now,
+      status: 'ACTIVE',
+      created_at: resolved.now,
+    },
+  });
+
+  await logCommercialAuditAsync({
+    actorId: params.userId,
+    actorName: 'User',
+    actorRole: 'USER',
+    action: 'DEVICE_ACTIVATED',
+    targetType: 'DEVICE',
+    targetId: resolved.deviceId,
+    details: `New device activated: "${resolved.deviceName}" (ID: ${resolved.deviceId})`,
+    ipAddress: params.ipAddress,
+    result: 'SUCCESS',
+  });
+
+  return { success: true, device: mapRowToDevice(created), message: 'Device registered successfully.' };
+}
+
+export async function getUserDevicesAsync(userId: string): Promise<CommercialDevice[]> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) return getUserDevices(userId);
+  const rows = await pg.commercial_devices.findMany({
+    where: { user_id: userId },
+    orderBy: { activated_at: 'desc' },
+  });
+  return rows.map(mapRowToDevice);
+}
+
+export async function getAllCommercialDevicesAsync(filter?: {
+  status?: string;
+  searchQuery?: string;
+}): Promise<CommercialDevice[]> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) return getAllCommercialDevices(filter);
+  const where: Record<string, unknown> = {};
+  if (filter?.status) where.status = filter.status;
+  if (filter?.searchQuery) {
+    where.OR = [
+      { device_name: { contains: filter.searchQuery, mode: 'insensitive' } },
+      { device_id: { contains: filter.searchQuery, mode: 'insensitive' } },
+      { user_id: { contains: filter.searchQuery, mode: 'insensitive' } },
+    ];
+  }
+  const rows = await pg.commercial_devices.findMany({
+    where,
+    orderBy: { last_seen_at: 'desc' },
+  });
+  return rows.map(mapRowToDevice);
+}
+
+export async function getDeviceRecordByIdAsync(id: string): Promise<CommercialDevice | null> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) return getDeviceRecordById(id);
+  const row = await pg.commercial_devices.findUnique({ where: { id } });
+  return row ? mapRowToDevice(row) : null;
+}
+
+export async function revokeCommercialDeviceAsync(
+  deviceId: string,
+  actor: { id: string; name: string; role: CommercialRole },
+  userId?: string
+): Promise<boolean> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) return revokeCommercialDevice(deviceId, actor, userId);
+  const res = await pg.commercial_devices.updateMany({
+    where: userId ? { device_id: deviceId, user_id: userId } : { device_id: deviceId },
+    data: { status: 'REVOKED' },
+  });
+  if (res.count > 0) {
+    await logCommercialAuditAsync({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'DEVICE_REVOKED',
+      targetType: 'DEVICE',
+      targetId: deviceId,
+      details: `Revoked authorization for device ID: ${deviceId}`,
+      result: 'WARNING',
+    });
+    return true;
+  }
+  return false;
+}
+
+export async function deleteCommercialDeviceAsync(deviceId: string, userId: string): Promise<boolean> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) return deleteCommercialDevice(deviceId, userId);
+  const res = await pg.commercial_devices.deleteMany({
+    where: { device_id: deviceId, user_id: userId },
+  });
+  return res.count > 0;
+}
+
+export async function resetAllUserDevicesAsync(
+  userId: string,
+  actor?: { id: string; name: string; role: CommercialRole }
+): Promise<{ success: boolean; unbindCount: number }> {
+  const pg = resolvePgClient(['commercial_devices'], 'CommercialDeviceService');
+  if (!pg) return resetAllUserDevices(userId, actor);
+  const res = await pg.commercial_devices.deleteMany({ where: { user_id: userId } });
+  if (actor) {
+    await logCommercialAuditAsync({
+      actorId: actor.id,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'USER_DEVICES_RESET_ALL',
+      targetType: 'USER',
+      targetId: userId,
+      details: `1-Click HWID unbind executed: removed ${res.count} active device bindings for user ${userId}`,
+      result: 'SUCCESS',
+    });
+  }
+  return { success: true, unbindCount: res.count };
 }
 
 function mapRowToDevice(r: SqliteCommercialDeviceRow): CommercialDevice {

@@ -14,13 +14,19 @@
 
 import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import {
   consumeFixedWindowRateLimitAsync,
   clearLocalDistributedStateNamespace,
   clearDistributedStateNamespaceAsync,
 } from '../../08_SECURITY/distributed-state-service.js';
-import { getCentralUserById, type AuthUser } from '../../05_AUTH/central-auth-service.js';
-import { hasWorkspacePermission, getMemberRoleInWorkspace } from './team-workspace-service.js';
+import { getCentralUserById, getCentralUserByIdAsync, type AuthUser } from '../../05_AUTH/central-auth-service.js';
+import {
+  hasWorkspacePermission,
+  hasWorkspacePermissionAsync,
+  getMemberRoleInWorkspace,
+  getMemberRoleInWorkspaceAsync,
+} from './team-workspace-service.js';
 import type { TeamRole, TeamPermission } from '../../10_CONFIG/shared/types/workspace.js';
 import {
   type RemoteApiKeyRecord,
@@ -137,6 +143,75 @@ export async function resetRateLimitsAsync(): Promise<void> {
 // IDEMPOTENCY SERVICE
 // ============================================================================
 
+export async function getCachedIdempotentResponseAsync(
+  idempotencyKey: string,
+  userId: string
+): Promise<{ statusCode: number; response: unknown } | null> {
+  if (!idempotencyKey) return null;
+  const pg = resolvePgClient(['api_idempotency_records'], 'RemoteApiService');
+  if (!pg) return getCachedIdempotentResponse(idempotencyKey, userId);
+
+  const row = await pg.api_idempotency_records.findUnique({
+    where: { idempotency_key_user_id: { idempotency_key: idempotencyKey, user_id: userId } },
+  });
+  if (!row) return null;
+
+  const now = new Date().toISOString();
+  if (row.expires_at < now) {
+    await pg.api_idempotency_records.deleteMany({
+      where: { idempotency_key: idempotencyKey, user_id: userId },
+    });
+    return null;
+  }
+
+  try {
+    return {
+      statusCode: row.status_code,
+      response: JSON.parse(row.response_json),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function saveIdempotentResponseAsync(
+  idempotencyKey: string,
+  userId: string,
+  endpoint: string,
+  statusCode: number,
+  response: unknown,
+  ttlHours = 24
+): Promise<void> {
+  if (!idempotencyKey) return;
+  const pg = resolvePgClient(['api_idempotency_records'], 'RemoteApiService');
+  if (!pg) {
+    saveIdempotentResponse(idempotencyKey, userId, endpoint, statusCode, response, ttlHours);
+    return;
+  }
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ttlHours * 3600000).toISOString();
+  const responseJson = JSON.stringify(response);
+
+  try {
+    await pg.api_idempotency_records.upsert({
+      where: { idempotency_key_user_id: { idempotency_key: idempotencyKey, user_id: userId } },
+      update: { endpoint, status_code: statusCode, response_json: responseJson, created_at: now.toISOString(), expires_at: expiresAt },
+      create: {
+        idempotency_key: idempotencyKey,
+        user_id: userId,
+        endpoint,
+        status_code: statusCode,
+        response_json: responseJson,
+        created_at: now.toISOString(),
+        expires_at: expiresAt,
+      },
+    });
+  } catch (err) {
+    log.error('[Idempotency] Failed to store PG idempotent record:', err);
+  }
+}
+
 export function getCachedIdempotentResponse(
   idempotencyKey: string,
   userId: string
@@ -177,6 +252,13 @@ export function saveIdempotentResponse(
   ttlHours = 24
 ): void {
   if (!idempotencyKey) return;
+  const pg = resolvePgClient(['api_idempotency_records'], 'RemoteApiService');
+  if (pg) {
+    void saveIdempotentResponseAsync(idempotencyKey, userId, endpoint, statusCode, response, ttlHours).catch((err) => {
+      log.error('[Idempotency] Async PG save failed:', err);
+    });
+    return;
+  }
   const db = getDatabase();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlHours * 3600000).toISOString();
@@ -544,6 +626,26 @@ export class RemoteApiService {
     ipAddress?: string,
     details?: string
   ): void {
+    const pg = resolvePgClient(['remote_api_key_audits'], 'RemoteApiService');
+    if (pg) {
+      void pg.remote_api_key_audits
+        .create({
+          data: {
+            id: `aud_${crypto.randomUUID()}`,
+            key_id: keyId,
+            user_id: userId,
+            action,
+            ip_address: ipAddress || null,
+            details: details || null,
+            created_at: new Date().toISOString(),
+          },
+        })
+        .catch((err) => {
+          log.error('[RemoteApiAudit] Error logging PG audit event:', err);
+        });
+      return;
+    }
+
     try {
       const db = getDatabase();
       const id = `aud_${crypto.randomUUID()}`;
@@ -554,6 +656,35 @@ export class RemoteApiService {
       `).run(id, keyId, userId, action, ipAddress || null, details || null, now);
     } catch (err) {
       log.error('[RemoteApiAudit] Error logging audit event:', err);
+    }
+  }
+
+  public async logAuditAsync(
+    keyId: string,
+    userId: string,
+    action: 'CREATED' | 'REVOKED' | 'ROTATED' | 'SCOPE_DENIED' | 'RATE_LIMITED',
+    ipAddress?: string,
+    details?: string
+  ): Promise<void> {
+    const pg = resolvePgClient(['remote_api_key_audits'], 'RemoteApiService');
+    if (!pg) {
+      this.logAudit(keyId, userId, action, ipAddress, details);
+      return;
+    }
+    try {
+      await pg.remote_api_key_audits.create({
+        data: {
+          id: `aud_${crypto.randomUUID()}`,
+          key_id: keyId,
+          user_id: userId,
+          action,
+          ip_address: ipAddress || null,
+          details: details || null,
+          created_at: new Date().toISOString(),
+        },
+      });
+    } catch (err) {
+      log.error('[RemoteApiAudit] Error logging PG audit event:', err);
     }
   }
 
@@ -583,5 +714,288 @@ export class RemoteApiService {
       details: r.details,
       createdAt: r.created_at,
     }));
+  }
+
+  public async getAuditLogsAsync(keyId: string, userId: string): Promise<RemoteApiKeyAuditRecord[]> {
+    const pg = resolvePgClient(['remote_api_key_audits'], 'RemoteApiService');
+    if (!pg) return this.getAuditLogs(keyId, userId);
+
+    const rows = await pg.remote_api_key_audits.findMany({
+      where: { key_id: keyId, user_id: userId },
+      orderBy: { created_at: 'desc' },
+      take: 100,
+    });
+    return rows.map((r) => ({
+      id: r.id,
+      keyId: r.key_id,
+      userId: r.user_id,
+      action: r.action as RemoteApiKeyAuditRecord['action'],
+      ipAddress: r.ip_address ?? undefined,
+      details: r.details || '',
+      createdAt: r.created_at,
+    }));
+  }
+
+  private mapPgKeyRow(r: {
+    id: string;
+    user_id: string;
+    workspace_id: string | null;
+    name: string;
+    key_prefix: string;
+    key_hash: string;
+    scopes_json: string;
+    status: string;
+    rate_limit_per_min: number;
+    requests_count_month: number;
+    last_used_at: string | null;
+    expires_at: string | null;
+    created_at: string;
+    revoked_at: string | null;
+  }): RemoteApiKeyRecord {
+    return {
+      id: r.id,
+      userId: r.user_id,
+      workspaceId: r.workspace_id ?? undefined,
+      name: r.name,
+      keyPrefix: r.key_prefix,
+      keyHash: r.key_hash,
+      scopes: JSON.parse(r.scopes_json || '[]') as RemoteApiScope[],
+      status: r.status as RemoteApiKeyRecord['status'],
+      rateLimitPerMin: r.rate_limit_per_min || 120,
+      requestsCountMonth: r.requests_count_month || 0,
+      lastUsedAt: r.last_used_at ?? undefined,
+      expiresAt: r.expires_at ?? undefined,
+      createdAt: r.created_at,
+      revokedAt: r.revoked_at ?? undefined,
+    };
+  }
+
+  public async createApiKeyAsync(
+    userId: string,
+    dto: CreateRemoteApiKeyDTO
+  ): Promise<{ keyRecord: RemoteApiKeyRecord; secretKey: string }> {
+    const pg = resolvePgClient(['remote_api_keys', 'remote_api_key_audits'], 'RemoteApiService');
+    if (!pg) return this.createApiKey(userId, dto);
+
+    const user = await getCentralUserByIdAsync(userId);
+    if (user?.status !== 'ACTIVE') {
+      throw new Error('User account not found or inactive');
+    }
+
+    const trimmedName = (dto.name || '').trim();
+    if (!trimmedName) throw new Error('API key name is required');
+
+    const validScopes: RemoteApiScope[] = [];
+    if (Array.isArray(dto.scopes)) {
+      for (const sc of dto.scopes) {
+        if (ALL_REMOTE_API_SCOPES.includes(sc)) validScopes.push(sc);
+      }
+    }
+    if (validScopes.length === 0) validScopes.push('profiles:read');
+
+    const { rawKey, keyPrefix, keyHash } = generateRandomKey('mahi_live_');
+    const id = `key_${crypto.randomUUID()}`;
+    const now = new Date();
+    const rateLimit = dto.rateLimitPerMin && dto.rateLimitPerMin > 0 ? dto.rateLimitPerMin : 120;
+    const expiresAt =
+      dto.expiresInDays && dto.expiresInDays > 0
+        ? new Date(now.getTime() + dto.expiresInDays * 86400000).toISOString()
+        : null;
+
+    await pg.remote_api_keys.create({
+      data: {
+        id,
+        user_id: userId,
+        workspace_id: dto.workspaceId || null,
+        name: trimmedName,
+        key_prefix: keyPrefix,
+        key_hash: keyHash,
+        scopes_json: JSON.stringify(validScopes),
+        status: 'ACTIVE',
+        rate_limit_per_min: rateLimit,
+        requests_count_month: 0,
+        created_at: now.toISOString(),
+        expires_at: expiresAt,
+      },
+    });
+
+    const keyRecord: RemoteApiKeyRecord = {
+      id,
+      userId,
+      workspaceId: dto.workspaceId || null,
+      name: trimmedName,
+      keyPrefix,
+      keyHash,
+      scopes: validScopes,
+      status: 'ACTIVE',
+      rateLimitPerMin: rateLimit,
+      requestsCountMonth: 0,
+      createdAt: now.toISOString(),
+      expiresAt,
+    };
+
+    await this.logAuditAsync(
+      id,
+      userId,
+      'CREATED',
+      undefined,
+      `Created API key "${trimmedName}" (${keyPrefix}...) with scopes: ${validScopes.join(', ')}`
+    );
+    return { keyRecord, secretKey: rawKey };
+  }
+
+  public async listApiKeysAsync(userId: string, workspaceId?: string): Promise<RemoteApiKeyRecord[]> {
+    const pg = resolvePgClient(['remote_api_keys'], 'RemoteApiService');
+    if (!pg) return this.listApiKeys(userId, workspaceId);
+
+    const rows = await pg.remote_api_keys.findMany({
+      where: {
+        user_id: userId,
+        status: { not: 'REVOKED' },
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+      },
+      orderBy: { created_at: 'desc' },
+    });
+    return rows.map((r) => this.mapPgKeyRow(r));
+  }
+
+  public async getApiKeyByIdAsync(keyId: string, userId: string): Promise<RemoteApiKeyRecord | null> {
+    const pg = resolvePgClient(['remote_api_keys'], 'RemoteApiService');
+    if (!pg) return this.getApiKeyById(keyId, userId);
+
+    const row = await pg.remote_api_keys.findFirst({ where: { id: keyId, user_id: userId } });
+    return row ? this.mapPgKeyRow(row) : null;
+  }
+
+  public async revokeApiKeyAsync(keyId: string, userId: string): Promise<boolean> {
+    const pg = resolvePgClient(['remote_api_keys', 'remote_api_key_audits'], 'RemoteApiService');
+    if (!pg) return this.revokeApiKey(keyId, userId);
+
+    const row = await pg.remote_api_keys.findFirst({
+      where: { id: keyId, user_id: userId },
+      select: { id: true, name: true },
+    });
+    if (!row) return false;
+
+    const now = new Date().toISOString();
+    await pg.remote_api_keys.update({
+      where: { id: keyId },
+      data: { status: 'REVOKED', revoked_at: now },
+    });
+    await this.logAuditAsync(keyId, userId, 'REVOKED', undefined, `Revoked API key "${row.name}" (${keyId})`);
+    return true;
+  }
+
+  public async rotateApiKeyAsync(
+    keyId: string,
+    userId: string
+  ): Promise<{ keyRecord: RemoteApiKeyRecord; newSecretKey: string }> {
+    const pg = resolvePgClient(['remote_api_keys', 'remote_api_key_audits'], 'RemoteApiService');
+    if (!pg) return this.rotateApiKey(keyId, userId);
+
+    const key = await this.getApiKeyByIdAsync(keyId, userId);
+    if (key?.status !== 'ACTIVE') throw new Error('API key not found or revoked');
+
+    const { rawKey, keyPrefix, keyHash } = generateRandomKey('mahi_live_');
+    await pg.remote_api_keys.update({
+      where: { id: keyId },
+      data: { key_prefix: keyPrefix, key_hash: keyHash },
+    });
+
+    key.keyPrefix = keyPrefix;
+    key.keyHash = keyHash;
+    await this.logAuditAsync(keyId, userId, 'ROTATED', undefined, `Rotated API key secret for "${key.name}" (${keyPrefix}...)`);
+    return { keyRecord: key, newSecretKey: rawKey };
+  }
+
+  public async authenticateApiKeyAsync(
+    secretKey: string
+  ): Promise<{ keyRecord: RemoteApiKeyRecord; user: AuthUser; workspaceRole?: TeamRole } | null> {
+    if (!secretKey?.startsWith('mahi_')) return null;
+    const pg = resolvePgClient(['remote_api_keys'], 'RemoteApiService');
+    if (!pg) return this.authenticateApiKey(secretKey);
+
+    const hash = hashSecretKey(secretKey);
+    const row = await pg.remote_api_keys.findFirst({
+      where: { key_hash: hash, status: 'ACTIVE' },
+    });
+    if (!row) return null;
+    if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) return null;
+
+    const user = await getCentralUserByIdAsync(row.user_id);
+    if (user?.status !== 'ACTIVE') return null;
+
+    const now = new Date().toISOString();
+    const updated = await pg.remote_api_keys.update({
+      where: { id: row.id },
+      data: { last_used_at: now, requests_count_month: { increment: 1 } },
+    });
+
+    let workspaceRole: TeamRole | undefined;
+    if (row.workspace_id) {
+      const member = await getMemberRoleInWorkspaceAsync(row.user_id, row.workspace_id);
+      if (member) workspaceRole = member.role;
+    }
+
+    return {
+      keyRecord: {
+        ...this.mapPgKeyRow(updated),
+        workspaceId: updated.workspace_id,
+        expiresAt: updated.expires_at,
+        revokedAt: updated.revoked_at,
+      },
+      user,
+      workspaceRole,
+    };
+  }
+
+  public async evaluateAccessAsync(
+    authContext: RemoteAuthContext,
+    requiredScope: RemoteApiScope,
+    requiredPermission?: TeamPermission,
+    targetWorkspaceId?: string
+  ): Promise<{ allowed: boolean; code?: string; message?: string }> {
+    const pg = resolvePgClient(['remote_api_keys'], 'RemoteApiService');
+    if (!pg) return this.evaluateAccess(authContext, requiredScope, requiredPermission, targetWorkspaceId);
+
+    if (authContext.authType === 'API_KEY') {
+      const scopes = authContext.apiKeyScopes || [];
+      if (!scopes.includes(requiredScope)) {
+        await this.logAuditAsync(
+          authContext.apiKeyId || 'unknown',
+          authContext.userId,
+          'SCOPE_DENIED',
+          undefined,
+          `Denied access to scope "${requiredScope}"`
+        );
+        return {
+          allowed: false,
+          code: 'FORBIDDEN_SCOPE',
+          message: `Forbidden: API Key lacks the required scope '${requiredScope}'.`,
+        };
+      }
+
+      if (authContext.workspaceId && targetWorkspaceId && authContext.workspaceId !== targetWorkspaceId) {
+        return {
+          allowed: false,
+          code: 'CROSS_WORKSPACE_DENIED',
+          message: 'Forbidden: API Key is restricted to another workspace.',
+        };
+      }
+    }
+
+    const wsId = targetWorkspaceId || authContext.workspaceId;
+    if (requiredPermission && wsId) {
+      const hasPerm = await hasWorkspacePermissionAsync(authContext.userId, wsId, requiredPermission);
+      if (!hasPerm) {
+        return {
+          allowed: false,
+          code: 'FORBIDDEN_RBAC',
+          message: `Forbidden: Your workspace role does not have permission '${requiredPermission}'.`,
+        };
+      }
+    }
+
+    return { allowed: true };
   }
 }

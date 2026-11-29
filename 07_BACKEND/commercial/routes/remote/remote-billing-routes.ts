@@ -1,6 +1,6 @@
 import type http from 'node:http';
 import type { URL } from 'node:url';
-import { saveIdempotentResponse } from '../../../services/remote-api-service.js';
+import { saveIdempotentResponseAsync } from '../../../services/remote-api-service.js';
 import { rejectIfEmergencyFrozen } from '../../../services/kill-switch-service.js';
 import { getErrorStatusCode } from '../../../utils/http-security.js';
 import { paymentService } from '../../payment-service.js';
@@ -146,7 +146,7 @@ export async function handleRemoteBillingRoutes(ctx: RemoteRouteContext): Promis
 
     const responsePayload = { success: true, data: session };
     if (idempotencyKey) {
-      saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
+      await saveIdempotentResponseAsync(idempotencyKey, auth.userId, route, 201, responsePayload);
     }
     sendRemoteJSON(req, res, 201, responsePayload, requestId, rateLimit);
     return true;

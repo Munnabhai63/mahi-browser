@@ -33,7 +33,7 @@ import {
 } from '../../../services/kill-switch-service.js';
 import { getDatabase } from '../../../../06_DATABASE/connection.js';
 import { isPostgresConfigured } from '../../../../06_DATABASE/central-repository.js';
-import { getPrismaClient } from '../../../../06_DATABASE/prisma-client.js';
+import { getPrismaClient, isStrictProductionPostgres } from '../../../../06_DATABASE/prisma-client.js';
 import { ensurePgCommercialMirror, syncCommercialMirrorFromAuthSqlite } from '../../../../05_AUTH/user-model-unifier.js';
 import { resolveCommercialPlan } from '../../payment-service.js';
 import {
@@ -478,6 +478,9 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
         if (await revokeLicense(String(body.licenseId).trim(), reason)) revokedCount++;
       } else {
         const prisma = isPostgresConfigured() ? (getPrismaClient() as Partial<PrismaClient> | null) : null;
+        if (!hasPgModels(prisma, 'licenses') && isStrictProductionPostgres()) {
+          throw new Error('PostgreSQL licenses model unavailable in strict Cloud Gateway mode.');
+        }
         const userLicenses: SqliteLicenseIdRow[] = hasPgModels(prisma, 'licenses')
           ? await prisma.licenses.findMany({
               where: { account_id: userId, status: { in: ['ACTIVE', 'NOT_ACTIVATED', 'EXPIRED'] } },

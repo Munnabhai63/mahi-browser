@@ -194,12 +194,14 @@ async function readPersistedKillSwitchRecordAsync(): Promise<{
           return cacheAndReturn(parsed, 'database');
         }
       }
+      // PG authoritative mode: never fall back to VPS SQLite app_settings
+      return cacheAndReturn(null, 'default');
     } catch (err: unknown) {
       log.warn('[KillSwitch] PostgreSQL read warning, falling back:', err instanceof Error ? err.message : String(err));
     }
   }
 
-  const db = tryGetSqlite();
+  const db = prisma ? null : tryGetSqlite();
   if (db) {
     try {
       const row = db
@@ -287,21 +289,21 @@ export async function setEmergencyKillSwitchAsync(params: {
         updated_at = EXCLUDED.updated_at
     `;
     persistedToDb = true;
-  }
-
-  const db = tryGetSqlite();
-  if (db) {
-    try {
-      db.prepare(
-        `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at)
-         VALUES (?, ?, ?)`
-      ).run(KILL_SWITCH_DB_KEY, payload, now);
-      persistedToDb = true;
-    } catch (sqliteErr) {
-      // Fallback safely if app_settings doesn't exist
-      log.debug('Kill-switch SQLite write fell back to memory', {
-        err: sqliteErr instanceof Error ? sqliteErr.message : String(sqliteErr),
-      });
+  } else {
+    const db = tryGetSqlite();
+    if (db) {
+      try {
+        db.prepare(
+          `INSERT OR REPLACE INTO app_settings (key, value_json, updated_at)
+           VALUES (?, ?, ?)`
+        ).run(KILL_SWITCH_DB_KEY, payload, now);
+        persistedToDb = true;
+      } catch (sqliteErr) {
+        // Fallback safely if app_settings doesn't exist
+        log.debug('Kill-switch SQLite write fell back to memory', {
+          err: sqliteErr instanceof Error ? sqliteErr.message : String(sqliteErr),
+        });
+      }
     }
   }
 

@@ -17,11 +17,11 @@ import { getProfiles, getProfileById, createProfile, updateProfile, deleteProfil
 import { processManager } from '../../02_BROWSER/process-manager.js';
 import { getProxies, createProxy } from '../../02_BROWSER/services/proxy-service.js';
 import { getFolders, createFolder } from '../../02_BROWSER/services/folder-service.js';
-import { getFeatureFlags, updateFeatureFlag } from '../services/feature-flag-service.js';
-import { getFleetDevices, getLiveTelemetry, revokeDevice } from '../services/fleet-service.js';
-import { validateCurrentLicense, getLicenses, revokeLicense, extendLicense } from '../../04_LICENSING/license-engine.js';
+import { getFeatureFlagsAsync, updateFeatureFlagAsync } from '../services/feature-flag-service.js';
+import { getFleetDevicesAsync, getLiveTelemetry, revokeDeviceAsync } from '../services/fleet-service.js';
+import { validateCurrentLicense, getLicensesAsync, revokeLicense, extendLicense } from '../../04_LICENSING/license-engine.js';
 import fs from 'node:fs';
-import { getActivityLogs } from '../services/audit-service.js';
+import { getActivityLogsAsync } from '../services/audit-service.js';
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
 import { getWebAdminHtml, getOwnerAdminHtml } from './web-admin-html.js';
@@ -44,7 +44,7 @@ import {
   recordSuccessfulSuperAdminAttempt,
   type RequestAuth,
 } from '../api/local-api-server.js';
-import { verifyAdminAccess } from '../../05_AUTH/admin-auth.js';
+import { verifyAdminAccessAsync } from '../../05_AUTH/admin-auth.js';
 import { isValidAdminWebSecret, getApiAuthToken } from '../../08_SECURITY/install-secrets.js';
 import { getProfileDebugPort } from '../../02_BROWSER/launcher.js';
 import type { CreateProfileDTO, UpdateProfileDTO } from '../../10_CONFIG/shared/types/profile.js';
@@ -493,7 +493,7 @@ export async function handleCentralV2Routes(
     }
     const body = await parseBody<{ secret?: string; pin?: string }>(req);
     const secret = body.secret || body.pin || '';
-    if (verifyAdminAccess(secret) || isValidAdminWebSecret(secret)) {
+    if ((await verifyAdminAccessAsync(secret)) || isValidAdminWebSecret(secret)) {
       recordSuccessfulSuperAdminAttempt(clientIp);
       sendJSON(res, 200, { success: true, token: getApiAuthToken() });
     } else {
@@ -530,7 +530,7 @@ export async function handleCentralV2Routes(
   // Feature Flags
   if (pathname === '/api/v2/feature-flags' && method === 'GET') {
     if (!requireUserOrAdminAuth(req, res, parsedUrl)) return true;
-    sendJSON(res, 200, { success: true, data: getFeatureFlags() });
+    sendJSON(res, 200, { success: true, data: await getFeatureFlagsAsync() });
     return true;
   }
 
@@ -539,7 +539,7 @@ export async function handleCentralV2Routes(
     const body = await parseBody<Partial<FeatureFlagDefinition> & AuthBodyLike>(req);
     if (!requireMasterAdminAuth(req, res, parsedUrl, body)) return true;
     const flagKey = flagMatch[1];
-    const updated = updateFeatureFlag(flagKey, body);
+    const updated = await updateFeatureFlagAsync(flagKey, body);
     sendJSON(res, 200, { success: true, data: updated });
     return true;
   }
@@ -684,14 +684,14 @@ export async function handleCentralV2Routes(
   }
   if (pathname === '/api/v2/fleet/devices' && method === 'GET') {
     if (!requireUserOrAdminAuth(req, res, parsedUrl)) return true;
-    sendJSON(res, 200, { success: true, data: getFleetDevices() });
+    sendJSON(res, 200, { success: true, data: await getFleetDevicesAsync() });
     return true;
   }
   const deviceMatch = pathname.match(/^\/api\/v2\/fleet\/devices\/([a-zA-Z0-9_-]+)$/);
   if (deviceMatch && method === 'DELETE') {
     if (!requireMasterAdminAuth(req, res, parsedUrl)) return true;
     const deviceId = deviceMatch[1];
-    const ok = revokeDevice(deviceId);
+    const ok = await revokeDeviceAsync(deviceId);
     sendJSON(res, 200, { success: ok });
     return true;
   }
@@ -704,7 +704,7 @@ export async function handleCentralV2Routes(
   // License Management & Minting Endpoints (Web Admin & Super Admin)
   if (pathname === '/api/v2/licenses' && method === 'GET') {
     if (!requireMasterAdminAuth(req, res, parsedUrl)) return true;
-    sendJSON(res, 200, { success: true, data: getLicenses() });
+    sendJSON(res, 200, { success: true, data: await getLicensesAsync() });
     return true;
   }
 
@@ -812,7 +812,7 @@ export async function handleCentralV2Routes(
   // Activity Logs
   if (pathname === '/api/v2/logs' && method === 'GET') {
     if (!requireUserOrAdminAuth(req, res, parsedUrl)) return true;
-    sendJSON(res, 200, { success: true, data: getActivityLogs() });
+    sendJSON(res, 200, { success: true, data: await getActivityLogsAsync() });
     return true;
   }
 

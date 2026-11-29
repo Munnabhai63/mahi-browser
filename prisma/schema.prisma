@@ -95,15 +95,17 @@ model auth_security_logs {
 }
 
 model oauth_states {
-  state         String  @id
-  nonce         String
-  provider      String  @default("google")
-  intent        String  @default("trial")
-  plan_id       String?
-  billing_cycle String?
-  return_url    String?
-  expires_at    String
-  created_at    String
+  state          String  @id
+  nonce          String
+  provider       String  @default("google")
+  intent         String  @default("trial")
+  plan_id        String?
+  billing_cycle  String?
+  return_url     String?
+  expires_at     String
+  created_at     String
+  accepted_terms Int?
+  terms_version  String?
 
   @@index([expires_at])
 }
@@ -185,19 +187,26 @@ model commercial_subscriptions {
 }
 
 model commercial_devices {
-  id             String  @id
-  user_id        String
-  license_id     String?
-  device_id      String
-  device_name    String
-  platform       String?
-  os_info        String
-  client_version String
-  ip_address     String?
-  activated_at   String
-  last_seen_at   String
-  status         String  @default("ACTIVE")
-  created_at     String?
+  id                    String  @id
+  user_id               String
+  license_id            String?
+  device_id             String
+  legacy_device_id      String?
+  device_name           String
+  platform              String?
+  os_info               String
+  client_version        String
+  ip_address            String?
+  hardware_signals_json String?
+  activated_at          String
+  last_seen_at          String
+  status                String  @default("ACTIVE")
+  created_at            String?
+
+  @@index([user_id])
+  @@index([device_id])
+  @@index([legacy_device_id])
+  @@index([status])
 }
 
 model commercial_audit_logs {
@@ -964,4 +973,72 @@ model review_reward_claims {
 
   @@index([status])
   @@index([created_at])
+}
+
+// ============================================================================
+// 10. FEATURE FLAGS, V2 API KEYS, FLEET TELEMETRY & ACTIVITY AUDIT LOGS
+// ============================================================================
+
+model feature_flags {
+  key                   String  @id
+  name                  String
+  description           String? @default("")
+  enabled_global        Int     @default(1)
+  min_plan_tier         String  @default("free")
+  rollout_percentage    Int     @default(100)
+  allowed_user_ids_json String  @default("[]")
+  allowed_org_ids_json  String  @default("[]")
+  kill_switch_active    Int     @default(0)
+  updated_at            String
+}
+
+model api_keys_v2 {
+  id                   String  @id
+  user_id              String
+  name                 String
+  key_prefix           String
+  key_hash             String  @unique
+  scopes_json          String  @default("[\"profiles:read\",\"profiles:write\"]")
+  rate_limit_per_min   Int     @default(60)
+  requests_count_month Int     @default(0)
+  last_used_at         String?
+  expires_at           String?
+  created_at           String
+  revoked_at           String?
+
+  @@index([user_id])
+  @@index([revoked_at])
+}
+
+model fleet_devices {
+  id             String  @id
+  device_id      String  @unique
+  user_id        String
+  device_name    String
+  os             String
+  client_version String
+  ip_address     String?
+  status         String  @default("ONLINE")
+  last_seen_at   String
+  registered_at  String
+
+  @@index([user_id])
+  @@index([last_seen_at])
+}
+
+model audit_logs {
+  id            String  @id
+  timestamp     String
+  category      String
+  severity      String
+  action        String
+  details       String
+  profile_id    String?
+  profile_name  String?
+  metadata_json String?
+
+  @@index([timestamp])
+  @@index([category])
+  @@index([severity])
+  @@index([profile_id])
 }

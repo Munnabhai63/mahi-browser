@@ -9,6 +9,7 @@
 
 import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import { logActivity } from './audit-service.js';
 import {
   ProxyProviderRegistry,
@@ -26,9 +27,9 @@ import type {
   ProxyNetworkType,
   ProxySessionType,
 } from '../../10_CONFIG/shared/types/proxy-provider.js';
-import type { CreateProxyDTO } from '../../10_CONFIG/shared/types/proxy.js';
+import type { CreateProxyDTO, ProxyProtocol } from '../../10_CONFIG/shared/types/proxy.js';
 import { createProxy, getProxyById, updateProxy, deleteProxy } from '../../02_BROWSER/services/proxy-service.js';
-import { hasWorkspacePermission } from './team-workspace-service.js';
+import { hasWorkspacePermission, hasWorkspacePermissionAsync } from './team-workspace-service.js';
 import type { TeamPermission } from '../../10_CONFIG/shared/types/workspace.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -164,8 +165,11 @@ export class ProxyProviderService {
     }
 
     // 2. RBAC check if generating for a team workspace
+    const pg = resolvePgClient(['proxy_provider_sessions', 'team_workspace_members'], 'ProxyProviderService');
     if (request.workspaceId) {
-      const allowed = hasWorkspacePermission(request.workspaceId, userId, 'PROXY_EDIT' as TeamPermission);
+      const allowed = pg
+        ? await hasWorkspacePermissionAsync(userId, request.workspaceId, 'PROXY_EDIT' as TeamPermission)
+        : hasWorkspacePermission(request.workspaceId, userId, 'PROXY_EDIT' as TeamPermission);
       if (!allowed) {
         throw new Error('User lacks PROXY_EDIT permission in this workspace.');
       }
@@ -208,10 +212,67 @@ export class ProxyProviderService {
     });
 
     // 5. Canonical Normalization & Encrypted Storage
-    const db = getDatabase();
     const sessionId = crypto.randomUUID();
     const proxyName = `${provider.name} · ${request.networkType} (${request.country.toUpperCase()}${request.city ? ` - ${request.city}` : ''})`;
     const now = new Date().toISOString();
+
+    if (pg) {
+      const virtualProxyId = `prx_${crypto.randomUUID()}`;
+      const createdRow = await pg.proxy_provider_sessions.create({
+        data: {
+          id: sessionId,
+          provider_id: provider.id,
+          proxy_id: virtualProxyId,
+          user_id: userId,
+          workspace_id: request.workspaceId || null,
+          profile_id: request.profileId || null,
+          network_type: request.networkType,
+          country: request.country.toUpperCase(),
+          region: request.region || null,
+          city: request.city || null,
+          session_type: request.sessionType,
+          upstream_session_id: upstreamCreds.upstreamSessionId,
+          ttl_minutes: request.ttlMinutes || null,
+          expires_at: upstreamCreds.expiresAt || null,
+          rotatable: request.sessionType === 'ROTATING' || provider.getCapabilities().rotatingSession ? 1 : 0,
+          rotation_count: 0,
+          status: 'ACTIVE',
+          bytes_used: 0n,
+          created_at: now,
+          updated_at: now,
+        },
+      });
+
+      safeLogActivity(
+        'PROXY',
+        'SUCCESS',
+        'Generate Proxy Session',
+        `Generated ${request.networkType} session via ${provider.name} in ${request.country.toUpperCase()} for user ${userId}`
+      );
+
+      return {
+        session: this.mapPgSessionRow(createdRow),
+        proxy: {
+          id: virtualProxyId,
+          name: proxyName,
+          protocol: upstreamCreds.protocol as ProxyProtocol,
+          host: upstreamCreds.host,
+          port: upstreamCreds.port,
+          username: upstreamCreds.username,
+          hasPassword: Boolean(upstreamCreds.password),
+          countryRegion: upstreamCreds.country,
+          city: upstreamCreds.city,
+          region: upstreamCreds.region,
+          ip: upstreamCreds.ip,
+          notes: request.notes || `Built-in session via ${provider.name}`,
+          status: 'READY',
+          createdAt: now,
+          updatedAt: now,
+        },
+      };
+    }
+
+    const db = getDatabase();
 
     // Create standard canonical proxy in proxies table
     const createDto: CreateProxyDTO = {
@@ -325,15 +386,20 @@ export class ProxyProviderService {
    * Rotates an active session to obtain a new upstream IP address.
    */
   public async rotateSession(sessionId: string, context?: UserContext): Promise<ProxyRotationResult> {
-    const session = this.getSessionById(sessionId);
+    const pg = resolvePgClient(['proxy_provider_sessions', 'team_workspace_members'], 'ProxyProviderService');
+    const session = pg ? await this.getSessionByIdAsync(sessionId) : this.getSessionById(sessionId);
     if (!session) {
       throw new Error(`Proxy session "${sessionId}" not found.`);
     }
 
     // Cross-user isolation
     if (context && context.userId !== session.userId) {
-      // Check workspace permission if in shared workspace
-      if (!session.workspaceId || !hasWorkspacePermission(session.workspaceId, context.userId, 'PROXY_EDIT' as TeamPermission)) {
+      const canAccess = session.workspaceId
+        ? pg
+          ? await hasWorkspacePermissionAsync(context.userId, session.workspaceId, 'PROXY_EDIT' as TeamPermission)
+          : hasWorkspacePermission(session.workspaceId, context.userId, 'PROXY_EDIT' as TeamPermission)
+        : false;
+      if (!canAccess) {
         throw new Error('Access denied: You do not own this proxy session.');
       }
     }
@@ -364,24 +430,34 @@ export class ProxyProviderService {
       };
     }
 
-    // Update canonical proxy record
-    const db = getDatabase();
     const now = new Date().toISOString();
-    updateProxy(session.proxyId, {
-      host: rotateResult.host,
-      port: rotateResult.port,
-      username: rotateResult.username,
-      password: rotateResult.password,
-      ip: rotateResult.newIp,
-    });
-
-    // Update session table
     const newCount = session.rotationCount + 1;
-    db.prepare(`
-      UPDATE proxy_provider_sessions 
-      SET upstream_session_id = ?, rotation_count = ?, updated_at = ?
-      WHERE id = ?
-    `).run(rotateResult.upstreamSessionId, newCount, now, sessionId);
+
+    if (pg) {
+      await pg.proxy_provider_sessions.update({
+        where: { id: sessionId },
+        data: {
+          upstream_session_id: rotateResult.upstreamSessionId,
+          rotation_count: newCount,
+          updated_at: now,
+        },
+      });
+    } else {
+      const db = getDatabase();
+      updateProxy(session.proxyId, {
+        host: rotateResult.host,
+        port: rotateResult.port,
+        username: rotateResult.username,
+        password: rotateResult.password,
+        ip: rotateResult.newIp,
+      });
+
+      db.prepare(`
+        UPDATE proxy_provider_sessions 
+        SET upstream_session_id = ?, rotation_count = ?, updated_at = ?
+        WHERE id = ?
+      `).run(rotateResult.upstreamSessionId, newCount, now, sessionId);
+    }
 
     safeLogActivity('PROXY', 'SUCCESS', 'Rotate Proxy', `Rotated session ${sessionId} to new IP ${rotateResult.newIp || 'auto'}`);
 
@@ -397,12 +473,18 @@ export class ProxyProviderService {
    * Revokes and cleans up a proxy session.
    */
   public async releaseSession(sessionId: string, context?: UserContext): Promise<boolean> {
-    const session = this.getSessionById(sessionId);
+    const pg = resolvePgClient(['proxy_provider_sessions', 'team_workspace_members'], 'ProxyProviderService');
+    const session = pg ? await this.getSessionByIdAsync(sessionId) : this.getSessionById(sessionId);
     if (!session) return false;
 
     // Cross-user isolation
     if (context && context.userId !== session.userId) {
-      if (!session.workspaceId || !hasWorkspacePermission(session.workspaceId, context.userId, 'PROXY_EDIT' as TeamPermission)) {
+      const canAccess = session.workspaceId
+        ? pg
+          ? await hasWorkspacePermissionAsync(context.userId, session.workspaceId, 'PROXY_EDIT' as TeamPermission)
+          : hasWorkspacePermission(session.workspaceId, context.userId, 'PROXY_EDIT' as TeamPermission)
+        : false;
+      if (!canAccess) {
         throw new Error('Access denied: You do not own this proxy session.');
       }
     }
@@ -420,19 +502,52 @@ export class ProxyProviderService {
       }
     }
 
-    const db = getDatabase();
     const now = new Date().toISOString();
-    db.prepare(`
-      UPDATE proxy_provider_sessions 
-      SET status = 'REVOKED', updated_at = ?
-      WHERE id = ?
-    `).run(now, sessionId);
+    if (pg) {
+      await pg.proxy_provider_sessions.update({
+        where: { id: sessionId },
+        data: { status: 'REVOKED', updated_at: now },
+      });
+    } else {
+      const db = getDatabase();
+      db.prepare(`
+        UPDATE proxy_provider_sessions 
+        SET status = 'REVOKED', updated_at = ?
+        WHERE id = ?
+      `).run(now, sessionId);
 
-    // Delete canonical proxy
-    deleteProxy(session.proxyId);
+      // Delete canonical proxy
+      deleteProxy(session.proxyId);
+    }
 
     safeLogActivity('PROXY', 'INFO', 'Release Proxy Session', `Revoked proxy session ${sessionId}`);
     return true;
+  }
+
+  public async getSessionsAsync(context?: UserContext): Promise<ProxySessionRecord[]> {
+    const pg = resolvePgClient(['proxy_provider_sessions', 'team_workspace_members'], 'ProxyProviderService');
+    if (!pg) return this.getSessions(context);
+
+    const userId = context?.userId || 'default-user';
+    const memberships = await pg.team_workspace_members.findMany({
+      where: { user_id: userId, status: 'ACTIVE' },
+      select: { workspace_id: true },
+    });
+    const wsIds = memberships.map((m) => m.workspace_id);
+
+    const rows = await pg.proxy_provider_sessions.findMany({
+      where: wsIds.length > 0 ? { OR: [{ user_id: userId }, { workspace_id: { in: wsIds } }] } : { user_id: userId },
+      orderBy: { created_at: 'desc' },
+    });
+    return rows.map((r) => this.mapPgSessionRow(r));
+  }
+
+  public async getSessionByIdAsync(id: string): Promise<ProxySessionRecord | null> {
+    const pg = resolvePgClient(['proxy_provider_sessions'], 'ProxyProviderService');
+    if (!pg) return this.getSessionById(id);
+
+    const row = await pg.proxy_provider_sessions.findUnique({ where: { id } });
+    return row ? this.mapPgSessionRow(row) : null;
   }
 
   /**
@@ -465,9 +580,10 @@ export class ProxyProviderService {
    */
   public async getUsage(sessionId?: string, context?: UserContext): Promise<ProxyUsageReport> {
     const userId = context?.userId || 'default-user';
+    const pg = resolvePgClient(['proxy_provider_sessions', 'team_workspace_members'], 'ProxyProviderService');
 
     if (sessionId) {
-      const session = this.getSessionById(sessionId);
+      const session = pg ? await this.getSessionByIdAsync(sessionId) : this.getSessionById(sessionId);
       if (!session) {
         throw new Error(`Session "${sessionId}" not found.`);
       }
@@ -488,7 +604,7 @@ export class ProxyProviderService {
     }
 
     // User-wide usage aggregation
-    const sessions = this.getSessions(context);
+    const sessions = pg ? await this.getSessionsAsync(context) : this.getSessions(context);
     const totalUsed = sessions.reduce((sum, s) => sum + (s.bytesUsed || 0), 0);
     const activeCount = sessions.filter((s) => s.status === 'ACTIVE').length;
 
@@ -500,6 +616,35 @@ export class ProxyProviderService {
       activeSessionCount: activeCount,
       lastUpdated: new Date().toISOString(),
     };
+  }
+
+  private mapPgSessionRow(row: {
+    id: string;
+    provider_id: string;
+    proxy_id: string | null;
+    user_id: string;
+    workspace_id: string | null;
+    profile_id: string | null;
+    network_type: string;
+    country: string;
+    region: string | null;
+    city: string | null;
+    session_type: string;
+    upstream_session_id: string;
+    ttl_minutes: number | null;
+    expires_at: string | null;
+    rotatable: number;
+    rotation_count: number;
+    status: string;
+    bytes_used: bigint;
+    created_at: string;
+    updated_at: string;
+  }): ProxySessionRecord {
+    return this.mapSessionRow({
+      ...row,
+      proxy_id: row.proxy_id || '',
+      bytes_used: Number(row.bytes_used),
+    });
   }
 
   private mapSessionRow(row: SqliteProxyProviderSessionRow): ProxySessionRecord {

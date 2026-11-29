@@ -11,7 +11,8 @@
 
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import { isPostgresConfigured, getCentralRepository } from '../../06_DATABASE/central-repository.js';
-import { syncCommercialMirrorFromAuthSqlite } from '../../05_AUTH/user-model-unifier.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
+import { ensurePgCommercialMirror, syncCommercialMirrorFromAuthSqlite } from '../../05_AUTH/user-model-unifier.js';
 import { CANONICAL_PLAN_CATALOG, legacyPlanIdToCanonical } from './canonical-plan-catalog.js';
 import { getCommercialPlanById } from './commercial-plan-service.js';
 import { fetchActivePgEntitlementAsync } from './pg-entitlement-resolver.js';
@@ -78,8 +79,88 @@ export async function reconcileUserPlanOnLogin(
 
   inFlightReconciliations.add(userId);
   try {
-    const db = getDatabase();
+    const pg = resolvePgClient(['commercial_subscriptions', 'auth_users', 'commercial_users'], 'CommercialReconcileService');
     const now = new Date().toISOString();
+
+    if (pg) {
+      const subs = await pg.commercial_subscriptions.findMany({
+        where: { user_id: userId },
+        orderBy: { created_at: 'desc' },
+      });
+
+      const pgAuth = await pg.auth_users.findUnique({
+        where: { id: userId },
+        select: { plan_id: true },
+      });
+      const currentPlan = pgAuth?.plan_id || 'plan_free';
+
+      const activeSub = subs.find((s) => {
+        if (s.status !== 'ACTIVE') return false;
+        if (!s.expires_at) return true;
+        return new Date(s.expires_at).getTime() > Date.now();
+      });
+
+      if (activeSub) {
+        const targetPlan = activeSub.plan_id;
+        if (getPlanRank(targetPlan) < getPlanRank(currentPlan)) {
+          return { reconciled: false, planId: currentPlan };
+        }
+        if (currentPlan === targetPlan) {
+          return { reconciled: false, planId: currentPlan };
+        }
+
+        const targetProfiles = getProfileQuotaForPlan(targetPlan);
+        await pg.auth_users.update({
+          where: { id: userId },
+          data: { plan_id: targetPlan, profile_quota: targetProfiles, updated_at: now },
+        });
+        await ensurePgCommercialMirror(pg, userId);
+        await pg.commercial_users.updateMany({
+          where: { id: userId },
+          data: { plan_id: targetPlan, updated_at: now },
+        });
+        return { reconciled: true, planId: targetPlan };
+      }
+
+      const pgEntitlement = await fetchActivePgEntitlementAsync(userId);
+      if (pgEntitlement.hasAuthoritativePaid && pgEntitlement.authoritativePlanId) {
+        return { reconciled: false, planId: pgEntitlement.authoritativePlanId };
+      }
+
+      const expiredSub = subs.find((s) => {
+        if (s.status === 'EXPIRED') return true;
+        return s.status === 'ACTIVE' && s.expires_at ? new Date(s.expires_at).getTime() <= Date.now() : false;
+      });
+
+      if (expiredSub && currentPlan !== 'plan_free') {
+        const expiredIsLowerTrial =
+          (expiredSub.plan_id === 'professional_50' || expiredSub.plan_id === 'trial_50') &&
+          getPlanRank(currentPlan) > getPlanRank(expiredSub.plan_id);
+        if (expiredIsLowerTrial) {
+          return { reconciled: false, planId: currentPlan };
+        }
+
+        const freeQuota = getProfileQuotaForPlan('plan_free');
+        await pg.commercial_subscriptions.update({
+          where: { id: expiredSub.id },
+          data: { status: 'EXPIRED', updated_at: now },
+        });
+        await pg.auth_users.update({
+          where: { id: userId },
+          data: { plan_id: 'plan_free', profile_quota: freeQuota, updated_at: now },
+        });
+        await ensurePgCommercialMirror(pg, userId);
+        await pg.commercial_users.updateMany({
+          where: { id: userId },
+          data: { plan_id: 'plan_free', updated_at: now },
+        });
+        return { reconciled: true, planId: 'plan_free' };
+      }
+
+      return { reconciled: false, planId: currentPlan };
+    }
+
+    const db = getDatabase();
 
     // Query user's subscriptions ordered by created_at DESC
     let subs: SqliteSubscriptionRow[] = [];

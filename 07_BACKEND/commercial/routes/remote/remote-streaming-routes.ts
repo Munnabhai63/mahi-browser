@@ -33,8 +33,8 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
   // CLOUD BROWSER ENDPOINTS
   // ========================================================================
   if (route === 'cloud-browser/sessions' && method === 'POST') {
-    if (!requireAccess('profiles:run')) return true;
-    if (!requireFeature('cloud.browser')) return true;
+    if (!(await requireAccess('profiles:run'))) return true;
+    if (!(await requireFeature('cloud.browser'))) return true;
 
     const body = await parseBody<{
       profileId: string;
@@ -80,7 +80,7 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'cloud-browser/sessions' && method === 'GET') {
-    if (!requireAccess('profiles:read')) return true;
+    if (!(await requireAccess('profiles:read'))) return true;
 
     const sessions = cloudBrowserControlPlane.listSessions(auth.userId, auth.workspaceId);
     sendRemoteJSON(req, res, 200, { success: true, data: sessions }, requestId, rateLimit);
@@ -101,7 +101,7 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
 
   const cbGetMatch = route.match(/^cloud-browser\/sessions\/([a-zA-Z0-9_-]+)$/);
   if (cbGetMatch && method === 'GET') {
-    if (!requireAccess('profiles:read')) return true;
+    if (!(await requireAccess('profiles:read'))) return true;
 
     const session = cloudBrowserControlPlane.getSession(cbGetMatch[1]);
     if (!session || (session.userId !== auth.userId && (!auth.workspaceId || session.workspaceId !== auth.workspaceId))) {
@@ -118,7 +118,7 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
 
   const cbStopMatch = route.match(/^cloud-browser\/sessions\/([a-zA-Z0-9_-]+)\/stop$/);
   if (cbStopMatch && method === 'POST') {
-    if (!requireAccess('profiles:run')) return true;
+    if (!(await requireAccess('profiles:run'))) return true;
 
     try {
       const body = await parseBody<{ reason?: string }>(req).catch(() => ({ reason: undefined }));
@@ -135,7 +135,7 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
 
   const cbReconnectMatch = route.match(/^cloud-browser\/sessions\/([a-zA-Z0-9_-]+)\/reconnect-token$/);
   if (cbReconnectMatch && method === 'POST') {
-    if (!requireAccess('profiles:run')) return true;
+    if (!(await requireAccess('profiles:run'))) return true;
 
     try {
       const token = cloudBrowserControlPlane.generateReconnectToken(cbReconnectMatch[1], auth.userId);
@@ -163,7 +163,7 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
 
     const authorized = token
       ? sessionGateway.verifyStreamToken(token, sessionId, auth.userId)
-      : auth.userId && requireAccess('profiles:run');
+      : Boolean(auth.userId && (await requireAccess('profiles:run')));
 
     if (!authorized) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
@@ -233,7 +233,7 @@ export async function handleRemoteStreamingAndMobileRoutes(ctx: RemoteRouteConte
 
     const authorized = token
       ? sessionGateway.verifyStreamToken(token, sessionId, auth.userId)
-      : auth.userId && requireAccess('profiles:run');
+      : Boolean(auth.userId && (await requireAccess('profiles:run')));
 
     if (!authorized) {
       sendRemoteJSON(req, res, 403, {

@@ -1,7 +1,9 @@
+import type { PrismaClient } from '@prisma/client';
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import { getCentralUserByIdAsync, type AuthUser } from '../../05_AUTH/central-auth-service.js';
-import { syncCommercialMirrorFromAuthSqlite } from '../../05_AUTH/user-model-unifier.js';
+import { ensurePgCommercialMirror, syncCommercialMirrorFromAuthSqlite } from '../../05_AUTH/user-model-unifier.js';
 import type {
   CommercialEntitlements,
   CommercialPlan,
@@ -10,19 +12,35 @@ import type {
   FeatureCapability,
   CommercialPlanTier,
 } from '../../10_CONFIG/shared/types/commercial.js';
-import { getUserById } from './commercial-auth-service.js';
-import { getCommercialPlanById, DEFAULT_COMMERCIAL_PLANS } from './commercial-plan-service.js';
+import type { LicenseStatus } from '../../10_CONFIG/shared/types/license.js';
+import { getUserById, getUserByIdAsync } from './commercial-auth-service.js';
+import {
+  getCommercialPlanById,
+  syncCommercialPlansWithPostgresAsync,
+  DEFAULT_COMMERCIAL_PLANS,
+} from './commercial-plan-service.js';
 import { resolveCapabilitiesForCanonicalPlan } from './canonical-plan-catalog.js';
 import {
   fetchActivePgEntitlementAsync,
   getEntitlementPlanRank,
   isCentralUserExpiredTrialWithoutPaidPg,
 } from './pg-entitlement-resolver.js';
-import { registerOrUpdateDevice, getUserDevices } from './commercial-device-service.js';
+import {
+  registerOrUpdateDevice,
+  registerOrUpdateDeviceAsync,
+  getUserDevices,
+  getUserDevicesAsync,
+} from './commercial-device-service.js';
 import { getDeviceId, getDeviceName } from '../../03_HARDWARE/device-id.js';
 import { getRealUserProfileCount } from '../../02_BROWSER/services/starter-profiles-service.js';
 import { processManager } from '../../02_BROWSER/process-manager.js';
-import { validateCurrentLicense, getLicenseById } from '../../04_LICENSING/license-engine.js';
+import {
+  validateCurrentLicense,
+  getLicenseById,
+  normalizeLicenseKey,
+  hashLicenseKey,
+  evaluateServerStatus,
+} from '../../04_LICENSING/license-engine.js';
 import { hasValidLicense, resolveDefaultOwnerId } from '../../08_SECURITY/freemium-guard.js';
 import { hasValidAccountSubscription, readCachedStatus, getAccountSession, isBusinessPlan } from '../../08_SECURITY/account-service.js';
 import { createLogger } from '../utils/logger.js';
@@ -858,6 +876,482 @@ export interface AuthoritativeEntitlementResolution {
   expiredTrialNoPaidPg: boolean;
 }
 
+const COMMERCIAL_PG_MODELS = [
+  'auth_users',
+  'commercial_users',
+  'commercial_subscriptions',
+  'licenses',
+  'commercial_devices',
+  'review_reward_claims',
+  'commercial_plans',
+] as const;
+
+function applyFeatureOverridesToCapabilities(
+  capabilities: Record<FeatureCapability, boolean>,
+  featureOverrides?: CommercialUser['featureOverrides'],
+): Record<FeatureCapability, boolean> {
+  if (!featureOverrides) return capabilities;
+  const merged = { ...capabilities };
+  if (featureOverrides.qunkong) merged['automation.synchronizer'] = true;
+  if (featureOverrides.multiCore) merged['stealth.multiCore'] = true;
+  if (featureOverrides.apiDaemon) merged['api.localDaemon'] = true;
+  if (featureOverrides.rpa) merged['automation.rpa'] = true;
+  return merged;
+}
+
+function buildCapabilityCheckResult(
+  capability: FeatureCapability,
+  entitled: boolean,
+  reason?: string,
+) {
+  const req = CAPABILITY_REQUIREMENTS[capability] || {
+    requiredTier: 'PRO' as CommercialPlanTier,
+    planName: 'Professional',
+    featureName: capability,
+  };
+  return {
+    allowed: entitled,
+    entitled,
+    ...(reason ? { reason } : {}),
+    requiredPlan: req.requiredTier,
+    ...req,
+  };
+}
+
+function buildTrialStatusFromUser(user: CommercialUser | null) {
+  if (!user) {
+    return { isEligibleForTrial: false, isTrialActive: false };
+  }
+  const trialUsed = Boolean(user.trialUsed);
+  const trialExpiresAt = user.trialExpiresAt;
+  const isTrialActive = Boolean(
+    trialExpiresAt && new Date(trialExpiresAt).getTime() > Date.now(),
+  );
+  let daysRemaining = 0;
+  if (isTrialActive && trialExpiresAt) {
+    const diffMs = new Date(trialExpiresAt).getTime() - Date.now();
+    daysRemaining = Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+  }
+  return {
+    isEligibleForTrial: !trialUsed,
+    isTrialActive,
+    trialStartedAt: user.trialStartedAt,
+    trialExpiresAt: user.trialExpiresAt,
+    daysRemaining,
+    planId: user.planId,
+  };
+}
+
+function isFreePlanIdStrict(planId: string | null | undefined): boolean {
+  const norm = (planId || '').toLowerCase().trim();
+  return !norm || norm === 'plan_free' || norm === 'free';
+}
+
+function extractPlanIdFromNotes(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const match = notes.match(/Plan:\s*([a-zA-Z0-9_-]+)/i);
+  return match?.[1]?.trim() || null;
+}
+
+async function resolvePgOnlyAuthoritativeEntitlementsAsync(
+  pg: PrismaClient,
+  userId: string,
+  targetDeviceId?: string,
+  targetDeviceName?: string,
+  legacyDeviceId?: string,
+): Promise<AuthoritativeEntitlementResolution> {
+  await syncCommercialPlansWithPostgresAsync().catch((err) => {
+    log.debug('Plan sync before PG entitlement evaluation warning', {
+      err: err instanceof Error ? err.message : String(err),
+    });
+  });
+
+  const currentDeviceId = targetDeviceId || getDeviceId();
+  const currentDeviceName = targetDeviceName || getDeviceName();
+  const defaultFreePlan = DEFAULT_COMMERCIAL_PLANS[0];
+  const runningCount = processManager.getRunningCount();
+
+  let profilesCount = 0;
+  try {
+    if (pg.cloud_profiles && typeof pg.cloud_profiles.count === 'function') {
+      profilesCount = await pg.cloud_profiles.count({ where: { owner_id: userId } });
+    }
+  } catch {
+    profilesCount = 0;
+  }
+
+  const [user, centralUser] = await Promise.all([
+    getUserByIdAsync(userId),
+    getCentralUserByIdAsync(userId).catch(() => null),
+  ]);
+
+  if (!user) {
+    const capabilities = resolveCapabilitiesForPlan(defaultFreePlan);
+    const entitlements: CommercialEntitlements = {
+      allowed: true,
+      planId: 'free',
+      maxProfiles: defaultFreePlan.limits.maxProfiles,
+      isTrialActive: false,
+      user: {
+        id: userId || 'LOCAL_CLIENT',
+        email: centralUser?.email || 'unknown@mahibrowser.local',
+        name: centralUser?.name || centralUser?.email?.split('@')[0] || 'User',
+        role: 'USER',
+        status: 'ACTIVE',
+        planId: defaultFreePlan.id,
+      },
+      plan: defaultFreePlan,
+      device: {
+        deviceId: currentDeviceId,
+        status: 'ACTIVE',
+        isAuthorized: true,
+      },
+      limits: {
+        ...defaultFreePlan.limits,
+        maxProfiles: defaultFreePlan.limits.maxProfiles,
+      },
+      capabilities,
+      features: {
+        ...capabilities,
+        uniqueFingerprints: true,
+        cloudSync: true,
+      } as unknown as Record<FeatureCapability, boolean>,
+      usage: {
+        profilesCount,
+        runningProfilesCount: runningCount,
+        activeDevicesCount: 1,
+      },
+    };
+    return {
+      entitlements,
+      centralUser,
+      commUser: null,
+      trialStatus: { isEligibleForTrial: false, isTrialActive: false },
+      effectivePlanId: 'free',
+      resolvedQuota: defaultFreePlan.limits.maxProfiles,
+      pgPaidPlan: null,
+      pgAuthIsPaid: false,
+      expiredTrialNoPaidPg: false,
+    };
+  }
+
+  const trialStatus = buildTrialStatusFromUser(user);
+
+  if (user.status === 'BANNED' || user.status === 'SUSPENDED') {
+    const reason =
+      user.status === 'BANNED'
+        ? 'Account has been banned by an administrator.'
+        : 'Account is currently suspended.';
+    const freeCaps = resolveCapabilitiesForCanonicalPlan('free');
+    const entitlements: CommercialEntitlements = {
+      allowed: false,
+      reason,
+      planId: 'free',
+      maxProfiles: 0,
+      isTrialActive: false,
+      user,
+      plan: defaultFreePlan,
+      device: {
+        deviceId: currentDeviceId,
+        status: 'REVOKED',
+        isAuthorized: false,
+      },
+      limits: { ...defaultFreePlan.limits, maxProfiles: 0, maxConcurrentRunning: 0 },
+      capabilities: freeCaps,
+      features: { ...freeCaps } as unknown as Record<FeatureCapability, boolean>,
+      usage: { profilesCount: 0, runningProfilesCount: 0, activeDevicesCount: 0 },
+    };
+    return {
+      entitlements,
+      centralUser,
+      commUser: user,
+      trialStatus,
+      effectivePlanId: 'plan_free',
+      resolvedQuota: 0,
+      pgPaidPlan: null,
+      pgAuthIsPaid: false,
+      expiredTrialNoPaidPg: false,
+    };
+  }
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  const [rawSubs, rawLics, approvedReviewClaim] = await Promise.all([
+    pg.commercial_subscriptions.findMany({
+      where: { user_id: user.id, status: { in: ['ACTIVE', 'TRIAL'] } },
+      orderBy: { starts_at: 'desc' },
+    }),
+    pg.licenses.findMany({
+      where: { account_id: user.id, status: 'ACTIVE' },
+      orderBy: { created_at: 'desc' },
+    }),
+    pg.review_reward_claims.findFirst({
+      where: { user_id: user.id, status: 'APPROVED', reward_type: 'PROFILE_QUOTA_5' },
+    }),
+  ]);
+
+  const approvedReviewFloor = approvedReviewClaim ? 20 : 15;
+  const expiredSubsToMark: string[] = [];
+  const activeSubs: CommercialSubscription[] = [];
+  let lastExpiredSub: CommercialSubscription | undefined;
+
+  for (const row of rawSubs) {
+    const isTrialSub = row.billing_cycle === 'TRIAL' || row.status === 'TRIAL';
+    const expMs = row.expires_at ? new Date(row.expires_at).getTime() : NaN;
+    const trialExpMs = user.trialExpiresAt ? new Date(user.trialExpiresAt).getTime() : NaN;
+    const isExpired = Boolean(
+      (Number.isFinite(expMs) && expMs <= nowMs) ||
+        (isTrialSub && Number.isFinite(trialExpMs) && trialExpMs <= nowMs),
+    );
+    const mapped: CommercialSubscription = {
+      id: row.id,
+      userId: row.user_id,
+      planId: row.plan_id,
+      licenseId: row.license_id || undefined,
+      status: isExpired ? 'EXPIRED' : (row.status as CommercialSubscription['status']),
+      billingCycle: row.billing_cycle as CommercialSubscription['billingCycle'],
+      startsAt: row.starts_at,
+      expiresAt: row.expires_at,
+      paymentProvider: row.payment_provider || undefined,
+      externalSubId: row.external_sub_id || undefined,
+      createdAt: row.created_at,
+    };
+    if (isExpired) {
+      expiredSubsToMark.push(row.id);
+      if (!lastExpiredSub) lastExpiredSub = mapped;
+    } else {
+      activeSubs.push(mapped);
+    }
+  }
+
+  activeSubs.sort((a, b) => {
+    const aTrial = a.billingCycle === 'TRIAL' || a.status === 'TRIAL' ? 1 : 0;
+    const bTrial = b.billingCycle === 'TRIAL' || b.status === 'TRIAL' ? 1 : 0;
+    if (aTrial !== bTrial) return aTrial - bTrial;
+    const rankDiff = getEntitlementPlanRank(b.planId) - getEntitlementPlanRank(a.planId);
+    if (rankDiff !== 0) return rankDiff;
+    return String(b.startsAt || '').localeCompare(String(a.startsAt || ''));
+  });
+
+  const activeLics = rawLics
+    .filter((lic) => !lic.expires_at || new Date(lic.expires_at).getTime() > nowMs)
+    .map((lic) => ({
+      row: lic,
+      extractedPlanId: extractPlanIdFromNotes(lic.notes) || (!isFreePlanIdStrict(user.planId) ? user.planId : 'plan_pro'),
+    }))
+    .sort((a, b) => {
+      const rankDiff = getEntitlementPlanRank(b.extractedPlanId) - getEntitlementPlanRank(a.extractedPlanId);
+      if (rankDiff !== 0) return rankDiff;
+      return String(b.row.created_at || '').localeCompare(String(a.row.created_at || ''));
+    });
+
+  const topSub = activeSubs[0];
+  const topLic = activeLics[0];
+
+  if (expiredSubsToMark.length > 0) {
+    await pg.commercial_subscriptions
+      .updateMany({
+        where: { id: { in: expiredSubsToMark } },
+        data: { status: 'EXPIRED', updated_at: nowIso },
+      })
+      .catch((err) => {
+        log.warn('Failed marking expired PG subscriptions EXPIRED', {
+          userId: user.id,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
+  }
+
+  const isTrialActive = trialStatus.isTrialActive;
+  const trialPlanMatch = Boolean(
+    user.planId === 'plan_trial' ||
+      user.planId === 'trial_50' ||
+      user.planId === 'trial' ||
+      (user.planId === 'professional_50' &&
+        (user.signupIntent === 'trial' || topSub?.billingCycle === 'TRIAL' || lastExpiredSub?.billingCycle === 'TRIAL')),
+  );
+  const hasExpiredTrialPlanOnly = Boolean(user.trialExpiresAt && !isTrialActive && trialPlanMatch);
+
+  if (!topSub && !topLic && ((expiredSubsToMark.length > 0 && isFreePlanIdStrict(user.planId) === false && lastExpiredSub?.billingCycle === 'TRIAL') || hasExpiredTrialPlanOnly)) {
+    user.planId = 'plan_free';
+    user.profileQuota = approvedReviewFloor;
+    await pg.auth_users
+      .update({
+        where: { id: user.id },
+        data: { plan_id: 'plan_free', profile_quota: approvedReviewFloor, updated_at: nowIso },
+      })
+      .catch((err) => {
+        log.warn('Failed downgrading expired PG trial auth_user to plan_free', {
+          userId: user.id,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
+    await pg.commercial_users
+      .updateMany({
+        where: { id: user.id },
+        data: { plan_id: 'plan_free', updated_at: nowIso },
+      })
+      .catch(() => {});
+  }
+
+  let effectiveSub: CommercialSubscription | undefined = topSub || lastExpiredSub;
+  let licenseInfo: CommercialEntitlements['license'] | undefined;
+
+  if (!topSub && topLic) {
+    const lic = topLic.row;
+    const licPlanId = topLic.extractedPlanId;
+    effectiveSub = {
+      id: `sub_lic_${lic.id}`,
+      userId: user.id,
+      planId: licPlanId,
+      licenseId: lic.id,
+      status: 'ACTIVE',
+      billingCycle:
+        lic.duration_type === 'LIFETIME'
+          ? 'LIFETIME'
+          : lic.duration_type === '365_DAYS'
+            ? 'ANNUAL'
+            : 'MONTHLY',
+      startsAt: lic.starts_at || lic.created_at,
+      expiresAt: lic.expires_at ?? null,
+      paymentProvider: 'ADMIN_LICENSE',
+      createdAt: lic.created_at,
+    };
+    licenseInfo = {
+      id: lic.id,
+      keyMasked: lic.key_masked,
+      status: lic.status as LicenseStatus,
+      expiresAt: lic.expires_at ?? null,
+    };
+    if (isFreePlanIdStrict(user.planId)) {
+      user.planId = licPlanId;
+    }
+  } else if (topSub?.licenseId) {
+    const linkedLic = rawLics.find((l) => l.id === topSub.licenseId);
+    if (linkedLic) {
+      licenseInfo = {
+        id: linkedLic.id,
+        keyMasked: linkedLic.key_masked,
+        status: linkedLic.status as LicenseStatus,
+        expiresAt: linkedLic.expires_at ?? null,
+      };
+    }
+  }
+
+  const paidSubActive = Boolean(
+    topSub && !(topSub.billingCycle === 'TRIAL' || topSub.status === 'TRIAL') && !isFreePlanIdStrict(topSub.planId),
+  );
+  const pgEntitlementPlan = paidSubActive
+    ? topSub?.planId || null
+    : topLic
+      ? topLic.extractedPlanId
+      : null;
+  const pgAuthIsPaid = Boolean(!hasExpiredTrialPlanOnly && !isFreePlanIdStrict(user.planId));
+  const isTrialUser = Boolean(
+    isTrialActive &&
+      (user.signupIntent === 'trial' || topSub?.billingCycle === 'TRIAL' || topSub?.status === 'TRIAL'),
+  );
+  const pgPaidPlan =
+    !hasExpiredTrialPlanOnly && !(isTrialActive && !paidSubActive && !topLic && trialPlanMatch)
+      ? (pgAuthIsPaid ? user.planId : pgEntitlementPlan) || null
+      : null;
+  const effectiveSubOrDirectActive = Boolean(topSub || topLic || pgAuthIsPaid);
+
+  const chosenPlanId = pgPaidPlan || (isTrialUser ? 'professional_50' : effectiveSubOrDirectActive ? user.planId : 'plan_free');
+  const effectivePlanObj =
+    !isTrialUser && !effectiveSubOrDirectActive
+      ? defaultFreePlan
+      : resolveEntitlementPlanSpec(chosenPlanId) || defaultFreePlan;
+
+  const baseCaps = resolveCapabilitiesForPlan(effectivePlanObj, effectiveSub);
+  const capabilities = applyFeatureOverridesToCapabilities(baseCaps, user.featureOverrides);
+
+  const devReg = await registerOrUpdateDeviceAsync({
+    userId: user.id,
+    licenseId: effectiveSub?.licenseId,
+    deviceId: currentDeviceId,
+    legacyDeviceId,
+    deviceName: currentDeviceName,
+    maxAllowedDevices: effectivePlanObj.limits.maxDevices,
+  });
+  const userDevices = await getUserDevicesAsync(user.id);
+  const activeDevCount = userDevices.filter((d) => d.status === 'ACTIVE').length;
+  const isDeviceAuthorized = devReg.success;
+
+  const displayPlanId =
+    isTrialUser && isTrialActive && !paidSubActive && !topLic
+      ? 'trial_50'
+      : effectivePlanObj.id.replace('plan_', '') || 'free';
+  const bonusProfiles = user.bonusProfiles || 0;
+  const planBaseMaxProfiles =
+    isTrialUser && isTrialActive && !paidSubActive && !topLic
+      ? 50
+      : effectivePlanObj.limits.maxProfiles;
+  const isLifetimePlan = Boolean(
+    (topSub && topSub.expiresAt === null) ||
+      (topLic && (topLic.row.duration_type === 'LIFETIME' || !topLic.row.expires_at)),
+  );
+  const hasExpiredTrialHistory = Boolean(
+    user.trialUsed || (user.trialExpiresAt && new Date(user.trialExpiresAt).getTime() <= nowMs),
+  );
+
+  let baseMaxProfiles = planBaseMaxProfiles;
+  if (isLifetimePlan || effectiveSubOrDirectActive) {
+    baseMaxProfiles = Math.max(planBaseMaxProfiles, user.profileQuota || 0);
+  } else {
+    baseMaxProfiles = hasExpiredTrialHistory
+      ? Math.max(planBaseMaxProfiles, approvedReviewFloor)
+      : Math.max(planBaseMaxProfiles, user.profileQuota || 0, approvedReviewFloor);
+  }
+  const effectiveMaxProfiles = baseMaxProfiles + bonusProfiles;
+  const effectivePlanId = isTrialUser && !paidSubActive && !topLic ? user.planId : effectivePlanObj.id;
+
+  const entitlements: CommercialEntitlements = {
+    allowed: isDeviceAuthorized,
+    reason: isDeviceAuthorized ? undefined : devReg.message,
+    planId: displayPlanId,
+    maxProfiles: effectiveMaxProfiles,
+    isTrialActive,
+    user,
+    plan: effectivePlanObj,
+    subscription: effectiveSub,
+    license: licenseInfo,
+    device: {
+      deviceId: currentDeviceId,
+      status: isDeviceAuthorized ? 'ACTIVE' : 'REVOKED',
+      isAuthorized: isDeviceAuthorized,
+    },
+    limits: {
+      ...effectivePlanObj.limits,
+      maxProfiles: effectiveMaxProfiles,
+    },
+    capabilities,
+    features: {
+      ...capabilities,
+      uniqueFingerprints: true,
+      cloudSync: true,
+    } as unknown as Record<FeatureCapability, boolean>,
+    usage: {
+      profilesCount,
+      runningProfilesCount: runningCount,
+      activeDevicesCount: activeDevCount,
+    },
+  };
+
+  return {
+    entitlements,
+    centralUser,
+    commUser: user,
+    trialStatus,
+    effectivePlanId,
+    resolvedQuota: effectiveMaxProfiles,
+    pgPaidPlan,
+    pgAuthIsPaid,
+    expiredTrialNoPaidPg: hasExpiredTrialPlanOnly && !paidSubActive && !topLic,
+  };
+}
+
 /**
  * Resolves user entitlements with PostgreSQL `auth_users`, `commercial_subscriptions`,
  * and `licenses` taking precedence over potentially stale SQLite rows.
@@ -868,6 +1362,17 @@ export async function resolveAuthoritativeEntitlementsAsync(
   targetDeviceName?: string,
   legacyDeviceId?: string
 ): Promise<AuthoritativeEntitlementResolution> {
+  const fullPg = resolvePgClient(COMMERCIAL_PG_MODELS, 'CommercialEntitlementService');
+  if (fullPg) {
+    return resolvePgOnlyAuthoritativeEntitlementsAsync(
+      fullPg,
+      userId,
+      targetDeviceId,
+      targetDeviceName,
+      legacyDeviceId,
+    );
+  }
+
   const baseEntitlements = evaluateUserEntitlements(userId, targetDeviceId, targetDeviceName, legacyDeviceId);
   const trialStatus = getUserTrialStatus(userId);
   const commUser = getUserById(userId);
@@ -1004,4 +1509,326 @@ export async function evaluateUserEntitlementsAsync(
     legacyDeviceId
   );
   return resolved.entitlements;
+}
+
+export async function checkCapabilityAsync(
+  userId: string,
+  capability: FeatureCapability,
+) {
+  const fullPg = resolvePgClient(COMMERCIAL_PG_MODELS, 'checkCapabilityAsync');
+  if (!fullPg) {
+    return checkCapability(userId, capability);
+  }
+  const { entitlements } = await resolveAuthoritativeEntitlementsAsync(userId);
+  if (entitlements.user?.status === 'SUSPENDED' || entitlements.user?.status === 'BANNED') {
+    return buildCapabilityCheckResult(capability, false, 'Account access is suspended or unauthorized.');
+  }
+  const isAllowed = Boolean(entitlements.capabilities?.[capability]);
+  const req = CAPABILITY_REQUIREMENTS[capability] || {
+    requiredTier: 'PRO' as CommercialPlanTier,
+    planName: 'Professional',
+    featureName: capability,
+  };
+  if (!isAllowed) {
+    return buildCapabilityCheckResult(
+      capability,
+      false,
+      `The feature "${req.featureName}" requires the ${req.planName} plan (${req.requiredTier}) or higher. Please upgrade your plan to unlock this feature.`,
+    );
+  }
+  return buildCapabilityCheckResult(capability, true);
+}
+
+export async function assertEntitledAsync(userId: string, capability: FeatureCapability): Promise<void> {
+  const res = await checkCapabilityAsync(userId, capability);
+  if (!res.entitled) {
+    const err = Object.assign(
+      new Error(res.reason || `Feature "${capability}" is not included in current plan.`),
+      {
+        code: 'FEATURE_NOT_INCLUDED',
+        status: 403,
+        capability,
+        requiredPlan: res.requiredTier,
+        requiredTier: res.requiredTier,
+        planName: res.planName,
+        featureName: res.featureName,
+      },
+    ) as EntitlementCapabilityError;
+    throw err;
+  }
+}
+
+export async function canCreateProfileAsync(userId: string): Promise<{ allowed: boolean; message?: string }> {
+  const fullPg = resolvePgClient(COMMERCIAL_PG_MODELS, 'canCreateProfileAsync');
+  if (!fullPg) {
+    return canCreateProfile(userId);
+  }
+  const { entitlements } = await resolveAuthoritativeEntitlementsAsync(userId);
+  if (entitlements.user?.status === 'SUSPENDED' || entitlements.user?.status === 'BANNED') {
+    return { allowed: false, message: `Account is ${entitlements.user.status.toLowerCase()}.` };
+  }
+  const currentCount = entitlements.usage.profilesCount;
+  const maxProfiles = entitlements.limits.maxProfiles;
+  if (currentCount >= maxProfiles) {
+    return {
+      allowed: false,
+      message: `Profile creation limit reached (${currentCount}/${maxProfiles}) for plan "${entitlements.plan.name}". Please upgrade your plan to add more profiles.`,
+    };
+  }
+  return { allowed: true };
+}
+
+export async function canLaunchProfileAsync(
+  userId?: string,
+  runningCountOverride?: number,
+): Promise<{ allowed: boolean; message?: string }> {
+  const fullPg = resolvePgClient(COMMERCIAL_PG_MODELS, 'canLaunchProfileAsync');
+  if (!fullPg) {
+    return canLaunchProfile(userId, runningCountOverride);
+  }
+  const effectiveUserId = userId || resolveDefaultOwnerId();
+  const { entitlements } = await resolveAuthoritativeEntitlementsAsync(effectiveUserId);
+  if (entitlements.user?.status === 'SUSPENDED' || entitlements.user?.status === 'BANNED') {
+    return { allowed: false, message: `Account is ${entitlements.user.status.toLowerCase()}.` };
+  }
+  const maxConcurrent =
+    typeof entitlements.limits?.maxConcurrentRunning === 'number'
+      ? entitlements.limits.maxConcurrentRunning
+      : DEFAULT_COMMERCIAL_PLANS[0].limits.maxConcurrentRunning;
+  const runningCount =
+    typeof runningCountOverride === 'number'
+      ? runningCountOverride
+      : processManager.getRunningCount();
+  if (maxConcurrent >= 0 && runningCount >= maxConcurrent) {
+    return {
+      allowed: false,
+      message: `Concurrent running limit reached (${runningCount}/${maxConcurrent}). Please close an active profile or upgrade your plan.`,
+    };
+  }
+  return { allowed: true };
+}
+
+export async function activateCommercialLicenseForUserAsync(
+  userId: string,
+  rawKey: string,
+  deviceId?: string,
+  deviceName?: string,
+): Promise<{ success: boolean; message: string; entitlements?: CommercialEntitlements }> {
+  const pg = resolvePgClient(COMMERCIAL_PG_MODELS, 'activateCommercialLicenseForUserAsync');
+  if (!pg) {
+    return activateCommercialLicenseForUser(userId, rawKey, deviceId, deviceName);
+  }
+
+  const user = await getUserByIdAsync(userId);
+  if (!user) {
+    return { success: false, message: 'User account not found.' };
+  }
+
+  const normalized = normalizeLicenseKey(rawKey || '');
+  if (!normalized) {
+    return { success: false, message: 'Invalid license key format.' };
+  }
+  const keyHash = hashLicenseKey(normalized);
+  const licRow = await pg.licenses.findUnique({
+    where: { license_key_hash: keyHash },
+  });
+  if (!licRow) {
+    return { success: false, message: 'License key not found.' };
+  }
+  if (licRow.account_id && licRow.account_id !== user.id) {
+    return { success: false, message: 'License key is already bound to another account.' };
+  }
+
+  const evaluatedStatus = evaluateServerStatus(
+    licRow.status as LicenseStatus,
+    licRow.expires_at,
+    licRow.revoked_at,
+  );
+  if (evaluatedStatus !== 'ACTIVE' && evaluatedStatus !== 'NOT_ACTIVATED') {
+    return { success: false, message: `License key cannot be activated (status: ${evaluatedStatus}).` };
+  }
+
+  await syncCommercialPlansWithPostgresAsync().catch(() => {});
+  const targetPlanId = extractPlanIdFromNotes(licRow.notes) || 'plan_pro';
+  const targetPlan = resolveEntitlementPlanSpec(targetPlanId) || getCommercialPlanById('plan_pro') || DEFAULT_COMMERCIAL_PLANS[1];
+  const nowIso = new Date().toISOString();
+  const subExpiresAt =
+    licRow.duration_type === 'LIFETIME'
+      ? null
+      : licRow.expires_at || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+  const billingCycle =
+    licRow.duration_type === 'LIFETIME'
+      ? 'LIFETIME'
+      : licRow.duration_type === '365_DAYS'
+        ? 'ANNUAL'
+        : 'MONTHLY';
+
+  await ensurePgCommercialMirror(pg, user.id);
+  await pg.licenses.update({
+    where: { id: licRow.id },
+    data: {
+      account_id: user.id,
+      status: 'ACTIVE',
+      last_validation_at: nowIso,
+    },
+  });
+  await pg.auth_users.update({
+    where: { id: user.id },
+    data: {
+      plan_id: targetPlan.id,
+      profile_quota: targetPlan.limits.maxProfiles,
+      updated_at: nowIso,
+    },
+  });
+  await pg.commercial_users.updateMany({
+    where: { id: user.id },
+    data: {
+      plan_id: targetPlan.id,
+      updated_at: nowIso,
+    },
+  });
+  await pg.commercial_subscriptions.create({
+    data: {
+      id: `sub_${Date.now()}`,
+      user_id: user.id,
+      plan_id: targetPlan.id,
+      license_id: licRow.id,
+      status: 'ACTIVE',
+      billing_cycle: billingCycle,
+      starts_at: nowIso,
+      expires_at: subExpiresAt,
+      payment_provider: 'LICENSE_KEY',
+      created_at: nowIso,
+    },
+  });
+
+  const entitlements = await evaluateUserEntitlementsAsync(user.id, deviceId, deviceName);
+  return {
+    success: true,
+    message: `License successfully activated! Account upgraded to ${targetPlan.name}.`,
+    entitlements,
+  };
+}
+
+export async function activateUserTrialAsync(
+  userId: string,
+  targetPlanId = 'professional_50',
+): Promise<{
+  success: boolean;
+  isTrialActive?: boolean;
+  error?: string;
+  message?: string;
+  trialExpiresAt?: string;
+  planId?: string;
+}> {
+  const pg = resolvePgClient(
+    ['auth_users', 'commercial_users', 'commercial_subscriptions'],
+    'activateUserTrialAsync',
+  );
+  if (!pg) {
+    return activateUserTrial(userId, targetPlanId);
+  }
+
+  const runActivation = async (tx: PrismaClient) => {
+    const [authRow, existingTrialSub] = await Promise.all([
+      tx.auth_users.findUnique({
+        where: { id: userId },
+        select: { id: true, trial_used: true, trial_expires_at: true },
+      }),
+      tx.commercial_subscriptions.findFirst({
+        where: { user_id: userId, billing_cycle: 'TRIAL' },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!authRow) {
+      return { success: false, error: 'USER_NOT_FOUND', message: 'User account not found.' };
+    }
+    if (authRow.trial_used || existingTrialSub) {
+      return {
+        success: false,
+        error: 'TRIAL_ALREADY_USED',
+        message: 'A 7-day trial has already been used for this account.',
+      };
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const nowStr = now.toISOString();
+    const expStr = expiresAt.toISOString();
+
+    await ensurePgCommercialMirror(tx, userId);
+    const claimed = await tx.auth_users.updateMany({
+      where: { id: userId, trial_used: 0 },
+      data: {
+        plan_id: targetPlanId,
+        trial_started_at: nowStr,
+        trial_expires_at: expStr,
+        trial_used: 1,
+        updated_at: nowStr,
+      },
+    });
+    if (claimed.count === 0) {
+      return {
+        success: false,
+        error: 'TRIAL_ALREADY_USED',
+        message: 'A 7-day trial has already been used for this account.',
+      };
+    }
+
+    await tx.commercial_users.updateMany({
+      where: { id: userId },
+      data: {
+        plan_id: targetPlanId,
+        trial_started_at: nowStr,
+        trial_expires_at: expStr,
+        trial_used: 1,
+        updated_at: nowStr,
+      },
+    });
+
+    await tx.commercial_subscriptions.create({
+      data: {
+        id: `sub_trial_${Date.now()}`,
+        user_id: userId,
+        plan_id: targetPlanId,
+        license_id: null,
+        status: 'ACTIVE',
+        billing_cycle: 'TRIAL',
+        starts_at: nowStr,
+        expires_at: expStr,
+        payment_provider: 'DIRECT_TRIAL',
+        created_at: nowStr,
+      },
+    });
+
+    return {
+      success: true,
+      isTrialActive: true,
+      message: `7-day trial activated for ${targetPlanId}!`,
+      trialExpiresAt: expStr,
+      planId: targetPlanId,
+    };
+  };
+
+  if (typeof pg.$transaction === 'function') {
+    return pg.$transaction(async (tx) => runActivation(tx as PrismaClient));
+  }
+  return runActivation(pg);
+}
+
+export async function getUserTrialStatusAsync(userId: string): Promise<{
+  isEligibleForTrial: boolean;
+  isTrialActive: boolean;
+  trialStartedAt?: string;
+  trialExpiresAt?: string;
+  daysRemaining?: number;
+  planId?: string;
+}> {
+  const pg = resolvePgClient(['auth_users', 'commercial_users'], 'getUserTrialStatusAsync');
+  if (!pg) {
+    return getUserTrialStatus(userId);
+  }
+  const user = await getUserByIdAsync(userId);
+  return buildTrialStatusFromUser(user);
 }

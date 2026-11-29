@@ -18,8 +18,7 @@ import {
 } from '../payment-service.js';
 import { normalizeBillingCycle } from '../canonical-plan-catalog.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
-import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
-import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
+import { resolvePgClient } from '../../../06_DATABASE/prisma-client.js';
 import { evaluateUserEntitlementsAsync } from '../commercial-entitlement-service.js';
 import { rejectIfEmergencyFrozen } from '../../services/kill-switch-service.js';
 import { createLogger } from '../../utils/logger.js';
@@ -380,7 +379,7 @@ export async function handlePaymentRoutes(
       return true;
     }
 
-    const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+    const prisma = resolvePgClient(['commercial_payments'], 'PaymentRoutes');
     const pending: SqliteCommercialPaymentPendingRow | null = prisma
       ? await prisma.commercial_payments.findFirst({
           where: {

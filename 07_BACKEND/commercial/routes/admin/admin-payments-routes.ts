@@ -22,7 +22,7 @@ import {
   adminListPayments,
 } from '../../admin-data-service.js';
 import {
-  createCommercialPlan,
+  createCommercialPlanAsync,
   updateCommercialPlanAsync,
 } from '../../commercial-plan-service.js';
 import {
@@ -30,10 +30,10 @@ import {
   getActivePricingVersion,
   createPricingDraft,
   updatePricingDraft,
-  previewPricingChanges,
+  previewPricingChangesAsync as previewPricingChanges,
   publishPricingVersionAsync,
   rollbackPricingAsync,
-  getAdminRevenueSummary,
+  getAdminRevenueSummaryAsync,
   getProviderSyncStatus,
   buildAdminPlanCatalogAsync,
   syncPricingFromPostgresAsync,
@@ -67,7 +67,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     if (!adminGate.ok) return true;
     const parsed = validateStrictBody(AdminCreatePlanSchema, rawBody, res);
     if (!parsed.ok) return true;
-    const newPlan = createCommercialPlan(parsed.data as unknown as Parameters<typeof createCommercialPlan>[0], adminGate.actor);
+    const newPlan = await createCommercialPlanAsync(parsed.data as unknown as Parameters<typeof createCommercialPlanAsync>[0], adminGate.actor);
     sendJSON(res, 201, { success: true, data: newPlan });
     return true;
   }
@@ -160,7 +160,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     try {
       await syncPricingFromPostgresAsync();
       const version = parseInt(pricingPreviewMatch[1], 10);
-      const preview = previewPricingChanges(version);
+      const preview = await previewPricingChanges(version);
       sendJSON(res, 200, { success: true, data: preview });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 404 });
@@ -205,7 +205,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
   if (pathname === '/api/v1/admin/pricing/revenue-summary' && method === 'GET') {
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
-    sendJSON(res, 200, { success: true, data: getAdminRevenueSummary() });
+    sendJSON(res, 200, { success: true, data: await getAdminRevenueSummaryAsync() });
     return true;
   }
 

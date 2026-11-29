@@ -295,6 +295,53 @@ export function getLicenses(filter?: { status?: string; searchQuery?: string }):
 }
 
 /**
+ * PG-first async variant of getLicenses for Cloud Gateway / Admin portal.
+ */
+export async function getLicensesAsync(filter?: { status?: string; searchQuery?: string }): Promise<LicenseRecord[]> {
+  const pg = isPostgresConfigured() ? (getPrismaClient() as Partial<PrismaClient> | null) : null;
+  if (!pg?.licenses || typeof pg.licenses.findMany !== 'function') {
+    return getLicenses(filter);
+  }
+
+  const allLicenses = await pg.licenses.findMany({
+    include: { devices: { where: { status: 'ACTIVE' } } },
+    orderBy: { created_at: 'desc' },
+  });
+
+  let records: LicenseRecord[] = allLicenses.map((r) => ({
+    id: r.id,
+    keyMasked: r.key_masked,
+    customerName: r.customer_name,
+    accountId: r.account_id || undefined,
+    status: evaluateServerStatus(r.status as LicenseStatus, r.expires_at, r.revoked_at),
+    durationType: r.duration_type as LicenseDurationType,
+    maxDevices: r.max_devices,
+    activeDevicesCount: Array.isArray(r.devices) ? r.devices.length : 0,
+    startsAt: r.starts_at,
+    expiresAt: r.expires_at,
+    createdAt: r.created_at,
+    createdBy: r.created_by,
+    revokedAt: r.revoked_at,
+    lastValidationAt: r.last_validation_at,
+    notes: r.notes || undefined,
+  }));
+
+  if (filter?.status) {
+    records = records.filter((l) => l.status === filter.status);
+  }
+  if (filter?.searchQuery) {
+    const q = filter.searchQuery.toLowerCase();
+    records = records.filter(
+      (l) =>
+        l.customerName.toLowerCase().includes(q) ||
+        l.keyMasked.toLowerCase().includes(q) ||
+        Boolean(l.notes?.toLowerCase().includes(q)),
+    );
+  }
+  return records;
+}
+
+/**
  * Activates a license on the user's device.
  */
 export function activateLicense(

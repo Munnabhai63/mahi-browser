@@ -1,6 +1,5 @@
 import { getDatabase } from '../../../06_DATABASE/connection.js';
-import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
-import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
+import { resolvePgClient } from '../../../06_DATABASE/prisma-client.js';
 import {
   getCommercialPlans,
   getCommercialPlanById,
@@ -96,9 +95,9 @@ export function getUserInvoicesImpl(userId: string): PaymentInvoiceRecord[] {
 }
 
 export async function getUserInvoicesAsyncImpl(userId: string): Promise<PaymentInvoiceRecord[]> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
-  if (prisma) {
-    const rows = await prisma.commercial_billing_invoices.findMany({
+  const pg = resolvePgClient(['commercial_billing_invoices'], 'getUserInvoicesAsync');
+  if (pg) {
+    const rows = await pg.commercial_billing_invoices.findMany({
       where: { user_id: userId },
       orderBy: { created_at: 'desc' },
     });
@@ -146,9 +145,10 @@ export function getUserSubscriptionImpl(userId: string): UserSubscriptionSummary
 }
 
 export async function getUserSubscriptionAsyncImpl(userId: string): Promise<UserSubscriptionSummary | null> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
-  if (prisma) {
-    const sub = await prisma.commercial_subscriptions.findFirst({
+  const pg = resolvePgClient(['commercial_subscriptions'], 'getUserSubscriptionAsync');
+  if (pg) {
+    await syncCommercialPlansWithPostgresAsync().catch(() => {});
+    const sub = await pg.commercial_subscriptions.findFirst({
       where: { user_id: userId, status: 'ACTIVE' },
       orderBy: { starts_at: 'desc' },
     });
@@ -181,16 +181,15 @@ export function cancelSubscriptionImpl(userId: string): boolean {
 }
 
 export async function cancelSubscriptionAsyncImpl(userId: string): Promise<boolean> {
-  const sqliteCancelled = cancelSubscriptionImpl(userId);
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
-  if (prisma?.commercial_subscriptions && typeof prisma.commercial_subscriptions.updateMany === 'function') {
-    const res = await prisma.commercial_subscriptions.updateMany({
+  const pg = resolvePgClient(['commercial_subscriptions'], 'cancelSubscriptionAsync');
+  if (pg) {
+    const res = await pg.commercial_subscriptions.updateMany({
       where: { user_id: userId, status: 'ACTIVE' },
       data: { status: 'CANCELLED', updated_at: new Date().toISOString() },
     });
-    return sqliteCancelled || res.count > 0;
+    return res.count > 0;
   }
-  return sqliteCancelled;
+  return cancelSubscriptionImpl(userId);
 }
 
 function mapPaymentRow(r: CommercialPaymentRow): PaymentRecordSummary {
@@ -222,9 +221,9 @@ function mapPaymentRow(r: CommercialPaymentRow): PaymentRecordSummary {
 }
 
 export async function getUserPaymentHistoryAsyncImpl(userId: string): Promise<PaymentRecordSummary[]> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
-  if (prisma) {
-    const rows = await prisma.commercial_payments.findMany({
+  const pg = resolvePgClient(['commercial_payments'], 'getUserPaymentHistoryAsync');
+  if (pg) {
+    const rows = await pg.commercial_payments.findMany({
       where: { user_id: userId },
       orderBy: { created_at: 'desc' },
     });
@@ -255,13 +254,25 @@ export function listAdminPaymentsImpl(statusFilter?: string): PaymentRecordSumma
   return rows.map(mapPaymentRow);
 }
 
+export async function listAdminPaymentsAsyncImpl(statusFilter?: string): Promise<PaymentRecordSummary[]> {
+  const pg = resolvePgClient(['commercial_payments'], 'listAdminPaymentsAsync');
+  if (pg) {
+    const rows = await pg.commercial_payments.findMany({
+      where: statusFilter ? { status: statusFilter } : undefined,
+      orderBy: { created_at: 'desc' },
+    });
+    return rows.map(mapPaymentRow);
+  }
+  return listAdminPaymentsImpl(statusFilter);
+}
+
 async function findPaymentForVerification(
   paymentOrOrderId: string,
   providers: string[]
 ): Promise<CommercialPaymentRow | null> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
-  if (prisma) {
-    return prisma.commercial_payments.findFirst({
+  const pg = resolvePgClient(['commercial_payments'], 'findPaymentForVerification');
+  if (pg) {
+    return pg.commercial_payments.findFirst({
       where: {
         AND: [
           {

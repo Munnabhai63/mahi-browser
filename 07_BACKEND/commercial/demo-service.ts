@@ -6,7 +6,8 @@
 
 import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
-import { logCommercialAudit } from './commercial-audit-service.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
+import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 
 export type DemoRequestStatus = 'NEW' | 'CONTACTED' | 'SCHEDULED' | 'COMPLETED' | 'CLOSED';
 
@@ -197,22 +198,142 @@ export function updateDemoRequestStatus(
     }
     return {
       success: true,
-      data: {
-        id: updated.id,
-        fullName: updated.full_name,
-        email: updated.email,
-        companyName: updated.company_name || '',
-        teamSize: updated.team_size || '',
-        useCase: updated.use_case || '',
-        contactMethod: updated.contact_method || '',
-        preferredDatetime: updated.preferred_datetime || undefined,
-        message: updated.message || undefined,
-        status: updated.status as DemoRequestStatus,
-        adminNotes: updated.admin_notes || undefined,
-        createdAt: updated.created_at,
-        updatedAt: updated.updated_at,
-      }
+      data: mapRowToDemoRequest(updated),
     };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function mapRowToDemoRequest(r: SqliteDemoRequestRow): DemoRequest {
+  return {
+    id: r.id,
+    fullName: r.full_name,
+    email: r.email,
+    companyName: r.company_name || '',
+    teamSize: r.team_size || '',
+    useCase: r.use_case || '',
+    contactMethod: r.contact_method || '',
+    preferredDatetime: r.preferred_datetime || undefined,
+    message: r.message || undefined,
+    status: r.status as DemoRequestStatus,
+    adminNotes: r.admin_notes || undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export async function createDemoRequestAsync(
+  dto: CreateDemoRequestDTO
+): Promise<{ success: boolean; data?: DemoRequest; error?: string }> {
+  const pg = resolvePgClient(['demo_requests'], 'DemoService');
+  if (!pg) {
+    return createDemoRequest(dto);
+  }
+
+  const fullName = (dto.fullName || '').trim();
+  const email = (dto.email || '').trim().toLowerCase();
+  if (!fullName || fullName.length < 2) {
+    return { success: false, error: 'Full name is required (min 2 characters).' };
+  }
+  if (!email?.includes('@') || email.length < 5) {
+    return { success: false, error: 'A valid business email address is required.' };
+  }
+
+  const id = `demo_${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  const companyName = (dto.companyName || '').trim();
+  const teamSize = (dto.teamSize || '1-5').trim();
+  const useCase = (dto.useCase || 'Multi-Account Management').trim();
+  const contactMethod = (dto.contactMethod || 'Email').trim();
+  const preferredDatetime = (dto.preferredDatetime || '').trim();
+  const message = (dto.message || '').trim();
+  const status: DemoRequestStatus = 'NEW';
+
+  try {
+    const row = await pg.demo_requests.create({
+      data: {
+        id,
+        full_name: fullName,
+        email,
+        company_name: companyName,
+        team_size: teamSize,
+        use_case: useCase,
+        contact_method: contactMethod,
+        preferred_datetime: preferredDatetime,
+        message,
+        status,
+        admin_notes: '',
+        created_at: now,
+        updated_at: now,
+      },
+    });
+
+    await logCommercialAuditAsync({
+      actorId: 'anonymous_visitor',
+      actorName: fullName,
+      actorRole: 'USER',
+      action: 'DEMO_REQUEST_SUBMITTED',
+      targetType: 'DEMO_REQUEST',
+      targetId: id,
+      details: `Demo requested by ${fullName} (${email}, Company: ${companyName || 'N/A'}, Team: ${teamSize})`,
+    });
+
+    return { success: true, data: mapRowToDemoRequest(row) };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : 'Failed to submit demo request' };
+  }
+}
+
+export async function getDemoRequestsAsync(statusFilter?: DemoRequestStatus): Promise<DemoRequest[]> {
+  const pg = resolvePgClient(['demo_requests'], 'DemoService');
+  if (!pg) {
+    return getDemoRequests(statusFilter);
+  }
+  const rows = await pg.demo_requests.findMany({
+    where: statusFilter ? { status: statusFilter } : undefined,
+    orderBy: { created_at: 'desc' },
+  });
+  return rows.map(mapRowToDemoRequest);
+}
+
+export async function updateDemoRequestStatusAsync(
+  id: string,
+  status: DemoRequestStatus,
+  adminNotes?: string,
+  actorName = 'Admin'
+): Promise<{ success: boolean; data?: DemoRequest; error?: string }> {
+  const pg = resolvePgClient(['demo_requests'], 'DemoService');
+  if (!pg) {
+    return updateDemoRequestStatus(id, status, adminNotes, actorName);
+  }
+
+  try {
+    const existing = await pg.demo_requests.findUnique({ where: { id } });
+    if (!existing) {
+      return { success: false, error: 'Demo request not found' };
+    }
+
+    const updated = await pg.demo_requests.update({
+      where: { id },
+      data: {
+        status,
+        ...(adminNotes !== undefined ? { admin_notes: adminNotes } : {}),
+        updated_at: new Date().toISOString(),
+      },
+    });
+
+    await logCommercialAuditAsync({
+      actorId: 'admin',
+      actorName,
+      actorRole: 'ADMIN',
+      action: 'DEMO_REQUEST_STATUS_UPDATED',
+      targetType: 'DEMO_REQUEST',
+      targetId: id,
+      details: `Demo request ${id} updated to status ${status}`,
+    });
+
+    return { success: true, data: mapRowToDemoRequest(updated) };
   } catch (err: unknown) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };
   }

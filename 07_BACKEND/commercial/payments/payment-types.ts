@@ -1,12 +1,11 @@
 import crypto from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
-import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
-import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
+import {
+  isStrictProductionPostgres as isStrictProductionPg,
+  resolvePgClient,
+} from '../../../06_DATABASE/prisma-client.js';
 import { getCommercialPlanById, DEFAULT_COMMERCIAL_PLANS } from '../commercial-plan-service.js';
 import type { CommercialPlan, BillingCycleType } from '../../../10_CONFIG/shared/types/commercial.js';
-import { createLogger } from '../../utils/logger.js';
-
-const log = createLogger('payment-types');
 
 export type PaymentProviderType = 'stripe' | 'razorpay' | 'youpi_pg' | 'chainpayments' | 'simulation';
 
@@ -175,32 +174,11 @@ export function verifyRazorpayPaymentSignature(
 }
 
 export function isStrictProductionPostgres(): boolean {
-  const proc = typeof process !== 'undefined' ? (process as NodeJS.Process & { versions?: { electron?: string } }) : undefined;
-  return (
-    isPostgresConfigured() &&
-    process.env.NODE_ENV === 'production' &&
-    !process.env.VITEST &&
-    !proc?.versions?.electron
-  );
+  return isStrictProductionPg();
 }
 
 export function resolvePgBillingClient(requiredModels: Array<keyof PrismaClient>): PgBillingClient | null {
-  const prisma = isPostgresConfigured() ? (getPrismaClient() as PgBillingClient | null) : null;
-  if (!prisma) return null;
-
-  const ready = requiredModels.every((m) => Boolean(prisma[m]));
-  if (!ready) {
-    if (isStrictProductionPostgres()) {
-      throw new Error(
-        `[PaymentService][PG_UNAVAILABLE] Required Prisma billing models (${requiredModels.join(', ')}) unavailable in production.`
-      );
-    }
-    log.warn(
-      `[PaymentService][PG_CAPABILITY_MISSING] Prisma client cannot serve ${requiredModels.join(', ')}; falling back to local SQLite.`
-    );
-    return null;
-  }
-  return prisma;
+  return resolvePgClient(requiredModels, 'PaymentService') as PgBillingClient | null;
 }
 
 export async function withPgTransaction<T>(

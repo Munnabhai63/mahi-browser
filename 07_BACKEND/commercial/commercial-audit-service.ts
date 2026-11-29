@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getDatabase, type SqliteWrapper } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import type { CommercialAuditLog, CommercialAuditResult, CommercialRole } from '../../10_CONFIG/shared/types/commercial.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -70,7 +71,42 @@ function ensureAuditTable(db: SqliteWrapper): void {
   }
 }
 
-export function logCommercialAudit(params: {
+function sanitizeAuditDetails(details: string): string {
+  return (details || '')
+    .replace(/("?password"?\s*[:=]\s*)"[^"]+"/gi, '$1"***"')
+    .replace(/("?token"?\s*[:=]\s*)"[^"]+"/gi, '$1"***"')
+    .replace(/("?secret"?\s*[:=]\s*)"[^"]+"/gi, '$1"***"');
+}
+
+function mapAuditRow(r: {
+  id: string;
+  actor_id: string;
+  actor_name: string;
+  actor_role: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  details: string | null;
+  ip_address: string | null;
+  result: string;
+  created_at: string;
+}): CommercialAuditLog {
+  return {
+    id: r.id,
+    actorId: r.actor_id,
+    actorName: r.actor_name,
+    actorRole: r.actor_role as CommercialRole,
+    action: r.action,
+    targetType: r.target_type,
+    targetId: r.target_id || undefined,
+    details: r.details || '',
+    ipAddress: r.ip_address || undefined,
+    result: r.result as CommercialAuditResult,
+    createdAt: r.created_at,
+  };
+}
+
+export interface LogCommercialAuditParams {
   actorId: string;
   actorName: string;
   actorRole: CommercialRole;
@@ -80,18 +116,100 @@ export function logCommercialAudit(params: {
   details: string;
   ipAddress?: string;
   result?: CommercialAuditResult;
-}): CommercialAuditLog {
-  const db = getDatabase();
-  ensureAuditTable(db);
+}
+
+export async function logCommercialAuditAsync(params: LogCommercialAuditParams): Promise<CommercialAuditLog> {
+  const pg = resolvePgClient(['commercial_audit_logs'], 'CommercialAuditService');
+  if (!pg) {
+    return logCommercialAudit(params);
+  }
+
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   const result = params.result || 'SUCCESS';
+  const sanitizedDetails = sanitizeAuditDetails(params.details);
+  const ipAddress = params.ipAddress || '127.0.0.1';
 
-  // Sanitize details to never log raw passwords, authorization tokens, or full secrets
-  const sanitizedDetails = params.details
-    .replace(/("?password"?\s*[:=]\s*)"[^"]+"/gi, '$1"***"')
-    .replace(/("?token"?\s*[:=]\s*)"[^"]+"/gi, '$1"***"')
-    .replace(/("?secret"?\s*[:=]\s*)"[^"]+"/gi, '$1"***"');
+  await pg.commercial_audit_logs.create({
+    data: {
+      id,
+      actor_id: params.actorId,
+      actor_name: params.actorName,
+      actor_role: params.actorRole,
+      action: params.action,
+      target_type: params.targetType,
+      target_id: params.targetId || null,
+      details: sanitizedDetails,
+      ip_address: ipAddress,
+      result,
+      created_at: now,
+    },
+  });
+
+  return {
+    id,
+    actorId: params.actorId,
+    actorName: params.actorName,
+    actorRole: params.actorRole,
+    action: params.action,
+    targetType: params.targetType,
+    targetId: params.targetId,
+    details: sanitizedDetails,
+    ipAddress,
+    result,
+    createdAt: now,
+  };
+}
+
+export function logCommercialAudit(params: LogCommercialAuditParams): CommercialAuditLog {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const result = params.result || 'SUCCESS';
+  const sanitizedDetails = sanitizeAuditDetails(params.details);
+  const ipAddress = params.ipAddress || '127.0.0.1';
+
+  const pg = resolvePgClient(['commercial_audit_logs'], 'CommercialAuditService');
+  if (pg) {
+    void pg.commercial_audit_logs
+      .create({
+        data: {
+          id,
+          actor_id: params.actorId,
+          actor_name: params.actorName,
+          actor_role: params.actorRole,
+          action: params.action,
+          target_type: params.targetType,
+          target_id: params.targetId || null,
+          details: sanitizedDetails,
+          ip_address: ipAddress,
+          result,
+          created_at: now,
+        },
+      })
+      .catch((err: unknown) => {
+        log.warn('Failed writing commercial audit log to PostgreSQL', {
+          action: params.action,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      });
+
+    return {
+      id,
+      actorId: params.actorId,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      action: params.action,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      details: sanitizedDetails,
+      ipAddress,
+      result,
+      createdAt: now,
+    };
+  }
+
+  const db = getDatabase();
+  ensureAuditTable(db);
 
   db.prepare(`
     INSERT INTO commercial_audit_logs (
@@ -107,7 +225,7 @@ export function logCommercialAudit(params: {
     params.targetType,
     params.targetId || null,
     sanitizedDetails,
-    params.ipAddress || '127.0.0.1',
+    ipAddress,
     result,
     now
   );
@@ -127,7 +245,7 @@ export function logCommercialAudit(params: {
     targetType: params.targetType,
     targetId: params.targetId,
     details: sanitizedDetails,
-    ipAddress: params.ipAddress || '127.0.0.1',
+    ipAddress,
     result,
     createdAt: now,
   };
@@ -188,19 +306,47 @@ export function getCommercialAuditLogs(filter?: {
   const total = db.prepare(countQuery).get<{ count: number }>(...countParams)?.count || 0;
   const rows = db.prepare(query).all<SqliteCommercialAuditRow>(...params);
 
-  const logs = rows.map((r) => ({
-    id: r.id,
-    actorId: r.actor_id,
-    actorName: r.actor_name,
-    actorRole: r.actor_role as CommercialRole,
-    action: r.action,
-    targetType: r.target_type,
-    targetId: r.target_id || undefined,
-    details: r.details,
-    ipAddress: r.ip_address || undefined,
-    result: r.result as CommercialAuditResult,
-    createdAt: r.created_at,
-  }));
+  return { logs: rows.map(mapAuditRow), total };
+}
 
-  return { logs, total };
+export async function getCommercialAuditLogsAsync(filter?: {
+  action?: string;
+  actorRole?: string;
+  result?: string;
+  searchQuery?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ logs: CommercialAuditLog[]; total: number }> {
+  const pg = resolvePgClient(['commercial_audit_logs'], 'CommercialAuditService');
+  if (!pg) {
+    return getCommercialAuditLogs(filter);
+  }
+
+  const where: Record<string, unknown> = {};
+  if (filter?.action) where.action = filter.action;
+  if (filter?.actorRole) where.actor_role = filter.actorRole;
+  if (filter?.result) where.result = filter.result;
+  if (filter?.searchQuery) {
+    where.OR = [
+      { actor_name: { contains: filter.searchQuery, mode: 'insensitive' } },
+      { action: { contains: filter.searchQuery, mode: 'insensitive' } },
+      { details: { contains: filter.searchQuery, mode: 'insensitive' } },
+      { target_type: { contains: filter.searchQuery, mode: 'insensitive' } },
+    ];
+  }
+
+  const limit = Math.min(100, Math.max(1, filter?.limit || 50));
+  const offset = Math.max(0, filter?.offset || 0);
+
+  const [total, rows] = await Promise.all([
+    pg.commercial_audit_logs.count({ where }),
+    pg.commercial_audit_logs.findMany({
+      where,
+      orderBy: { created_at: 'desc' },
+      take: limit,
+      skip: offset,
+    }),
+  ]);
+
+  return { logs: rows.map(mapAuditRow), total };
 }

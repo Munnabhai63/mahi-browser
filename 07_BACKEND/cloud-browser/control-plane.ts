@@ -31,7 +31,7 @@ import {
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('cloud-browser-control-plane');
-import { evaluateUserEntitlements } from '../commercial/commercial-entitlement-service.js';
+import { evaluateUserEntitlementsAsync } from '../commercial/commercial-entitlement-service.js';
 import { getCentralUserById } from '../../05_AUTH/central-auth-service.js';
 import { WebhookService } from '../services/webhook-service.js';
 import { sessionScheduler } from './session-scheduler.js';
@@ -87,7 +87,7 @@ export class CloudBrowserControlPlane {
     }
 
     // 2. Entitlement & Quota Check
-    const entitlements = evaluateUserEntitlements(userId);
+    const entitlements = await evaluateUserEntitlementsAsync(userId);
     if (!entitlements.limits.cloudSync && entitlements.plan.tier === 'FREE') {
       // Free accounts can test cloud browser if active sessions < 1
       const activeSessionsCount = this.getActiveSessionCountForUser(userId);
@@ -250,7 +250,7 @@ export class CloudBrowserControlPlane {
     // 12. Emit Webhook
     try {
       const webhookService = WebhookService.getInstance();
-      webhookService.dispatchEvent('cloud_session.started', {
+      await webhookService.dispatchEvent('cloud_session.started', {
         sessionId,
         userId,
         profileId: dto.profileId,
@@ -368,7 +368,7 @@ export class CloudBrowserControlPlane {
     // 9. Webhook Notification
     try {
       const webhookService = WebhookService.getInstance();
-      webhookService.dispatchEvent('cloud_session.ended', {
+      await webhookService.dispatchEvent('cloud_session.ended', {
         sessionId,
         userId,
         profileId: session.profileId,

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { saveIdempotentResponse } from '../../../services/remote-api-service.js';
+import { saveIdempotentResponseAsync as saveIdempotentResponse } from '../../../services/remote-api-service.js';
 import { ProxyProviderService } from '../../../services/proxy-provider-service.js';
 import {
   getWorkflows,
@@ -42,7 +42,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   // 4. REMOTE PROXIES (/api/v1/remote/proxies)
   // ========================================================================
   if (route === 'proxies/catalog' && method === 'GET') {
-    if (!requireAccess('proxy:read')) return true;
+    if (!(await requireAccess('proxy:read'))) return true;
 
     const proxyService = ProxyProviderService.getInstance();
     const catalog = await proxyService.getCatalog({
@@ -55,7 +55,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'proxies/generate' && method === 'POST') {
-    if (!requireAccess('proxy:create')) return true;
+    if (!(await requireAccess('proxy:create'))) return true;
 
     const body = await parseBody<{
       providerId?: string;
@@ -85,15 +85,17 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
       { userId: auth.userId, email: auth.email, planTier }
     );
 
-    webhookService.dispatchEvent('proxy.created', {
-      sessionId: sessionResult.session.id,
-      country: sessionResult.session.country,
-      networkType: sessionResult.session.networkType,
-    }, { userId: auth.userId });
+    await webhookService
+      .dispatchEvent('proxy.created', {
+        sessionId: sessionResult.session.id,
+        country: sessionResult.session.country,
+        networkType: sessionResult.session.networkType,
+      }, { userId: auth.userId })
+      .catch(() => undefined);
 
     const responsePayload = { success: true, data: sessionResult };
     if (idempotencyKey) {
-      saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
+      await saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
     }
 
     sendRemoteJSON(req, res, 201, responsePayload, requestId, rateLimit);
@@ -102,7 +104,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const proxyRotateMatch = route.match(/^proxies\/([a-zA-Z0-9_-]+)\/rotate$/);
   if (proxyRotateMatch && method === 'POST') {
-    if (!requireAccess('proxy:rotate')) return true;
+    if (!(await requireAccess('proxy:rotate'))) return true;
 
     const proxyService = ProxyProviderService.getInstance();
     const rotated = await proxyService.rotateSession(
@@ -110,17 +112,19 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
       { userId: auth.userId }
     );
 
-    webhookService.dispatchEvent('proxy.rotated', {
-      sessionId: rotated.sessionId,
-      newIp: rotated.newIp,
-    }, { userId: auth.userId });
+    await webhookService
+      .dispatchEvent('proxy.rotated', {
+        sessionId: rotated.sessionId,
+        newIp: rotated.newIp,
+      }, { userId: auth.userId })
+      .catch(() => undefined);
 
     sendRemoteJSON(req, res, 200, { success: true, data: rotated }, requestId, rateLimit);
     return true;
   }
 
   if (route === 'proxies/usage' && method === 'GET') {
-    if (!requireAccess('proxy:read')) return true;
+    if (!(await requireAccess('proxy:read'))) return true;
 
     const proxyService = ProxyProviderService.getInstance();
     const usage = await proxyService.getUsage(undefined, { userId: auth.userId });
@@ -132,7 +136,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   // 5. REMOTE AUTOMATION RPA (/api/v1/remote/automation)
   // ========================================================================
   if (route === 'automation/workflows' && method === 'GET') {
-    if (!requireAccess('automation:read')) return true;
+    if (!(await requireAccess('automation:read'))) return true;
 
     const workflows = getWorkflows();
     sendRemoteJSON(req, res, 200, { success: true, data: workflows }, requestId, rateLimit);
@@ -140,8 +144,8 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'automation/workflows' && method === 'POST') {
-    if (!requireAccess('automation:write')) return true;
-    if (!requireFeature('automation.rpa')) return true;
+    if (!(await requireAccess('automation:write'))) return true;
+    if (!(await requireFeature('automation.rpa'))) return true;
 
     const body = await parseBody<{
       id?: string;
@@ -175,7 +179,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const workflowGetMatch = route.match(/^automation\/workflows\/([a-zA-Z0-9_-]+)$/);
   if (workflowGetMatch && method === 'GET') {
-    if (!requireAccess('automation:read')) return true;
+    if (!(await requireAccess('automation:read'))) return true;
 
     const wf = getWorkflowById(workflowGetMatch[1]);
     if (!wf) {
@@ -187,7 +191,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (workflowGetMatch && method === 'DELETE') {
-    if (!requireAccess('automation:write')) return true;
+    if (!(await requireAccess('automation:write'))) return true;
 
     const deleted = deleteWorkflow(workflowGetMatch[1]);
     sendRemoteJSON(req, res, 200, { success: true, data: { deleted, workflowId: workflowGetMatch[1] } }, requestId, rateLimit);
@@ -196,7 +200,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const workflowRunMatch = route.match(/^automation\/workflows\/([a-zA-Z0-9_-]+)\/run$/);
   if (workflowRunMatch && method === 'POST') {
-    if (!requireAccess('automation:run')) return true;
+    if (!(await requireAccess('automation:run'))) return true;
 
     const workflowId = workflowRunMatch[1];
     const wf = getWorkflowById(workflowId);
@@ -207,7 +211,9 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
     const body = await parseBody<{ profileId?: string }>(req);
     const runId = `run_${crypto.randomUUID()}`;
-    webhookService.dispatchEvent('automation.started', { runId, workflowId }, { userId: auth.userId });
+    await webhookService
+      .dispatchEvent('automation.started', { runId, workflowId }, { userId: auth.userId })
+      .catch(() => undefined);
 
     sendRemoteJSON(
       req,
@@ -230,7 +236,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'automation/runs' && method === 'GET') {
-    if (!requireAccess('automation:read')) return true;
+    if (!(await requireAccess('automation:read'))) return true;
 
     const db = getDatabase();
     const workflowIdFilter = parsedUrl.searchParams.get('workflowId');
@@ -271,7 +277,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const workflowLogsMatch = route.match(/^automation\/runs\/([a-zA-Z0-9_-]+)$/);
   if (workflowLogsMatch && method === 'GET') {
-    if (!requireAccess('automation:read')) return true;
+    if (!(await requireAccess('automation:read'))) return true;
 
     const logs = getWorkflowLogs(workflowLogsMatch[1]);
     sendRemoteJSON(req, res, 200, { success: true, data: logs }, requestId, rateLimit);
@@ -280,7 +286,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const workflowStopMatch = route.match(/^automation\/runs\/([a-zA-Z0-9_-]+)\/stop$/);
   if (workflowStopMatch && method === 'POST') {
-    if (!requireAccess('automation:run')) return true;
+    if (!(await requireAccess('automation:run'))) return true;
 
     const stopped = stopWorkflowRun(workflowStopMatch[1]);
     sendRemoteJSON(req, res, 200, { success: true, data: { stopped, runId: workflowStopMatch[1] } }, requestId, rateLimit);
@@ -288,7 +294,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'automation/schedules' && method === 'GET') {
-    if (!requireAccess('automation:read')) return true;
+    if (!(await requireAccess('automation:read'))) return true;
 
     const schedules = automationScheduler.listSchedules({
       workspaceId: parsedUrl.searchParams.get('workspaceId') || undefined,
@@ -299,8 +305,8 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'automation/schedules' && method === 'POST') {
-    if (!requireAccess('automation:write')) return true;
-    if (!requireFeature('automation.scheduler')) return true;
+    if (!(await requireAccess('automation:write'))) return true;
+    if (!(await requireFeature('automation.scheduler'))) return true;
 
     const body = await parseBody<Parameters<typeof automationScheduler.createSchedule>[0]>(req);
     if (!body.workflowId || !body.scheduleType || !body.nextRunAt) {
@@ -325,7 +331,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const scheduleDeleteMatch = route.match(/^automation\/schedules\/([a-zA-Z0-9_-]+)$/);
   if (scheduleDeleteMatch && method === 'DELETE') {
-    if (!requireAccess('automation:write')) return true;
+    if (!(await requireAccess('automation:write'))) return true;
 
     const deleted = automationScheduler.deleteSchedule(scheduleDeleteMatch[1]);
     sendRemoteJSON(req, res, 200, { success: true, data: { deleted, scheduleId: scheduleDeleteMatch[1] } }, requestId, rateLimit);
@@ -333,7 +339,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'automation/templates' && method === 'GET') {
-    if (!requireAccess('automation:read')) return true;
+    if (!(await requireAccess('automation:read'))) return true;
 
     sendRemoteJSON(req, res, 200, { success: true, data: WARMING_TEMPLATES }, requestId, rateLimit);
     return true;
@@ -343,10 +349,10 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   // 6. OUTBOUND WEBHOOKS MANAGEMENT (/api/v1/remote/webhooks)
   // ========================================================================
   if (route === 'webhooks' && method === 'GET') {
-    if (!requireAccess('webhooks:read')) return true;
+    if (!(await requireAccess('webhooks:read'))) return true;
 
     const workspaceId = parsedUrl.searchParams.get('workspaceId') || undefined;
-    const endpoints = webhookService.listEndpoints(auth.userId, workspaceId);
+    const endpoints = await webhookService.listEndpointsAsync(auth.userId, workspaceId);
     const sanitized = endpoints.map((ep) => ({
       id: ep.id,
       url: ep.url,
@@ -363,11 +369,11 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (route === 'webhooks' && method === 'POST') {
-    if (!requireAccess('webhooks:manage')) return true;
+    if (!(await requireAccess('webhooks:manage'))) return true;
 
     const body = await parseBody<CreateWebhookEndpointDTO & { allowHttp?: boolean }>(req);
     const allowHttp = Boolean(body.allowHttp);
-    const { endpoint, secret } = webhookService.createEndpoint(
+    const { endpoint, secret } = await webhookService.createEndpointAsync(
       auth.userId,
       body,
       { allowHttp }
@@ -386,7 +392,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
     };
 
     if (idempotencyKey) {
-      saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
+      await saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
     }
 
     sendRemoteJSON(req, res, 201, responsePayload, requestId, rateLimit);
@@ -395,9 +401,9 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const whIdMatch = route.match(/^webhooks\/([a-zA-Z0-9_-]+)$/);
   if (whIdMatch && method === 'GET') {
-    if (!requireAccess('webhooks:read')) return true;
+    if (!(await requireAccess('webhooks:read'))) return true;
 
-    const ep = webhookService.getEndpoint(whIdMatch[1], auth.userId);
+    const ep = await webhookService.getEndpointAsync(whIdMatch[1], auth.userId);
     if (!ep) {
       sendRemoteJSON(req, res, 404, { success: false, error: { code: 'NOT_FOUND', message: 'Webhook endpoint not found' } }, requestId, rateLimit);
       return true;
@@ -427,9 +433,9 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
   }
 
   if (whIdMatch && method === 'DELETE') {
-    if (!requireAccess('webhooks:manage')) return true;
+    if (!(await requireAccess('webhooks:manage'))) return true;
 
-    const deleted = webhookService.deleteEndpoint(whIdMatch[1], auth.userId);
+    const deleted = await webhookService.deleteEndpointAsync(whIdMatch[1], auth.userId);
     if (!deleted) {
       sendRemoteJSON(req, res, 404, { success: false, error: { code: 'NOT_FOUND', message: 'Webhook endpoint not found' } }, requestId, rateLimit);
       return true;
@@ -441,9 +447,9 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const whRotateMatch = route.match(/^webhooks\/([a-zA-Z0-9_-]+)\/rotate-secret$/);
   if (whRotateMatch && method === 'POST') {
-    if (!requireAccess('webhooks:manage')) return true;
+    if (!(await requireAccess('webhooks:manage'))) return true;
 
-    const rotated = webhookService.rotateSecret(whRotateMatch[1], auth.userId);
+    const rotated = await webhookService.rotateSecretAsync(whRotateMatch[1], auth.userId);
     sendRemoteJSON(
       req,
       res,
@@ -463,7 +469,7 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const whTestMatch = route.match(/^webhooks\/([a-zA-Z0-9_-]+)\/test$/);
   if (whTestMatch && method === 'POST') {
-    if (!requireAccess('webhooks:manage')) return true;
+    if (!(await requireAccess('webhooks:manage'))) return true;
 
     const body = await parseBody<{ allowHttp?: boolean }>(req).catch(() => ({ allowHttp: false }));
     const allowHttp = Boolean(body.allowHttp);
@@ -492,9 +498,9 @@ export async function handleRemoteAutomationAndProxyRoutes(ctx: RemoteRouteConte
 
   const whDeliveriesMatch = route.match(/^webhooks\/([a-zA-Z0-9_-]+)\/deliveries$/);
   if (whDeliveriesMatch && method === 'GET') {
-    if (!requireAccess('webhooks:read')) return true;
+    if (!(await requireAccess('webhooks:read'))) return true;
 
-    const deliveries = webhookService.getDeliveries(whDeliveriesMatch[1], auth.userId);
+    const deliveries = await webhookService.getDeliveriesAsync(whDeliveriesMatch[1], auth.userId);
     sendRemoteJSON(req, res, 200, { success: true, data: deliveries }, requestId, rateLimit);
     return true;
   }

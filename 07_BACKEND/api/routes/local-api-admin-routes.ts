@@ -20,7 +20,7 @@ import { loadAdminAssetAsync } from '../../server/admin-assets-loader.js';
 import { getDistributionInfo } from '../../../03_HARDWARE/distribution-service.js';
 import { getFeatureFlags, updateFeatureFlag } from '../../services/feature-flag-service.js';
 import { getFleetDevices, getLiveTelemetry, revokeDevice } from '../../services/fleet-service.js';
-import { getApiKeys, getApiKeyById, generateApiKey, revokeApiKey } from '../../services/api-v2-service.js';
+import { getApiKeysAsync, getApiKeyByIdAsync, generateApiKeyAsync, revokeApiKeyAsync } from '../../services/api-v2-service.js';
 import { getActivityLogs } from '../../services/audit-service.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import { isValidAdminWebSecret, getApiAuthToken } from '../../../08_SECURITY/install-secrets.js';
@@ -58,7 +58,7 @@ export async function handleApiKeysV2Route(
     const requestedOwner = parsedUrl.searchParams.get('userId')?.trim();
     const targetOwner =
       auth.role === 'master_admin' ? requestedOwner || undefined : auth.userId || getLocalApiOwnerId();
-    sendJSON(res, 200, { success: true, data: getApiKeys(targetOwner) });
+    sendJSON(res, 200, { success: true, data: await getApiKeysAsync(targetOwner) });
     return true;
   }
 
@@ -102,7 +102,7 @@ export async function handleApiKeysV2Route(
     }
 
     const keyName = typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : 'API-Key';
-    const result = generateApiKey(keyName, targetUserId, targetScopes);
+    const result = await generateApiKeyAsync(keyName, targetUserId, targetScopes);
     sendJSON(res, 201, { success: true, data: result });
     return true;
   }
@@ -112,7 +112,7 @@ export async function handleApiKeysV2Route(
     const auth = requireUserOrAdminAuth(req, res, parsedUrl, undefined, 'api_keys:write');
     if (!auth) return true;
     const keyId = apiKeyMatch[1];
-    const existing = getApiKeyById(keyId);
+    const existing = await getApiKeyByIdAsync(keyId);
     if (!existing) {
       sendJSON(res, 404, { success: false, error: 'API key not found.' });
       return true;
@@ -122,7 +122,7 @@ export async function handleApiKeysV2Route(
       sendJSON(res, 403, { success: false, error: "Forbidden. Cannot revoke another user's API key." });
       return true;
     }
-    const ok = revokeApiKey(keyId, auth.role === 'master_admin' ? undefined : authenticatedUserId);
+    const ok = await revokeApiKeyAsync(keyId, auth.role === 'master_admin' ? undefined : authenticatedUserId);
     sendJSON(res, ok ? 200 : 404, { success: ok });
     return true;
   }

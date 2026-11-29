@@ -5,7 +5,12 @@
  */
 
 import type { Prisma } from '@prisma/client';
-import { getPrismaClient, isPostgresConfigured } from '../../06_DATABASE/prisma-client.js';
+import {
+  getPrismaClient,
+  isPostgresConfigured,
+  isStrictProductionPostgres,
+  resolvePgClient,
+} from '../../06_DATABASE/prisma-client.js';
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import { getAllUsers } from './commercial-auth-service.js';
 import { getLicenses, evaluateServerStatus } from '../../04_LICENSING/license-engine.js';
@@ -28,14 +33,22 @@ import {
   type AdminSyncedPlan,
 } from './commercial-plan-service.js';
 import { getCommercialAuditLogs } from './commercial-audit-service.js';
-import { getSoftwareVersions } from './commercial-version-service.js';
+import { getSoftwareVersions, getSoftwareVersionsAsync } from './commercial-version-service.js';
 import { paymentService } from './payment-service.js';
 import { getFunnelMetrics, type FunnelMetricsSummary } from './funnel-service.js';
-import { getSupportTickets, getSupportTicketMetrics, type SupportTicket } from './support-ticket-service.js';
+import { getSupportTicketsAsync, getSupportTicketMetrics, type SupportTicket } from './support-ticket-service.js';
 import { getDemoRequests, type DemoRequest, type DemoRequestStatus } from './demo-service.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('admin-data-service');
+
+function getAdminPgPrisma(): ReturnType<typeof getPrismaClient> {
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (!prisma && isStrictProductionPostgres()) {
+    throw new Error('[AdminDataService] PostgreSQL client unavailable in strict Cloud Gateway mode.');
+  }
+  return prisma;
+}
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -264,7 +277,7 @@ const warnedMissingPlans = new Set<string>();
  * 1. Admin Dashboard Summary & KPI Telemetry
  */
 export async function adminGetDashboardSummary(): Promise<DashboardSummaryResponse> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -382,6 +395,7 @@ export async function adminGetDashboardSummary(): Promise<DashboardSummaryRespon
         source: 'postgres',
       };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminGetDashboardSummary failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -492,7 +506,7 @@ function sqliteGetDashboardSummary(): DashboardSummaryResponse {
  * 2. Admin Users List (Unified Authoritative `auth_users` Model)
  */
 export async function adminListUsers(filter?: UserListFilter): Promise<UserListResponse> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -580,6 +594,7 @@ export async function adminListUsers(filter?: UserListFilter): Promise<UserListR
         source: 'postgres',
       };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListUsers failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -622,7 +637,7 @@ function sqliteListUsers(filter?: UserListFilter): UserListResponse {
  */
 export async function adminGetUserDetail(rawId: string): Promise<UserDetailResponse | null> {
   const id = stripCentralUserPrefix(rawId);
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -675,6 +690,7 @@ export async function adminGetUserDetail(rawId: string): Promise<UserDetailRespo
         missingMirror: false,
       };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminGetUserDetail failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -783,7 +799,7 @@ export async function adminListLicenses(filter?: { status?: string; searchQuery?
   total: number;
   source: string;
 }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -831,6 +847,7 @@ export async function adminListLicenses(filter?: { status?: string; searchQuery?
 
       return { items, total: items.length, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListLicenses failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -847,7 +864,7 @@ export async function adminListDevices(filter?: { status?: string; searchQuery?:
   total: number;
   source: string;
 }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -885,6 +902,7 @@ export async function adminListDevices(filter?: { status?: string; searchQuery?:
 
       return { items, total: items.length, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListDevices failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -901,7 +919,7 @@ export async function adminListPayments(filter?: { status?: string }): Promise<{
   total: number;
   source: string;
 }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -924,8 +942,8 @@ export async function adminListPayments(filter?: { status?: string }): Promise<{
         return {
           id: r.id,
           userId: r.user_id,
-          planId: r.subscription_id || '',
-          billingCycle: 'MONTHLY',
+          planId: r.plan_id || r.subscription_id || '',
+          billingCycle: r.billing_cycle || 'MONTHLY',
           amountCents: r.amount_cents,
           currency: r.currency,
           provider: r.provider,
@@ -941,12 +959,13 @@ export async function adminListPayments(filter?: { status?: string }): Promise<{
 
       return { items, total: items.length, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListPayments failed, falling back to SQLite:', errMsg(err));
     }
   }
 
-  const items = paymentService.listAdminPayments(filter?.status) as AdminPaymentItem[];
-  return { items, total: items.length, source: 'sqlite' };
+  const items = (await paymentService.listAdminPaymentsAsync(filter?.status)) as AdminPaymentItem[];
+  return { items, total: items.length, source: isPostgresConfigured() ? 'postgres' : 'sqlite' };
 }
 
 /**
@@ -960,7 +979,7 @@ export async function adminListAuditLogs(filter?: {
   limit?: number;
   offset?: number;
 }): Promise<{ items: Array<AdminAuditLogItem | CommercialAuditLog>; total: number; source: string }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -998,6 +1017,7 @@ export async function adminListAuditLogs(filter?: {
 
       return { items, total, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListAuditLogs failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -1013,28 +1033,16 @@ export async function adminListVersions(): Promise<{
   items: Array<AdminVersionItem | SoftwareVersionRecord>;
   source: string;
 }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = resolvePgClient(['software_versions'], 'AdminDataService');
 
   if (prisma) {
     try {
-      const rows = await prisma.software_versions.findMany({
-        orderBy: { released_at: 'desc' },
-      });
-
-      if (rows.length > 0) {
-        const items: AdminVersionItem[] = rows.map((r) => ({
-          id: r.id,
-          version: r.version,
-          releaseNotes: r.release_notes,
-          minSupportedVersion: r.min_supported_version,
-          downloadUrlSetup: r.download_url_setup,
-          downloadUrlPortable: r.download_url_portable,
-          isMandatory: Boolean(r.is_mandatory),
-          releasedAt: r.released_at,
-        }));
-        return { items, source: 'postgres' };
-      }
+      const seededOrExisting = await getSoftwareVersionsAsync();
+      return { items: seededOrExisting, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) {
+        throw err;
+      }
       log.error('[AdminDataService] Postgres adminListVersions failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -1047,7 +1055,7 @@ export async function adminListVersions(): Promise<{
  * 9. Conversion Funnel Metrics
  */
 export async function adminFunnelMetrics(_days?: number): Promise<FunnelMetricsSummary> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -1093,6 +1101,7 @@ export async function adminFunnelMetrics(_days?: number): Promise<FunnelMetricsS
         overallConversionRate: conversionRateTrialToDownload,
       };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminFunnelMetrics failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -1108,7 +1117,7 @@ export async function adminListSupportTickets(filter?: {
   category?: string;
   escalatedOnly?: boolean;
 }): Promise<{ items: Array<AdminSupportTicketItem | SupportTicket>; total: number; source: string }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -1143,12 +1152,13 @@ export async function adminListSupportTickets(filter?: {
 
       return { items, total: items.length, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListSupportTickets failed, falling back to SQLite:', errMsg(err));
     }
   }
 
-  const items = getSupportTickets(filter);
-  return { items, total: items.length, source: 'sqlite' };
+  const items = await getSupportTicketsAsync(filter);
+  return { items, total: items.length, source: isPostgresConfigured() ? 'postgres' : 'sqlite' };
 }
 
 /**
@@ -1157,7 +1167,7 @@ export async function adminListSupportTickets(filter?: {
 export async function adminListDemoRequests(filter?: {
   status?: DemoRequestStatus;
 }): Promise<{ items: DemoRequest[]; total: number; source: string }> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -1185,6 +1195,7 @@ export async function adminListDemoRequests(filter?: {
 
       return { items, total: items.length, source: 'postgres' };
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListDemoRequests failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -1220,7 +1231,7 @@ function summarizeTermsRows(rows: SqliteTermsRow[]): AdminTermsComplianceRespons
  * 12. Legal Terms Compliance Overview
  */
 export async function adminTermsCompliance(): Promise<AdminTermsComplianceResponse> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   if (prisma) {
     try {
@@ -1229,6 +1240,7 @@ export async function adminTermsCompliance(): Promise<AdminTermsComplianceRespon
       });
       return summarizeTermsRows(rows);
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminTermsCompliance failed, falling back to SQLite:', errMsg(err));
     }
   }
@@ -1260,7 +1272,7 @@ export async function adminListPlans(
 }> {
   const syncedOnly = options?.syncedOnly ?? true;
   const includeFree = !(options?.paidOnly ?? false);
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = getAdminPgPrisma();
 
   await syncCommercialPlansWithPostgresAsync();
 
@@ -1309,6 +1321,7 @@ export async function adminListPlans(
         return { items, total: items.length, source: 'postgres' };
       }
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) throw err;
       log.error('[AdminDataService] Postgres adminListPlans failed, falling back to SQLite:', errMsg(err));
     }
   }

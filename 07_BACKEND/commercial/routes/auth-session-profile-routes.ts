@@ -27,12 +27,12 @@ import {
   revokeAllUserSessionsAsync,
 } from '../../../05_AUTH/central-auth-service.js';
 import {
-  activateUserTrial,
-  getUserTrialStatus,
+  activateUserTrialAsync as activateUserTrial,
+  getUserTrialStatusAsync as getUserTrialStatus,
   resolveAuthoritativeEntitlementsAsync,
 } from '../commercial-entitlement-service.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
-import { recordFunnelEvent } from '../funnel-service.js';
+import { recordFunnelEventAsync } from '../funnel-service.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('auth-session-profile-routes');
@@ -175,10 +175,10 @@ export async function handleAuthSessionAndProfileRoutes(
       sendJSON(res, 400, { success: false, error: 'NO_TRIAL_PLAN_CONFIGURED' });
       return true;
     }
-    const result = activateUserTrial(auth.userId, trialPlanId);
+    const result = await activateUserTrial(auth.userId, trialPlanId);
     if (result.success) {
       try {
-        recordFunnelEvent({
+        await recordFunnelEventAsync({
           eventName: 'trial_activated',
           userId: auth.userId,
           planId: result.planId,
@@ -201,7 +201,7 @@ export async function handleAuthSessionAndProfileRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized. Bearer token required.' });
       return true;
     }
-    const status = getUserTrialStatus(auth.userId);
+    const status = await getUserTrialStatus(auth.userId);
     sendJSON(res, 200, { success: true, ...status });
     return true;
   }

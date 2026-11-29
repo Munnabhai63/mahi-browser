@@ -175,4 +175,53 @@ export function setPrismaClientForTest(client: TestPrismaClientLike | null): voi
   testPrismaInstance = client;
 }
 
+/**
+ * Returns true when running as a strict production / Cloud Gateway PostgreSQL server
+ * (not inside Vitest or Electron desktop). Missing PG delegates must fail closed here
+ * rather than silently falling back to VPS SQLite.
+ */
+export function isStrictProductionPostgres(): boolean {
+  const proc =
+    typeof process !== 'undefined'
+      ? (process as NodeJS.Process & { versions?: { electron?: string } })
+      : undefined;
+  return (
+    isPostgresConfigured() &&
+    (process.env.NODE_ENV === 'production' || process.env.MAHI_CLOUD_GATEWAY === '1') &&
+    !process.env.VITEST &&
+    !proc?.versions?.electron
+  );
+}
+
+/**
+ * Resolves the active PrismaClient only when all required model delegates exist.
+ * In strict Cloud Gateway / production mode, throws if any required delegate is missing.
+ * In partial-mock unit tests, warns and returns null so offline test fallbacks stay intact.
+ */
+export function resolvePgClient(
+  requiredModels: ReadonlyArray<keyof PrismaClientType>,
+  context = 'PrismaService'
+): PrismaClientType | null {
+  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  if (!prisma) {
+    return null;
+  }
+
+  const record = prisma as unknown as Record<string, unknown>;
+  const ready = requiredModels.every((modelName) => Boolean(record[String(modelName)]));
+  if (!ready) {
+    if (isStrictProductionPostgres()) {
+      throw new Error(
+        `[${context}][PG_UNAVAILABLE] Required Prisma models (${requiredModels.join(', ')}) unavailable in strict PostgreSQL mode.`
+      );
+    }
+    log.warn(
+      `[${context}][PG_CAPABILITY_MISSING] Prisma client cannot serve ${requiredModels.join(', ')}; falling back to local SQLite.`
+    );
+    return null;
+  }
+
+  return prisma;
+}
+
 export type { PrismaClientType as PrismaClient };

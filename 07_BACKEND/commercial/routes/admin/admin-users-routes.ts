@@ -29,23 +29,23 @@ import {
   adminSetFeatureOverrides,
   adminResetUserDevices,
 } from '../../admin-actions.js';
-import { publishSoftwareVersion } from '../../commercial-version-service.js';
-import { updateDemoRequestStatus, type DemoRequestStatus } from '../../demo-service.js';
+import { publishSoftwareVersionAsync } from '../../commercial-version-service.js';
+import { updateDemoRequestStatusAsync, type DemoRequestStatus } from '../../demo-service.js';
 import {
   handleSupportChatMessage,
-  updateSupportTicketStatus,
-  replySupportTicket,
+  updateSupportTicketStatusAsync as updateSupportTicketStatus,
+  replySupportTicketAsync as replySupportTicket,
   type SupportTicket,
 } from '../../support-ticket-service.js';
 import type { CommercialUserStatus } from '../../../../10_CONFIG/shared/types/commercial.js';
 import { isPostgresConfigured } from '../../../../06_DATABASE/central-repository.js';
 import {
-  updateUserStatus,
-  updateUserPlan,
-  boostUserQuota,
-  setUserFeatureOverrides,
+  updateUserStatusAsync,
+  updateUserPlanAsync,
+  boostUserQuotaAsync,
+  setUserFeatureOverridesAsync,
 } from '../../commercial-auth-service.js';
-import { revokeCommercialDevice, resetAllUserDevices } from '../../commercial-device-service.js';
+import { revokeCommercialDeviceAsync, resetAllUserDevicesAsync } from '../../commercial-device-service.js';
 import { type AdminRouteContext, requireAdminAccess } from './admin-shared.js';
 
 /** Handles commercial leads/support, dashboard, user, device, audit, and version routes. */
@@ -70,7 +70,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
     const parsed = validateStrictBody(AdminDemoStatusSchema, rawBody, res);
     if (!parsed.ok) return true;
     const body = parsed.data;
-    const result = updateDemoRequestStatus(demoId, body.status as DemoRequestStatus, body.adminNotes, adminGate.actor.name);
+    const result = await updateDemoRequestStatusAsync(demoId, body.status as DemoRequestStatus, body.adminNotes, adminGate.actor.name);
     sendJSON(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -110,7 +110,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
     const parsed = validateStrictBody(AdminSupportStatusSchema, rawBody, res);
     if (!parsed.ok) return true;
     const body = parsed.data;
-    const result = updateSupportTicketStatus(ticketId, body.status as SupportTicket['status'], body.adminNotes, adminGate.actor.name);
+    const result = await updateSupportTicketStatus(ticketId, body.status as SupportTicket['status'], body.adminNotes, adminGate.actor.name);
     sendJSON(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -128,7 +128,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, 400, { success: false, error: 'Reply text is required.' });
       return true;
     }
-    const result = replySupportTicket(
+    const result = await replySupportTicket(
       ticketId,
       body.reply.trim(),
       (body.status || 'RESOLVED') as SupportTicket['status'],
@@ -195,7 +195,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, r.ok ? 200 : 404, { success: r.ok });
       return true;
     }
-    const ok = updateUserStatus(userId, nextStatus, actor, body.reason);
+    const ok = await updateUserStatusAsync(userId, nextStatus, actor, body.reason);
     sendJSON(res, ok ? 200 : 404, { success: ok });
     return true;
   }
@@ -215,7 +215,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, r.ok ? 200 : 404, { success: r.ok });
       return true;
     }
-    const ok = updateUserPlan(userId, body.planId, actor);
+    const ok = await updateUserPlanAsync(userId, body.planId, actor);
     sendJSON(res, ok ? 200 : 404, { success: ok });
     return true;
   }
@@ -236,7 +236,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, r.success ? 200 : 400, r);
       return true;
     }
-    const result = boostUserQuota(userId, boostType, body.amount, actor);
+    const result = await boostUserQuotaAsync(userId, boostType, body.amount, actor);
     sendJSON(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -259,7 +259,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, r.success ? 200 : 400, r);
       return true;
     }
-    const result = setUserFeatureOverrides(userId, normalizedOverrides, actor);
+    const result = await setUserFeatureOverridesAsync(userId, normalizedOverrides, actor);
     sendJSON(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -275,7 +275,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, 200, { success: true, unbindCount: r.unbindCount });
       return true;
     }
-    const result = resetAllUserDevices(userId, actor);
+    const result = await resetAllUserDevicesAsync(userId, actor);
     sendJSON(res, 200, { success: true, unbindCount: result.unbindCount });
     return true;
   }
@@ -295,7 +295,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
     const deviceId = deviceRevokeMatch[1];
-    const ok = revokeCommercialDevice(deviceId, adminGate.actor);
+    const ok = await revokeCommercialDeviceAsync(deviceId, adminGate.actor);
     sendJSON(res, ok ? 200 : 404, { success: ok });
     return true;
   }
@@ -337,7 +337,7 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
     const parsed = validateStrictBody(AdminPublishVersionSchema, rawBody, res);
     if (!parsed.ok) return true;
     try {
-      const version = publishSoftwareVersion(parsed.data, adminGate.actor);
+      const version = await publishSoftwareVersionAsync(parsed.data, adminGate.actor);
       sendJSON(res, 201, { success: true, data: version });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });

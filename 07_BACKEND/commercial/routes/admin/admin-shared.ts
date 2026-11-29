@@ -9,7 +9,7 @@ import { getDatabase } from '../../../../06_DATABASE/connection.js';
 import { isPostgresConfigured } from '../../../../06_DATABASE/central-repository.js';
 import { getPrismaClient } from '../../../../06_DATABASE/prisma-client.js';
 import { getCentralUserByIdAsync, getCentralUserByEmailAsync } from '../../../../05_AUTH/central-auth-service.js';
-import { getUserById, getUserByEmail } from '../../commercial-auth-service.js';
+import { getUserByIdAsync, getUserByEmailAsync } from '../../commercial-auth-service.js';
 import { createLogger } from '../../../utils/logger.js';
 
 const log = createLogger('admin-shared');
@@ -98,27 +98,29 @@ export async function recordOwnerActionAudit(params: {
   const now = new Date().toISOString();
   const detailsStr = JSON.stringify(params.details);
 
-  if (prisma && typeof prisma.commercial_audit_logs?.create === 'function') {
-    try {
-      await prisma.commercial_audit_logs.create({
-        data: {
-          id: crypto.randomUUID(),
-          actor_id: 'OWNER',
-          actor_name: 'OWNER',
-          actor_role: 'OWNER',
-          action: params.action,
-          target_type: params.targetType,
-          target_id: params.targetId,
-          details: detailsStr,
-          ip_address: params.ip,
-          result: 'SUCCESS',
-          created_at: now,
-        },
-      });
-      return;
-    } catch (err: unknown) {
-      log.warn('[OwnerService] Postgres audit log write failed (warn-only):', err instanceof Error ? err.message : String(err));
+  if (isPostgresConfigured()) {
+    if (prisma && typeof prisma.commercial_audit_logs?.create === 'function') {
+      try {
+        await prisma.commercial_audit_logs.create({
+          data: {
+            id: crypto.randomUUID(),
+            actor_id: 'OWNER',
+            actor_name: 'OWNER',
+            actor_role: 'OWNER',
+            action: params.action,
+            target_type: params.targetType,
+            target_id: params.targetId,
+            details: detailsStr,
+            ip_address: params.ip,
+            result: 'SUCCESS',
+            created_at: now,
+          },
+        });
+      } catch (err: unknown) {
+        log.warn('[OwnerService] Postgres audit log write failed (warn-only):', err instanceof Error ? err.message : String(err));
+      }
     }
+    return;
   }
 
   try {
@@ -170,8 +172,12 @@ export async function resolveTargetUser(rawIdOrEmail: string): Promise<AdminReso
     });
   }
 
+  if (isPostgresConfigured()) {
+    return null;
+  }
+
   try {
-    const comm = getUserById(clean) || getUserByEmail(clean);
+    const comm = (await getUserByIdAsync(clean)) || (await getUserByEmailAsync(clean));
     if (comm) return comm as AdminResolvedUser;
   } catch (err) {
     log.debug('SQLite commercial user lookup failed in admin resolver', {

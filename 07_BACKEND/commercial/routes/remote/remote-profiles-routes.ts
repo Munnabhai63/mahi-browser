@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { saveIdempotentResponse } from '../../../services/remote-api-service.js';
+import { saveIdempotentResponseAsync as saveIdempotentResponse } from '../../../services/remote-api-service.js';
 import { isPostgresConfigured, getCentralRepository } from '../../../../06_DATABASE/central-repository.js';
-import { getUserDevices } from '../../commercial-device-service.js';
+import { getUserDevicesAsync as getUserDevices } from '../../commercial-device-service.js';
 import {
   getProfiles,
   createProfile,
@@ -10,16 +10,16 @@ import {
   deleteProfile,
 } from '../../../../02_BROWSER/services/profile-service.js';
 import {
-  createTeamWorkspace,
-  listUserTeamWorkspaces,
-  getWorkspaceMembers,
+  createTeamWorkspaceAsync as createTeamWorkspace,
+  listUserTeamWorkspacesAsync as listUserTeamWorkspaces,
+  getWorkspaceMembersAsync as getWorkspaceMembers,
   inviteWorkspaceMember,
-  updateMemberRole,
-  removeWorkspaceMember,
-  shareProfileToWorkspace,
-  listWorkspaceProfiles,
+  updateMemberRoleAsync as updateMemberRole,
+  removeWorkspaceMemberAsync as removeWorkspaceMember,
+  shareProfileToWorkspaceAsync as shareProfileToWorkspace,
+  listWorkspaceProfilesAsync as listWorkspaceProfiles,
 } from '../../../services/team-workspace-service.js';
-import { canCreateProfile } from '../../commercial-entitlement-service.js';
+import { canCreateProfileAsync as canCreateProfile } from '../../commercial-entitlement-service.js';
 import type { CreateRemoteApiKeyDTO } from '../../../../10_CONFIG/shared/types/remote-api.js';
 import type { ProfileFilterOptions } from '../../../../10_CONFIG/shared/types/profile.js';
 import type { TeamRole } from '../../../../10_CONFIG/shared/types/workspace.js';
@@ -69,7 +69,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       sendRemoteJSON(req, res, 200, { success: true, data: keys }, requestId, rateLimit);
       return true;
     }
-    const keys = remoteService.listApiKeys(auth.userId, workspaceId);
+    const keys = await remoteService.listApiKeysAsync(auth.userId, workspaceId);
     sendRemoteJSON(req, res, 200, { success: true, data: keys }, requestId, rateLimit);
     return true;
   }
@@ -129,12 +129,12 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
         },
       };
       if (idempotencyKey) {
-        saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
+        await saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
       }
       sendRemoteJSON(req, res, 201, responsePayload, requestId, rateLimit);
       return true;
     }
-    const created = remoteService.createApiKey(auth.userId, dto);
+    const created = await remoteService.createApiKeyAsync(auth.userId, dto);
     const responsePayload = {
       success: true,
       data: {
@@ -144,7 +144,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       },
     };
     if (idempotencyKey) {
-      saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
+      await saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
     }
     sendRemoteJSON(req, res, 201, responsePayload, requestId, rateLimit);
     return true;
@@ -163,7 +163,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       sendRemoteJSON(req, res, 200, { success: true, data: { revoked: true, keyId } }, requestId, rateLimit);
       return true;
     }
-    const success = remoteService.revokeApiKey(keyId, auth.userId);
+    const success = await remoteService.revokeApiKeyAsync(keyId, auth.userId);
     if (!success) {
       sendRemoteJSON(req, res, 404, { success: false, error: { code: 'NOT_FOUND', message: 'API key not found' } }, requestId, rateLimit);
       return true;
@@ -175,7 +175,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   const keyRotateMatch = route.match(/^api-keys\/([a-zA-Z0-9_-]+)\/rotate$/);
   if (keyRotateMatch && method === 'POST') {
     const keyId = keyRotateMatch[1];
-    const rotated = remoteService.rotateApiKey(keyId, auth.userId);
+    const rotated = await remoteService.rotateApiKeyAsync(keyId, auth.userId);
     sendRemoteJSON(
       req,
       res,
@@ -196,7 +196,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   const keyAuditMatch = route.match(/^api-keys\/([a-zA-Z0-9_-]+)\/audits$/);
   if (keyAuditMatch && method === 'GET') {
     const keyId = keyAuditMatch[1];
-    const audits = remoteService.getAuditLogs(keyId, auth.userId);
+    const audits = await remoteService.getAuditLogsAsync(keyId, auth.userId);
     sendRemoteJSON(req, res, 200, { success: true, data: audits }, requestId, rateLimit);
     return true;
   }
@@ -205,7 +205,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   // 2. REMOTE PROFILES (/api/v1/remote/profiles)
   // ========================================================================
   if (route === 'profiles' && method === 'GET') {
-    if (!requireAccess('profiles:read')) return true;
+    if (!(await requireAccess('profiles:read'))) return true;
 
     const page = parseInt(parsedUrl.searchParams.get('page') || '1', 10);
     const limit = Math.min(parseInt(parsedUrl.searchParams.get('limit') || '20', 10), 100);
@@ -251,9 +251,9 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   }
 
   if (route === 'profiles' && method === 'POST') {
-    if (!requireAccess('profiles:write')) return true;
+    if (!(await requireAccess('profiles:write'))) return true;
 
-    const limitCheck = canCreateProfile(auth.userId);
+    const limitCheck = await canCreateProfile(auth.userId);
     if (!limitCheck.allowed) {
       sendRemoteJSON(
         req,
@@ -294,10 +294,12 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       tags: body.tags || [],
     });
 
-    webhookService.dispatchEvent('profile.created', { profileId: created.id, name: created.name }, {
-      userId: auth.userId,
-      actor: { userId: auth.userId, email: auth.email },
-    });
+    await webhookService
+      .dispatchEvent('profile.created', { profileId: created.id, name: created.name }, {
+        userId: auth.userId,
+        actor: { userId: auth.userId, email: auth.email },
+      })
+      .catch(() => undefined);
 
     const responsePayload = {
       success: true,
@@ -311,7 +313,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
     };
 
     if (idempotencyKey) {
-      saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
+      await saveIdempotentResponse(idempotencyKey, auth.userId, route, 201, responsePayload);
     }
 
     sendRemoteJSON(req, res, 201, responsePayload, requestId, rateLimit);
@@ -320,7 +322,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
 
   const profileIdMatch = route.match(/^profiles\/([a-zA-Z0-9_-]+)$/);
   if (profileIdMatch && method === 'GET') {
-    if (!requireAccess('profiles:read')) return true;
+    if (!(await requireAccess('profiles:read'))) return true;
 
     const profile = getProfileById(profileIdMatch[1], auth.userId);
     if (!profile || profile.ownerId !== auth.userId) {
@@ -354,7 +356,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   }
 
   if (profileIdMatch && method === 'PUT') {
-    if (!requireAccess('profiles:write')) return true;
+    if (!(await requireAccess('profiles:write'))) return true;
 
     const profile = getProfileById(profileIdMatch[1], auth.userId);
     if (!profile || profile.ownerId !== auth.userId) {
@@ -369,17 +371,19 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       folder: body.folder,
     }, auth.userId);
 
-    webhookService.dispatchEvent('profile.updated', { profileId: profile.id, name: updated.name }, {
-      userId: auth.userId,
-      actor: { userId: auth.userId, email: auth.email },
-    });
+    await webhookService
+      .dispatchEvent('profile.updated', { profileId: profile.id, name: updated.name }, {
+        userId: auth.userId,
+        actor: { userId: auth.userId, email: auth.email },
+      })
+      .catch(() => undefined);
 
     sendRemoteJSON(req, res, 200, { success: true, data: updated }, requestId, rateLimit);
     return true;
   }
 
   if (profileIdMatch && method === 'DELETE') {
-    if (!requireAccess('profiles:delete')) return true;
+    if (!(await requireAccess('profiles:delete'))) return true;
 
     const profile = getProfileById(profileIdMatch[1], auth.userId);
     if (!profile || profile.ownerId !== auth.userId) {
@@ -389,10 +393,12 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
 
     deleteProfile(profile.id, auth.userId);
 
-    webhookService.dispatchEvent('profile.deleted', { profileId: profile.id }, {
-      userId: auth.userId,
-      actor: { userId: auth.userId, email: auth.email },
-    });
+    await webhookService
+      .dispatchEvent('profile.deleted', { profileId: profile.id }, {
+        userId: auth.userId,
+        actor: { userId: auth.userId, email: auth.email },
+      })
+      .catch(() => undefined);
 
     sendRemoteJSON(req, res, 200, { success: true, data: { deleted: true, profileId: profile.id } }, requestId, rateLimit);
     return true;
@@ -400,7 +406,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
 
   const profileLaunchMatch = route.match(/^profiles\/([a-zA-Z0-9_-]+)\/launch$/);
   if (profileLaunchMatch && method === 'POST') {
-    if (!requireAccess('profiles:run')) return true;
+    if (!(await requireAccess('profiles:run'))) return true;
 
     const profileId = profileLaunchMatch[1];
     const profile = getProfileById(profileId, auth.userId);
@@ -409,7 +415,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       return true;
     }
 
-    const devices = getUserDevices(auth.userId).filter((d) => d.status === 'ACTIVE');
+    const devices = (await getUserDevices(auth.userId)).filter((d) => d.status === 'ACTIVE');
     if (devices.length === 0) {
       sendRemoteJSON(
         req,
@@ -461,16 +467,16 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   // 3. REMOTE WORKSPACES (/api/v1/remote/workspaces)
   // ========================================================================
   if (route === 'workspaces' && method === 'GET') {
-    if (!requireAccess('workspace:read')) return true;
+    if (!(await requireAccess('workspace:read'))) return true;
 
-    const workspaces = listUserTeamWorkspaces(auth.userId);
+    const workspaces = await listUserTeamWorkspaces(auth.userId);
     sendRemoteJSON(req, res, 200, { success: true, data: workspaces }, requestId, rateLimit);
     return true;
   }
 
   if (route === 'workspaces' && method === 'POST') {
-    if (!requireAccess('workspace:manage')) return true;
-    if (!requireFeature('workspace.team')) return true;
+    if (!(await requireAccess('workspace:manage'))) return true;
+    if (!(await requireFeature('workspace.team'))) return true;
 
     const body = await parseBody<{ name: string; description?: string }>(req);
     if (!body.name) {
@@ -478,7 +484,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       return true;
     }
 
-    const created = createTeamWorkspace(auth.userId, {
+    const created = await createTeamWorkspace(auth.userId, {
       name: body.name,
       description: body.description,
     });
@@ -490,9 +496,9 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   const wsMembersMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/members$/);
   if (wsMembersMatch && method === 'GET') {
     const wsId = wsMembersMatch[1];
-    if (!requireAccess('workspace:read', 'WORKSPACE_VIEW', wsId)) return true;
+    if (!(await requireAccess('workspace:read', 'WORKSPACE_VIEW', wsId))) return true;
 
-    const members = getWorkspaceMembers(auth.userId, wsId);
+    const members = await getWorkspaceMembers(auth.userId, wsId);
     sendRemoteJSON(req, res, 200, { success: true, data: members }, requestId, rateLimit);
     return true;
   }
@@ -500,7 +506,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   const wsInviteMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/members\/invite$/);
   if (wsInviteMatch && method === 'POST') {
     const wsId = wsInviteMatch[1];
-    if (!requireAccess('workspace:manage', 'MEMBER_INVITE', wsId)) return true;
+    if (!(await requireAccess('workspace:manage', 'MEMBER_INVITE', wsId))) return true;
 
     const body = await parseBody<{ email: string; role?: TeamRole }>(req);
     if (!body.email) {
@@ -515,10 +521,12 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       body.role || 'MEMBER'
     );
 
-    webhookService.dispatchEvent('workspace.member.invited', { workspaceId: wsId, email: body.email }, {
-      userId: auth.userId,
-      workspaceId: wsId,
-    });
+    await webhookService
+      .dispatchEvent('workspace.member.invited', { workspaceId: wsId, email: body.email }, {
+        userId: auth.userId,
+        workspaceId: wsId,
+      })
+      .catch(() => undefined);
 
     sendRemoteJSON(req, res, 201, { success: true, data: invitation }, requestId, rateLimit);
     return true;
@@ -528,10 +536,10 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   if (wsMemberRoleMatch && method === 'PUT') {
     const wsId = wsMemberRoleMatch[1];
     const targetUserId = wsMemberRoleMatch[2];
-    if (!requireAccess('workspace:manage', 'MEMBER_ROLE_CHANGE', wsId)) return true;
+    if (!(await requireAccess('workspace:manage', 'MEMBER_ROLE_CHANGE', wsId))) return true;
 
     const body = await parseBody<{ role: TeamRole }>(req);
-    const updated = updateMemberRole(auth.userId, wsId, targetUserId, body.role);
+    const updated = await updateMemberRole(auth.userId, wsId, targetUserId, body.role);
     sendRemoteJSON(req, res, 200, { success: true, data: updated }, requestId, rateLimit);
     return true;
   }
@@ -540,13 +548,15 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   if (wsMemberRemoveMatch && method === 'DELETE') {
     const wsId = wsMemberRemoveMatch[1];
     const targetUserId = wsMemberRemoveMatch[2];
-    if (!requireAccess('workspace:manage', 'MEMBER_REMOVE', wsId)) return true;
+    if (!(await requireAccess('workspace:manage', 'MEMBER_REMOVE', wsId))) return true;
 
-    const removed = removeWorkspaceMember(auth.userId, wsId, targetUserId);
-    webhookService.dispatchEvent('workspace.member.removed', { workspaceId: wsId, targetUserId }, {
-      userId: auth.userId,
-      workspaceId: wsId,
-    });
+    const removed = await removeWorkspaceMember(auth.userId, wsId, targetUserId);
+    await webhookService
+      .dispatchEvent('workspace.member.removed', { workspaceId: wsId, targetUserId }, {
+        userId: auth.userId,
+        workspaceId: wsId,
+      })
+      .catch(() => undefined);
     sendRemoteJSON(req, res, 200, { success: true, data: { removed, targetUserId } }, requestId, rateLimit);
     return true;
   }
@@ -554,9 +564,9 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   const wsProfilesMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/profiles$/);
   if (wsProfilesMatch && method === 'GET') {
     const wsId = wsProfilesMatch[1];
-    if (!requireAccess('workspace:read', 'WORKSPACE_VIEW', wsId)) return true;
+    if (!(await requireAccess('workspace:read', 'WORKSPACE_VIEW', wsId))) return true;
 
-    const sharedProfiles = listWorkspaceProfiles(auth.userId, wsId);
+    const sharedProfiles = await listWorkspaceProfiles(auth.userId, wsId);
     sendRemoteJSON(req, res, 200, { success: true, data: sharedProfiles }, requestId, rateLimit);
     return true;
   }
@@ -564,7 +574,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
   const wsShareMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/profiles\/share$/);
   if (wsShareMatch && method === 'POST') {
     const wsId = wsShareMatch[1];
-    if (!requireAccess('workspace:manage', 'PROFILE_SHARE', wsId)) return true;
+    if (!(await requireAccess('workspace:manage', 'PROFILE_SHARE', wsId))) return true;
 
     const body = await parseBody<{
       profileId?: string;
@@ -572,7 +582,7 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       permissionLevel?: 'VIEW' | 'RUN' | 'EDIT' | 'ADMIN';
       encryptedKeyEnvelope: string;
     }>(req);
-    const shareRecord = shareProfileToWorkspace(auth.userId, wsId, {
+    const shareRecord = await shareProfileToWorkspace(auth.userId, wsId, {
       cloudProfileId: body.profileId || body.cloudProfileId || '',
       permissionLevel: body.permissionLevel || 'RUN',
       encryptedKeyEnvelope: body.encryptedKeyEnvelope,

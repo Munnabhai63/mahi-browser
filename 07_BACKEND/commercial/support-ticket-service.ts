@@ -14,9 +14,9 @@
 
 import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
-import { getPrismaClient, isPostgresConfigured } from '../../06_DATABASE/prisma-client.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import { getEmailProvider } from '../../05_AUTH/email-service.js';
-import { logCommercialAudit } from './commercial-audit-service.js';
+import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 import { APP_VERSION } from '../../10_CONFIG/shared/version.js';
 import { websiteUrl } from '../../10_CONFIG/shared/site-config.js';
 import { createLogger } from '../utils/logger.js';
@@ -228,7 +228,8 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
   }
 
   const classification = classifySupportQuery(message);
-  const db = getDatabase();
+  const pg = resolvePgClient(['support_tickets'], 'support-ticket-service');
+  const db = pg ? null : getDatabase();
   const id = `tick_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   const ticketNumber = `ESC-2026-${crypto.randomInt(1000, 9999)}`;
@@ -242,28 +243,50 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
   if (classification.isPaymentRelated) {
     finalReply = `Your payment-related query has been forwarded to our support team. We will review it shortly. Reference Ticket: #${ticketNumber}.`;
 
-    // 1. Persist escalated support ticket in SQLite
-    try {
-      db.prepare(`
-        INSERT INTO support_tickets (
-          id, ticket_number, category, user_email, user_name, message, reply,
-          source, status, is_escalated, escalation_reason, email_sent, admin_notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', 1, 'Payment / Billing Query Auto-Escalation', ?, NULL, ?, ?)
-      `).run(
-        id,
-        ticketNumber,
-        classification.category,
-        userEmail || null,
-        userName || null,
-        message,
-        finalReply,
-        source,
-        0, // initially 0, updated after dispatch
-        now,
-        now
-      );
-    } catch (err) {
-      log.error('[SupportService] Failed to insert support ticket:', err);
+    // 1. Persist escalated support ticket in authoritative storage (PG first, SQLite local/test fallback)
+    if (pg) {
+      await pg.support_tickets.create({
+        data: {
+          id,
+          ticket_number: ticketNumber,
+          category: classification.category,
+          user_email: userEmail || null,
+          user_name: userName || null,
+          message,
+          reply: finalReply,
+          source,
+          status: 'OPEN',
+          is_escalated: 1,
+          escalation_reason: 'Payment / Billing Query Auto-Escalation',
+          email_sent: 0,
+          admin_notes: null,
+          created_at: now,
+          updated_at: now,
+        },
+      });
+    } else if (db) {
+      try {
+        db.prepare(`
+          INSERT INTO support_tickets (
+            id, ticket_number, category, user_email, user_name, message, reply,
+            source, status, is_escalated, escalation_reason, email_sent, admin_notes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', 1, 'Payment / Billing Query Auto-Escalation', ?, NULL, ?, ?)
+        `).run(
+          id,
+          ticketNumber,
+          classification.category,
+          userEmail || null,
+          userName || null,
+          message,
+          finalReply,
+          source,
+          0,
+          now,
+          now
+        );
+      } catch (err) {
+        log.error('[SupportService] Failed to insert support ticket:', err);
+      }
     }
 
     // 2. Dispatch email notification to support team
@@ -281,7 +304,15 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
       });
 
       if (emailSent) {
-        db.prepare('UPDATE support_tickets SET email_sent = 1, updated_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+        const updatedAt = new Date().toISOString();
+        if (pg) {
+          await pg.support_tickets.update({
+            where: { id },
+            data: { email_sent: 1, updated_at: updatedAt },
+          });
+        } else if (db) {
+          db.prepare('UPDATE support_tickets SET email_sent = 1, updated_at = ? WHERE id = ?').run(updatedAt, id);
+        }
       }
     } catch (err) {
       log.error('[SupportService] Failed to dispatch escalation email:', err);
@@ -289,7 +320,7 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
 
     // 3. Log audit event safely
     try {
-      logCommercialAudit({
+      await logCommercialAuditAsync({
         actorId: userEmail || 'visitor',
         actorName: userName || 'Anonymous Visitor',
         actorRole: 'USER',
@@ -324,63 +355,53 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
     finalReply = `Thank you for letting us know! Your report has been logged for our team (Ticket #${ticketNumber}). We will follow up shortly.`;
   }
 
-  if (isPostgresConfigured()) {
+  if (pg) {
+    await pg.support_tickets.create({
+      data: {
+        id,
+        ticket_number: ticketNumber,
+        category: classification.category,
+        user_email: userEmail || null,
+        user_name: userName || null,
+        message,
+        reply: finalReply,
+        source,
+        status: nonEscalatedStatus,
+        is_escalated: 0,
+        escalation_reason: isDesktopBugReport ? 'In-App Desktop Feedback / Issue Report' : null,
+        email_sent: 0,
+        admin_notes: null,
+        created_at: now,
+        updated_at: now,
+      },
+    });
+  } else if (db) {
     try {
-      const prisma = getPrismaClient();
-      if (prisma?.support_tickets?.create) {
-        await prisma.support_tickets.create({
-          data: {
-            id,
-            ticket_number: ticketNumber,
-            category: classification.category,
-            user_email: userEmail || null,
-            user_name: userName || null,
-            message,
-            reply: finalReply,
-            source,
-            status: nonEscalatedStatus,
-            is_escalated: 0,
-            escalation_reason: isDesktopBugReport ? 'In-App Desktop Feedback / Issue Report' : null,
-            email_sent: 0,
-            admin_notes: null,
-            created_at: now,
-            updated_at: now,
-          },
-        });
-      }
-    } catch (pgErr) {
-      log.warn('Failed saving support ticket history row to PostgreSQL', {
+      db.prepare(`
+        INSERT INTO support_tickets (
+          id, ticket_number, category, user_email, user_name, message, reply,
+          source, status, is_escalated, escalation_reason, email_sent, admin_notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, NULL, ?, ?)
+      `).run(
+        id,
         ticketNumber,
-        err: pgErr instanceof Error ? pgErr.message : String(pgErr),
+        classification.category,
+        userEmail || null,
+        userName || null,
+        message,
+        finalReply,
+        source,
+        nonEscalatedStatus,
+        isDesktopBugReport ? 'In-App Desktop Feedback / Issue Report' : null,
+        now,
+        now
+      );
+    } catch (err) {
+      log.warn('Failed saving support ticket history row to SQLite', {
+        ticketNumber,
+        err: err instanceof Error ? err.message : String(err),
       });
     }
-  }
-
-  try {
-    db.prepare(`
-      INSERT INTO support_tickets (
-        id, ticket_number, category, user_email, user_name, message, reply,
-        source, status, is_escalated, escalation_reason, email_sent, admin_notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, NULL, ?, ?)
-    `).run(
-      id,
-      ticketNumber,
-      classification.category,
-      userEmail || null,
-      userName || null,
-      message,
-      finalReply,
-      source,
-      nonEscalatedStatus,
-      isDesktopBugReport ? 'In-App Desktop Feedback / Issue Report' : null,
-      now,
-      now
-    );
-  } catch (err) {
-    log.warn('Failed saving support ticket history row to SQLite', {
-      ticketNumber,
-      err: err instanceof Error ? err.message : String(err),
-    });
   }
 
   return {
@@ -396,6 +417,31 @@ export async function handleSupportChatMessage(dto: SupportChatRequest): Promise
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. ADMIN TICKET RETRIEVAL & MANAGEMENT
 // ─────────────────────────────────────────────────────────────────────────────
+
+function mapPgSupportTicketRow(r: {
+  id: string;
+  ticket_number: string;
+  category: string;
+  user_email: string | null;
+  user_name: string | null;
+  message: string;
+  reply: string | null;
+  source: string | null;
+  status: string | null;
+  is_escalated: number;
+  escalation_reason: string | null;
+  email_sent: number;
+  admin_notes: string | null;
+  created_at: string;
+  updated_at: string;
+}): SupportTicket {
+  return mapSupportTicketRow({
+    ...r,
+    source: r.source || 'landing_ai_chat',
+    category: r.category as SupportTicket['category'],
+    status: (r.status || 'OPEN') as SupportTicket['status'],
+  });
+}
 
 export function getSupportTickets(filter?: { status?: string; category?: string; escalatedOnly?: boolean }): SupportTicket[] {
   const db = getDatabase();
@@ -418,6 +464,24 @@ export function getSupportTickets(filter?: { status?: string; category?: string;
 
   const rows = db.prepare(query).all<SqliteSupportTicketRow>(...params);
   return rows.map(mapSupportTicketRow);
+}
+
+export async function getSupportTicketsAsync(filter?: { status?: string; category?: string; escalatedOnly?: boolean }): Promise<SupportTicket[]> {
+  const pg = resolvePgClient(['support_tickets'], 'getSupportTicketsAsync');
+  if (!pg) {
+    return getSupportTickets(filter);
+  }
+  const where: Record<string, unknown> = {};
+  if (filter?.status) where.status = filter.status;
+  if (filter?.category) where.category = filter.category;
+  if (filter?.escalatedOnly) where.is_escalated = 1;
+
+  const rows = await pg.support_tickets.findMany({
+    where,
+    orderBy: { created_at: 'desc' },
+    take: 100,
+  });
+  return rows.map(mapPgSupportTicketRow);
 }
 
 export function updateSupportTicketStatus(
@@ -458,6 +522,53 @@ export function updateSupportTicketStatus(
   return {
     success: true,
     data: mapSupportTicketRow(updated),
+  };
+}
+
+export async function updateSupportTicketStatusAsync(
+  id: string,
+  status: SupportTicket['status'],
+  adminNotes?: string,
+  actorName: string = 'Admin'
+): Promise<{ success: boolean; data?: SupportTicket; error?: string }> {
+  const pg = resolvePgClient(['support_tickets'], 'updateSupportTicketStatusAsync');
+  if (!pg) {
+    return updateSupportTicketStatus(id, status, adminNotes, actorName);
+  }
+
+  const existing = await pg.support_tickets.findUnique({ where: { id } });
+  if (!existing) {
+    return { success: false, error: 'Support ticket not found.' };
+  }
+
+  const now = new Date().toISOString();
+  const updated = await pg.support_tickets.update({
+    where: { id },
+    data: {
+      status,
+      ...(adminNotes !== undefined ? { admin_notes: adminNotes || null } : {}),
+      updated_at: now,
+    },
+  });
+
+  try {
+    await logCommercialAuditAsync({
+      actorId: 'admin',
+      actorName,
+      actorRole: 'ADMIN',
+      action: 'SUPPORT_TICKET_UPDATED',
+      targetType: 'SUPPORT_TICKET',
+      targetId: id,
+      details: JSON.stringify({ oldStatus: existing.status, newStatus: status, adminNotes }),
+      result: 'SUCCESS',
+    });
+  } catch (auditErr) {
+    log.warn('[SupportService] Audit logging warning:', auditErr);
+  }
+
+  return {
+    success: true,
+    data: mapPgSupportTicketRow(updated),
   };
 }
 
@@ -507,6 +618,55 @@ export function replySupportTicket(
   };
 }
 
+export async function replySupportTicketAsync(
+  id: string,
+  replyText: string,
+  status: SupportTicket['status'] = 'RESOLVED',
+  adminNotes?: string,
+  actorName: string = 'Admin'
+): Promise<{ success: boolean; data?: SupportTicket; error?: string }> {
+  const pg = resolvePgClient(['support_tickets'], 'replySupportTicketAsync');
+  if (!pg) {
+    return replySupportTicket(id, replyText, status, adminNotes, actorName);
+  }
+
+  const existing = await pg.support_tickets.findUnique({ where: { id } });
+  if (!existing) {
+    return { success: false, error: 'Support ticket not found.' };
+  }
+
+  const now = new Date().toISOString();
+  const updated = await pg.support_tickets.update({
+    where: { id },
+    data: {
+      reply: replyText,
+      status,
+      ...(adminNotes !== undefined ? { admin_notes: adminNotes || null } : {}),
+      updated_at: now,
+    },
+  });
+
+  try {
+    await logCommercialAuditAsync({
+      actorId: 'admin',
+      actorName,
+      actorRole: 'ADMIN',
+      action: 'SUPPORT_TICKET_REPLIED',
+      targetType: 'SUPPORT_TICKET',
+      targetId: id,
+      details: JSON.stringify({ ticketNumber: existing.ticket_number, status, replyPreview: replyText.substring(0, 80) }),
+      result: 'SUCCESS',
+    });
+  } catch (auditErr) {
+    log.warn('[SupportService] Audit logging warning:', auditErr);
+  }
+
+  return {
+    success: true,
+    data: mapPgSupportTicketRow(updated),
+  };
+}
+
 export function getSupportTicketMetrics(): {
   total: number;
   open: number;
@@ -526,5 +686,26 @@ export function getSupportTicketMetrics(): {
   } catch {
     return { total: 0, open: 0, inProgress: 0, resolved: 0, escalated: 0 };
   }
+}
+
+export async function getSupportTicketMetricsAsync(): Promise<{
+  total: number;
+  open: number;
+  inProgress: number;
+  resolved: number;
+  escalated: number;
+}> {
+  const pg = resolvePgClient(['support_tickets'], 'getSupportTicketMetricsAsync');
+  if (!pg) {
+    return getSupportTicketMetrics();
+  }
+  const [total, open, inProgress, resolved, escalated] = await Promise.all([
+    pg.support_tickets.count(),
+    pg.support_tickets.count({ where: { status: 'OPEN' } }),
+    pg.support_tickets.count({ where: { status: 'IN_PROGRESS' } }),
+    pg.support_tickets.count({ where: { status: { in: ['RESOLVED', 'CLOSED'] } } }),
+    pg.support_tickets.count({ where: { is_escalated: 1, status: { not: 'CLOSED' } } }),
+  ]);
+  return { total, open, inProgress, resolved, escalated };
 }
 

@@ -14,8 +14,10 @@
 
 import crypto from 'node:crypto';
 import { getDatabase, type SqliteWrapper } from '../../06_DATABASE/connection.js';
-import { getPrismaClient } from '../../06_DATABASE/prisma-client.js';
-import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
+import {
+  isStrictProductionPostgres,
+  resolvePgClient,
+} from '../../06_DATABASE/prisma-client.js';
 import type {
   CanonicalPlanId,
   PlanPrice,
@@ -36,18 +38,21 @@ import {
   INITIAL_ANNUAL_DISCOUNT_PERCENT,
   formatPaiseToDisplay,
 } from './canonical-plan-catalog.js';
-import { logCommercialAudit } from './commercial-audit-service.js';
+import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 import {
   getAdminSyncedPlans,
+  getPgPlanRowsSnapshot,
   LANDING_PAID_PLAN_IDS,
   persistPlanPricingUpdatesAsync,
   refreshDynamicPricingCacheFromDb,
+  setPgPublishedPricingOverrides,
   syncCommercialPlansWithPostgresAsync,
   type AdminSyncedPlan,
 } from './commercial-plan-service.js';
 import { createLogger } from '../utils/logger.js';
 
 const PG_PRICING_VERSIONS_STATE_KEY = 'commercial:pricing_versions';
+const pgPricingVersionsCache: PricingVersion[] = [];
 
 const log = createLogger('pricing-admin-service');
 
@@ -284,11 +289,91 @@ export function initializePricingTables(): void {
 
 // ─── Active Pricing Authority ──────────────────────────────────────────────────
 
+function buildDefaultPricingVersionV1(planRowsSnapshot?: Array<{ id: string; price_annual: number; price_monthly: number; limits_json: string | null }>): PricingVersion {
+  const rowById = new Map<string, { id: string; price_annual: number; price_monthly: number; limits_json: string | null }>();
+  if (planRowsSnapshot) {
+    for (const r of planRowsSnapshot) rowById.set(r.id, r);
+  }
+  const prices = INITIAL_PLAN_PRICES.map((p) => {
+    const usdSeed = INITIAL_PLAN_PRICES_USD[p.planId];
+    const dbRow = rowById.get(p.planId === 'free' ? 'plan_free' : p.planId);
+    let metaUsdCents: number | undefined;
+    let metaMonthlyCents: number | undefined;
+    let metaMonthlyPaise: number | undefined;
+    let metaAnnualPaise: number | undefined;
+
+    if (dbRow?.limits_json) {
+      try {
+        const parsedMeta = (JSON.parse(dbRow.limits_json) as { _pricing?: Record<string, unknown> })?._pricing;
+        if (parsedMeta) {
+          if (typeof parsedMeta.annualPriceCents === 'number') metaUsdCents = Math.round(parsedMeta.annualPriceCents);
+          else if (typeof parsedMeta.priceUsd === 'number') metaUsdCents = Math.round(parsedMeta.priceUsd * 100);
+          if (typeof parsedMeta.monthlyPriceCents === 'number') metaMonthlyCents = Math.round(parsedMeta.monthlyPriceCents);
+          if (typeof parsedMeta.monthlyPricePaise === 'number') metaMonthlyPaise = Math.round(parsedMeta.monthlyPricePaise);
+          if (typeof parsedMeta.annualPricePaise === 'number') metaAnnualPaise = Math.round(parsedMeta.annualPricePaise);
+        }
+      } catch {
+        // Ignore malformed JSON
+      }
+    }
+
+    const annualPaise =
+      dbRow && Number(dbRow.price_annual || 0) > 0
+        ? Math.round(Number(dbRow.price_annual) * 100)
+        : (metaAnnualPaise ?? p.annualPricePaise);
+    const monthlyPaise =
+      dbRow && Number(dbRow.price_monthly || 0) > 0
+        ? Math.round(Number(dbRow.price_monthly) * 100)
+        : (metaMonthlyPaise ?? p.monthlyPricePaise);
+    const usdCents = metaUsdCents ?? usdSeed?.annualCents ?? 0;
+    const monthlyCents = metaMonthlyCents ?? usdSeed?.monthlyCents ?? 0;
+
+    return {
+      ...p,
+      monthlyPricePaise: monthlyPaise,
+      annualPricePaise: annualPaise,
+      monthlyPriceCents: monthlyCents,
+      annualPriceCents: usdCents,
+      usdPriceCents: usdCents,
+    };
+  });
+
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    status: 'PUBLISHED',
+    prices,
+    annualDiscountPercent: INITIAL_ANNUAL_DISCOUNT_PERCENT,
+    existingSubscriberPolicy: 'GRANDFATHER',
+    publishedAt: now,
+    publishedBy: 'SYSTEM',
+    effectiveAt: now,
+    createdAt: now,
+    providerSyncStatus: { simulation: 'SYNCED' },
+  };
+}
+
+function getOrSeedPgPricingVersionsMemory(): PricingVersion[] {
+  if (pgPricingVersionsCache.length === 0) {
+    pgPricingVersionsCache.push(buildDefaultPricingVersionV1(getPgPlanRowsSnapshot()));
+  }
+  return pgPricingVersionsCache;
+}
+
 /**
  * Returns the currently active (PUBLISHED) pricing version.
  * There is exactly ONE active pricing version at any time.
  */
 export function getActivePricingVersion(): PricingVersion | null {
+  if (resolvePgClient(['system_runtime_state'], 'PricingAdminService')) {
+    const versions = getOrSeedPgPricingVersionsMemory();
+    return (
+      [...versions]
+        .filter((v) => v.status === 'PUBLISHED')
+        .sort((a, b) => b.version - a.version)[0] || null
+    );
+  }
+
   const db = getDatabase();
   let row: SqlitePricingVersionRow | undefined;
   try {
@@ -317,6 +402,9 @@ export function getActivePricingVersion(): PricingVersion | null {
  * Returns a specific pricing version by number.
  */
 export function getPricingVersion(version: number): PricingVersion | null {
+  if (resolvePgClient(['system_runtime_state'], 'PricingAdminService')) {
+    return getOrSeedPgPricingVersionsMemory().find((v) => v.version === version) || null;
+  }
   const db = getDatabase();
   const row = db.prepare('SELECT * FROM pricing_versions WHERE version = ?').get(version) as SqlitePricingVersionRow | undefined;
   if (!row) return null;
@@ -336,6 +424,9 @@ export function getActivePlanPrice(planId: CanonicalPlanId): PlanPrice | null {
  * Returns all pricing versions (for admin view).
  */
 export function getAllPricingVersions(): PricingVersion[] {
+  if (resolvePgClient(['system_runtime_state'], 'PricingAdminService')) {
+    return [...getOrSeedPgPricingVersionsMemory()].sort((a, b) => b.version - a.version);
+  }
   const db = getDatabase();
   const rows = db.prepare('SELECT * FROM pricing_versions ORDER BY version DESC').all<SqlitePricingVersionRow>();
   return rows.map(mapPricingVersionRow);
@@ -524,7 +615,6 @@ export function createPricingDraft(
   actorId: string,
   actorName: string
 ): PricingVersion {
-  const db = getDatabase();
   const active = getActivePricingVersion();
 
   // Base prices from active version or initial
@@ -539,7 +629,37 @@ export function createPricingDraft(
   const draftDiscount = modifications.annualDiscountPercent ?? baseDiscount;
   const draftPolicy = modifications.existingSubscriberPolicy || 'GRANDFATHER';
 
-  // Calculate next version number
+  if (resolvePgClient(['system_runtime_state'], 'PricingAdminService')) {
+    const versions = getOrSeedPgPricingVersionsMemory();
+    const maxVersion = versions.reduce((acc, v) => Math.max(acc, v.version), 0);
+    const newVersion = maxVersion + 1;
+    const now = new Date().toISOString();
+    const draft: PricingVersion = {
+      version: newVersion,
+      status: 'DRAFT',
+      prices: draftPrices,
+      annualDiscountPercent: draftDiscount,
+      existingSubscriberPolicy: draftPolicy,
+      publishedAt: null,
+      publishedBy: null,
+      effectiveAt: null,
+      createdAt: now,
+      providerSyncStatus: {},
+    };
+    versions.push(draft);
+    logCommercialAudit({
+      actorId,
+      actorName,
+      actorRole: 'ADMIN',
+      action: 'PRICING_DRAFT_CREATED',
+      targetType: 'PRICING_VERSION',
+      targetId: String(newVersion),
+      details: `Created pricing draft v${newVersion}`,
+    });
+    return draft;
+  }
+
+  const db = getDatabase();
   const maxVersion = (db.prepare('SELECT MAX(version) as max FROM pricing_versions').get() as { max?: number | null } | undefined)?.max || 0;
   const newVersion = maxVersion + 1;
   const now = new Date().toISOString();
@@ -575,7 +695,6 @@ export function updatePricingDraft(
   _actorId: string,
   _actorName: string
 ): PricingVersion {
-  const db = getDatabase();
   const draft = getPricingVersion(version);
 
   if (!draft) throw new Error(`Pricing version ${version} not found.`);
@@ -588,6 +707,14 @@ export function updatePricingDraft(
   const updatedDiscount = modifications.annualDiscountPercent ?? draft.annualDiscountPercent;
   const updatedPolicy = modifications.existingSubscriberPolicy || draft.existingSubscriberPolicy;
 
+  if (resolvePgClient(['system_runtime_state'], 'PricingAdminService')) {
+    draft.prices = updatedPrices;
+    draft.annualDiscountPercent = updatedDiscount;
+    draft.existingSubscriberPolicy = updatedPolicy;
+    return draft;
+  }
+
+  const db = getDatabase();
   db.prepare(`
     UPDATE pricing_versions 
     SET prices_json = ?, annual_discount_percent = ?, existing_subscriber_policy = ?
@@ -605,7 +732,7 @@ export function updatePricingDraft(
  * Generates a preview showing old → new price comparisons.
  */
 export function previewPricingChanges(version: number): AdminPricingPreview {
-  const db = getDatabase();
+  const usingPg = Boolean(resolvePgClient(['system_runtime_state'], 'PricingAdminService'));
   const draft = getPricingVersion(version);
   if (!draft) throw new Error(`Pricing version ${version} not found.`);
 
@@ -668,13 +795,16 @@ export function previewPricingChanges(version: number): AdminPricingPreview {
 
   // Count affected existing subscribers
   let existingSubscriberCount = 0;
-  try {
-    const result = db.prepare(
-      "SELECT COUNT(*) as count FROM commercial_subscriptions WHERE status = 'ACTIVE'"
-    ).get() as { count?: number } | undefined;
-    existingSubscriberCount = result?.count || 0;
-  } catch (err) {
-    log.debug('pricing-admin-service commercial_subscriptions count skipped', { err });
+  if (!usingPg) {
+    try {
+      const db = getDatabase();
+      const result = db.prepare(
+        "SELECT COUNT(*) as count FROM commercial_subscriptions WHERE status = 'ACTIVE'"
+      ).get() as { count?: number } | undefined;
+      existingSubscriberCount = result?.count || 0;
+    } catch (err) {
+      log.debug('pricing-admin-service commercial_subscriptions count skipped', { err });
+    }
   }
 
   const annualDiscountChange = active && active.annualDiscountPercent !== draft.annualDiscountPercent
@@ -691,6 +821,20 @@ export function previewPricingChanges(version: number): AdminPricingPreview {
     existingSubscriberCount,
     activeSubscriberCount: existingSubscriberCount,
   };
+}
+
+export async function previewPricingChangesAsync(version: number): Promise<AdminPricingPreview> {
+  const preview = previewPricingChanges(version);
+  const pg = resolvePgClient(['commercial_subscriptions'], 'PricingAdminService');
+  if (pg) {
+    const count = await pg.commercial_subscriptions.count({ where: { status: 'ACTIVE' } });
+    return {
+      ...preview,
+      existingSubscriberCount: count,
+      activeSubscriberCount: count,
+    };
+  }
+  return preview;
 }
 
 /**
@@ -838,8 +982,27 @@ export function publishPricingVersion(
   };
 }
 
+function computeProviderSyncMap(
+  syncFn: (provider: string) => 'SYNCED' | 'ERROR'
+): Record<string, 'SYNCED' | 'PENDING' | 'ERROR' | 'NOT_CONFIGURED'> {
+  const hasYoupi = Boolean(
+    (process.env.YOUPI_PG_BASE_URL || process.env.BASE_PAYMENT_API_URL) &&
+    (process.env.YOUPI_PG_API_KEY || process.env.YOUPI_PG_SECRET)
+  );
+  const hasChainPayments = Boolean(process.env.CHAINPAYMENTS_API_KEY);
+  const stripeKey = process.env.STRIPE_SECRET_KEY;
+  const rzpKey = process.env.RAZORPAY_KEY_ID;
+  return {
+    simulation: syncFn('simulation'),
+    youpi_pg: hasYoupi ? syncFn('youpi_pg') : 'NOT_CONFIGURED',
+    chainpayments: hasChainPayments ? syncFn('chainpayments') : 'NOT_CONFIGURED',
+    stripe: stripeKey && stripeKey !== '' && !stripeKey.includes('test_secret') ? syncFn('stripe') : 'NOT_CONFIGURED',
+    razorpay: rzpKey && rzpKey !== '' && !rzpKey.includes('test_secret') ? syncFn('razorpay') : 'NOT_CONFIGURED',
+  };
+}
+
 /**
- * Publishes a pricing version and mirrors updated INR/USD prices + version history to PostgreSQL.
+ * Publishes a pricing version and stores updated INR/USD prices + version history authoritatively in PostgreSQL.
  */
 export async function publishPricingVersionAsync(
   version: number,
@@ -847,12 +1010,96 @@ export async function publishPricingVersionAsync(
   actorName: string
 ): Promise<{ success: boolean; message: string; version?: PricingVersion }> {
   await syncPricingFromPostgresAsync();
-  const res = publishPricingVersion(version, actorId, actorName);
-  if (res.success && res.version) {
-    await persistPlanPricingUpdatesAsync(res.version.prices);
-    await persistPricingVersionsToPostgresAsync();
+
+  const prisma = resolvePgClient(['system_runtime_state', 'commercial_plans'], 'PricingAdminService');
+  if (!prisma) {
+    const res = publishPricingVersion(version, actorId, actorName);
+    if (res.success && res.version) {
+      await persistPlanPricingUpdatesAsync(res.version.prices);
+      await persistPricingVersionsToPostgresAsync();
+    }
+    return res;
   }
-  return res;
+
+  const versions = getOrSeedPgPricingVersionsMemory();
+  const draft = versions.find((v) => v.version === version);
+  if (!draft) return { success: false, message: `Pricing version ${version} not found.` };
+  if (draft.status !== 'DRAFT' && draft.status !== 'PREVIEW') {
+    return { success: false, message: `Pricing version ${version} is ${draft.status}, cannot publish.` };
+  }
+
+  const now = new Date().toISOString();
+  draft.status = 'PUBLISHING';
+  const syncStatus = computeProviderSyncMap(() => 'SYNCED');
+  const hasConfiguredFailure = Object.values(syncStatus).some((s) => s === 'ERROR');
+
+  if (hasConfiguredFailure) {
+    draft.status = 'PUBLISH_FAILED';
+    draft.providerSyncStatus = syncStatus;
+    if (typeof prisma.pricing_audit_log?.create === 'function') {
+      await prisma.pricing_audit_log.create({
+        data: {
+          id: `paud_${crypto.randomUUID()}`,
+          admin_id: actorId,
+          action: 'PRICING_PUBLISH_FAILED',
+          pricing_version: version,
+          provider_sync_result: JSON.stringify(syncStatus),
+          created_at: now,
+        },
+      });
+    }
+    await persistPricingVersionsToPostgresAsync();
+    return {
+      success: false,
+      message: 'Provider sync failed. Pricing not published to prevent split-brain.',
+      version: draft,
+    };
+  }
+
+  for (const v of versions) {
+    if (v.status === 'PUBLISHED' && v.version !== version) {
+      v.status = 'ROLLED_BACK';
+    }
+  }
+  draft.status = 'PUBLISHED';
+  draft.publishedAt = now;
+  draft.publishedBy = actorName;
+  draft.effectiveAt = now;
+  draft.providerSyncStatus = syncStatus;
+
+  await persistPlanPricingUpdatesAsync(draft.prices);
+  setPgPublishedPricingOverrides(draft.prices);
+  await persistPricingVersionsToPostgresAsync();
+
+  if (typeof prisma.pricing_audit_log?.create === 'function') {
+    await prisma.pricing_audit_log.create({
+      data: {
+        id: `paud_${crypto.randomUUID()}`,
+        admin_id: actorId,
+        action: 'PRICING_PUBLISHED',
+        subscriber_policy: draft.existingSubscriberPolicy,
+        pricing_version: version,
+        provider_sync_result: JSON.stringify(syncStatus),
+        created_at: now,
+      },
+    });
+  }
+
+  await logCommercialAuditAsync({
+    actorId,
+    actorName,
+    actorRole: 'ADMIN',
+    action: 'PRICING_PUBLISHED',
+    targetType: 'PRICING_VERSION',
+    targetId: String(version),
+    details: `Published pricing version v${version} with policy: ${draft.existingSubscriberPolicy}`,
+  });
+
+  return {
+    success: true,
+    message: `Pricing version ${version} published successfully.`,
+    version: draft,
+  };
 }
 
 /**
@@ -900,15 +1147,47 @@ export async function rollbackPricingAsync(
   actorName: string
 ): Promise<{ success: boolean; message: string }> {
   await syncPricingFromPostgresAsync();
-  const res = rollbackPricing(targetVersion, actorId, actorName);
-  if (res.success) {
-    const active = getActivePricingVersion();
-    if (active) {
-      await persistPlanPricingUpdatesAsync(active.prices);
+
+  const prisma = resolvePgClient(['system_runtime_state', 'commercial_plans'], 'PricingAdminService');
+  if (!prisma) {
+    const res = rollbackPricing(targetVersion, actorId, actorName);
+    if (res.success) {
+      const active = getActivePricingVersion();
+      if (active) {
+        await persistPlanPricingUpdatesAsync(active.prices);
+      }
+      await persistPricingVersionsToPostgresAsync();
     }
-    await persistPricingVersionsToPostgresAsync();
+    return res;
   }
-  return res;
+
+  const versions = getOrSeedPgPricingVersionsMemory();
+  const target = versions.find((v) => v.version === targetVersion);
+  if (!target) return { success: false, message: `Version ${targetVersion} not found.` };
+
+  const now = new Date().toISOString();
+  for (const v of versions) {
+    if (v.status === 'PUBLISHED') v.status = 'ROLLED_BACK';
+  }
+  target.status = 'PUBLISHED';
+  target.publishedAt = now;
+  target.publishedBy = actorName;
+
+  await persistPlanPricingUpdatesAsync(target.prices);
+  setPgPublishedPricingOverrides(target.prices);
+  await persistPricingVersionsToPostgresAsync();
+
+  await logCommercialAuditAsync({
+    actorId,
+    actorName,
+    actorRole: 'ADMIN',
+    action: 'PRICING_ROLLBACK',
+    targetType: 'PRICING_VERSION',
+    targetId: String(targetVersion),
+    details: `Rolled back pricing to version v${targetVersion}`,
+  });
+
+  return { success: true, message: `Rolled back to pricing version ${targetVersion}.` };
 }
 
 function syncPublishedPricesToSqlitePlans(db: SqliteWrapper, prices: PlanPrice[]): void {
@@ -956,7 +1235,7 @@ function syncPublishedPricesToSqlitePlans(db: SqliteWrapper, prices: PlanPrice[]
 }
 
 export async function persistPricingVersionsToPostgresAsync(): Promise<void> {
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  const prisma = resolvePgClient(['system_runtime_state'], 'PricingAdminService');
   if (!prisma?.system_runtime_state) return;
   try {
     const versions = getAllPricingVersions();
@@ -971,17 +1250,17 @@ export async function persistPricingVersionsToPostgresAsync(): Promise<void> {
       },
     });
   } catch (err: unknown) {
-    log.warn('[PricingAdminService] Failed mirroring pricing_versions to PostgreSQL:', err instanceof Error ? err.message : String(err));
+    log.warn('[PricingAdminService] Failed persisting pricing_versions to PostgreSQL:', err instanceof Error ? err.message : String(err));
   }
 }
 
 /**
- * Reconciles authoritative PG `commercial_plans` and `system_runtime_state` pricing versions into SQLite & cache.
+ * Loads authoritative PG `commercial_plans` and `system_runtime_state` pricing versions without writing VPS SQLite.
  */
 export async function syncPricingFromPostgresAsync(): Promise<void> {
-  const db = getDatabase();
-  initializePricingTables();
-  const prisma = isPostgresConfigured() ? getPrismaClient() : null;
+  await syncCommercialPlansWithPostgresAsync();
+
+  const prisma = resolvePgClient(['system_runtime_state'], 'PricingAdminService');
   if (prisma?.system_runtime_state) {
     try {
       const pgState = await prisma.system_runtime_state.findUnique({
@@ -990,37 +1269,32 @@ export async function syncPricingFromPostgresAsync(): Promise<void> {
       if (pgState?.value_json) {
         const pgVersions = JSON.parse(pgState.value_json) as PricingVersion[];
         if (Array.isArray(pgVersions) && pgVersions.length > 0) {
-          const localVersions = getAllPricingVersions();
-          const pgMax = Math.max(...pgVersions.map((v) => v.version));
-          const localMax = localVersions.length > 0 ? Math.max(...localVersions.map((v) => v.version)) : 0;
-          if (pgMax > localMax) {
-            for (const v of pgVersions) {
-              db.prepare(`
-                INSERT OR REPLACE INTO pricing_versions (
-                  version, status, prices_json, annual_discount_percent, existing_subscriber_policy,
-                  published_at, published_by, effective_at, provider_sync_status_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `).run(
-                v.version,
-                v.status,
-                JSON.stringify(v.prices || []),
-                v.annualDiscountPercent,
-                v.existingSubscriberPolicy,
-                v.publishedAt || null,
-                v.publishedBy || null,
-                v.effectiveAt || null,
-                JSON.stringify(v.providerSyncStatus || {}),
-                v.createdAt
-              );
-            }
+          pgPricingVersionsCache.splice(0, pgPricingVersionsCache.length, ...pgVersions);
+          const active = getActivePricingVersion();
+          if (active) {
+            setPgPublishedPricingOverrides(active.prices);
           }
+          return;
         }
       }
+      // Seed initial v1 in PG state when absent so PG remains authoritative
+      pgPricingVersionsCache.splice(0, pgPricingVersionsCache.length, buildDefaultPricingVersionV1(getPgPlanRowsSnapshot()));
+      await persistPricingVersionsToPostgresAsync();
+      const seededActive = getActivePricingVersion();
+      if (seededActive) {
+        setPgPublishedPricingOverrides(seededActive.prices);
+      }
+      return;
     } catch (err: unknown) {
+      if (isStrictProductionPostgres()) {
+        throw err;
+      }
       log.warn('[PricingAdminService] Failed loading pricing_versions from PostgreSQL:', err instanceof Error ? err.message : String(err));
     }
   }
-  await syncCommercialPlansWithPostgresAsync();
+
+  getDatabase();
+  initializePricingTables();
 }
 
 // ─── Provider Price Synchronization ────────────────────────────────────────────
@@ -1242,6 +1516,53 @@ export function getAdminRevenueSummary(): {
     }
   } catch (err) {
     log.debug('pricing-admin-service revenue stats aggregation skipped', { err });
+  }
+
+  return {
+    activeSubscribers,
+    mrrPaise,
+    arrEstimatePaise: mrrPaise * 12,
+    planDistribution,
+    currency: 'INR',
+  };
+}
+
+export async function getAdminRevenueSummaryAsync(): Promise<{
+  activeSubscribers: number;
+  mrrPaise: number;
+  arrEstimatePaise: number;
+  planDistribution: Record<string, number>;
+  currency: string;
+}> {
+  const pg = resolvePgClient(['commercial_subscriptions'], 'PricingAdminService');
+  if (!pg) {
+    return getAdminRevenueSummary();
+  }
+
+  await syncPricingFromPostgresAsync();
+  const active = getActivePricingVersion();
+  const priceMap = new Map<string, PlanPrice>();
+  if (active) {
+    for (const p of active.prices) priceMap.set(p.planId, p);
+  }
+
+  const rows = await pg.commercial_subscriptions.findMany({
+    where: { status: 'ACTIVE' },
+    select: { plan_id: true, billing_cycle: true },
+  });
+
+  let activeSubscribers = 0;
+  let mrrPaise = 0;
+  const planDistribution: Record<string, number> = {};
+
+  for (const sub of rows) {
+    activeSubscribers++;
+    const planName = CANONICAL_PLAN_CATALOG[sub.plan_id as CanonicalPlanId]?.displayName || sub.plan_id;
+    planDistribution[planName] = (planDistribution[planName] || 0) + 1;
+    const price = priceMap.get(sub.plan_id);
+    if (price) {
+      mrrPaise += sub.billing_cycle === 'ANNUAL' ? price.annualPricePaise : price.monthlyPricePaise;
+    }
   }
 
   return {

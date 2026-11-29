@@ -27,10 +27,10 @@ import {
   GoogleAuthPostSchema,
 } from '../validation/commercial-schemas.js';
 import { getCentralUserByIdAsync } from '../../../05_AUTH/central-auth-service.js';
-import { getUserById } from '../commercial-auth-service.js';
+import { getUserByIdAsync } from '../commercial-auth-service.js';
 import {
-  generateOAuthAuthorization,
-  validateAndConsumeOAuthState,
+  generateOAuthAuthorizationAsync as generateOAuthAuthorization,
+  validateAndConsumeOAuthStateAsync as validateAndConsumeOAuthState,
   exchangeGoogleAuthorizationCode,
   fetchGoogleProfile,
   verifyGoogleIdToken,
@@ -40,7 +40,10 @@ import {
   type GoogleClaims,
   type OAuthStateRecord,
 } from '../google-oauth-service.js';
-import { evaluateUserEntitlementsAsync, getUserTrialStatus } from '../commercial-entitlement-service.js';
+import {
+  evaluateUserEntitlementsAsync,
+  getUserTrialStatusAsync as getUserTrialStatus,
+} from '../commercial-entitlement-service.js';
 import { TRIAL_CONFIG } from '../canonical-plan-catalog.js';
 import { isPostgresConfigured, getCentralRepository } from '../../../06_DATABASE/central-repository.js';
 import type { WebHandoffUserPayload } from '../../../06_DATABASE/central-repository-types.js';
@@ -76,9 +79,9 @@ export async function handleAuthOAuthAndHandoffRoutes(
       });
     }
 
-    let auth: ReturnType<typeof generateOAuthAuthorization>;
+    let auth: Awaited<ReturnType<typeof generateOAuthAuthorization>>;
     try {
-      auth = generateOAuthAuthorization({
+      auth = await generateOAuthAuthorization({
         intent,
         planId,
         billingCycle,
@@ -137,7 +140,7 @@ export async function handleAuthOAuthAndHandoffRoutes(
       (process.env.NODE_ENV === 'production' ? getSiteConfig({ productionFallback: true }).websiteUrl : '');
 
     if (error || !state) {
-      const stateRecord = state ? validateAndConsumeOAuthState(state) : null;
+      const stateRecord = state ? await validateAndConsumeOAuthState(state) : null;
       const fallbackIntent = stateRecord?.intent || 'trial';
       const fallbackPlan = stateRecord?.planId || TRIAL_CONFIG.trialPlanId;
       const errorMsg = error === 'access_denied' ? 'cancelled' : (error || 'oauth_error');
@@ -148,7 +151,7 @@ export async function handleAuthOAuthAndHandoffRoutes(
       return true;
     }
 
-    const stateRecord = validateAndConsumeOAuthState(state);
+    const stateRecord = await validateAndConsumeOAuthState(state);
     if (!stateRecord) {
       res.writeHead(302, {
         Location: `${websiteBase}/signup?error=invalid_state`,
@@ -385,7 +388,7 @@ export async function handleAuthOAuthAndHandoffRoutes(
     const token = extractRequestAuthToken(req).token || '';
 
     const centralUser = await getCentralUserByIdAsync(auth.userId);
-    const commUser = getUserById(auth.userId);
+    const commUser = await getUserByIdAsync(auth.userId);
     const user = {
       ...(commUser || {}),
       ...(centralUser || {}),
@@ -630,7 +633,7 @@ export async function handleAuthOAuthAndHandoffRoutes(
     }
 
     const entitlements = await evaluateUserEntitlementsAsync(authResult.user.id);
-    const trialStatus = getUserTrialStatus(authResult.user.id);
+    const trialStatus = await getUserTrialStatus(authResult.user.id);
 
     if (authResult.token) {
       appendSetCookies(

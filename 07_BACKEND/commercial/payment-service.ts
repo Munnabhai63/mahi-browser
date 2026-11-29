@@ -48,6 +48,7 @@ import {
   getUserPaymentHistoryImpl,
   getUserSubscriptionAsyncImpl,
   getUserSubscriptionImpl,
+  listAdminPaymentsAsyncImpl,
   listAdminPaymentsImpl,
   verifyChainPaymentsOrderImpl,
   verifyYoupiPgOrderImpl,
@@ -231,6 +232,10 @@ export class PaymentService {
 
   public listAdminPayments(statusFilter?: string): PaymentRecordSummary[] {
     return listAdminPaymentsImpl(statusFilter);
+  }
+
+  public listAdminPaymentsAsync(statusFilter?: string): Promise<PaymentRecordSummary[]> {
+    return listAdminPaymentsAsyncImpl(statusFilter);
   }
 
   public verifyYoupiPgOrder(paymentOrOrderId: string, expectedUserId?: string) {

@@ -18,8 +18,9 @@ import http from 'node:http';
 import https from 'node:https';
 import { URL } from 'node:url';
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import { encryptData, decryptData } from '../../08_SECURITY/encryption.js';
-import { logCommercialAudit } from '../commercial/commercial-audit-service.js';
+import { logCommercialAudit, logCommercialAuditAsync } from '../commercial/commercial-audit-service.js';
 import type {
   WebhookEventType,
   WebhookEndpointRecord,
@@ -507,12 +508,12 @@ export class WebhookService {
       eventType: r.event_type as WebhookEventType,
       payloadJson: r.payload_json,
       destinationUrl: r.destination_url,
-      statusCode: r.status_code,
-      responseBody: r.response_body,
-      durationMs: r.duration_ms,
+      statusCode: r.status_code ?? undefined,
+      responseBody: r.response_body ?? undefined,
+      durationMs: r.duration_ms ?? undefined,
       attemptCount: r.attempt_count,
       success: Boolean(r.success),
-      errorMessage: r.error_message,
+      errorMessage: r.error_message ?? undefined,
       deliveredAt: r.delivered_at,
     }));
   }
@@ -531,16 +532,29 @@ export class WebhookService {
       allowHttp?: boolean;
     } = {}
   ): Promise<number> {
-    const db = getDatabase();
-    let query = 'SELECT * FROM webhook_endpoints WHERE status = \'ACTIVE\'';
-    const params: unknown[] = [];
+    const pg = resolvePgClient(['webhook_endpoints', 'webhook_deliveries'], 'WebhookService');
+    let endpoints: SqliteWebhookEndpointRow[];
+    if (pg) {
+      endpoints = (await pg.webhook_endpoints.findMany({
+        where: {
+          status: 'ACTIVE',
+          ...(options.userId
+            ? { OR: [{ user_id: options.userId }, { workspace_id: options.workspaceId || options.userId }] }
+            : {}),
+        },
+      })) as unknown as SqliteWebhookEndpointRow[];
+    } else {
+      const db = getDatabase();
+      let query = 'SELECT * FROM webhook_endpoints WHERE status = \'ACTIVE\'';
+      const params: unknown[] = [];
 
-    if (options.userId) {
-      query += ' AND (user_id = ? OR workspace_id = ?)';
-      params.push(options.userId, options.workspaceId || options.userId);
+      if (options.userId) {
+        query += ' AND (user_id = ? OR workspace_id = ?)';
+        params.push(options.userId, options.workspaceId || options.userId);
+      }
+
+      endpoints = db.prepare(query).all<SqliteWebhookEndpointRow>(...params);
     }
-
-    const endpoints = db.prepare(query).all<SqliteWebhookEndpointRow>(...params);
     if (endpoints.length === 0) return 0;
 
     const eventId = `evt_${crypto.randomUUID()}`;
@@ -573,7 +587,7 @@ export class WebhookService {
   }
 
   public async sendTestWebhook(endpointId: string, userId: string, allowHttp = false): Promise<WebhookDeliveryRecord> {
-    const endpoint = this.getEndpoint(endpointId, userId);
+    const endpoint = await this.getEndpointAsync(endpointId, userId);
     if (!endpoint || endpoint.status === 'REVOKED') {
       throw new Error('Endpoint not found or revoked');
     }
@@ -593,6 +607,234 @@ export class WebhookService {
 
     const delivery = await this.deliverWithRetries(endpoint, payload, allowHttp);
     return delivery;
+  }
+
+  public async createEndpointAsync(
+    userId: string,
+    dto: CreateWebhookEndpointDTO,
+    options: { allowHttp?: boolean } = {}
+  ): Promise<{ endpoint: WebhookEndpointRecord; secret: string }> {
+    const pg = resolvePgClient(['webhook_endpoints', 'webhook_deliveries'], 'WebhookService');
+    if (!pg) return this.createEndpoint(userId, dto, options);
+
+    const validation = validateWebhookUrl(dto.url, options.allowHttp);
+    if (!validation.valid) {
+      throw new Error(validation.reason);
+    }
+
+    const id = `whe_${crypto.randomUUID()}`;
+    const rawSecret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
+    const secretHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
+    const secretEncrypted = encryptData(rawSecret);
+    const events = dto.events && dto.events.length > 0 ? dto.events : ['*'];
+    const now = new Date().toISOString();
+
+    await pg.webhook_endpoints.create({
+      data: {
+        id,
+        user_id: userId,
+        workspace_id: dto.workspaceId || null,
+        url: dto.url.trim(),
+        description: dto.description?.trim() || null,
+        secret_hash: secretHash,
+        secret_encrypted: secretEncrypted,
+        events_json: JSON.stringify(events),
+        status: 'ACTIVE',
+        failure_count: 0,
+        created_at: now,
+        updated_at: now,
+      },
+    });
+
+    const endpoint: WebhookEndpointRecord = {
+      id,
+      userId,
+      workspaceId: dto.workspaceId || null,
+      url: dto.url.trim(),
+      description: dto.description?.trim(),
+      secretHash,
+      secretEncrypted,
+      events: events as WebhookEventType[],
+      status: 'ACTIVE',
+      failureCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await logCommercialAuditAsync({
+      actorId: userId,
+      actorName: 'User',
+      actorRole: 'USER',
+      action: 'WEBHOOK_ENDPOINT_CREATED',
+      targetType: 'SYSTEM',
+      targetId: id,
+      details: `Created webhook endpoint for URL: ${dto.url} (${events.join(', ')})`,
+      result: 'SUCCESS',
+    });
+
+    return { endpoint, secret: rawSecret };
+  }
+
+  public async listEndpointsAsync(userId: string, workspaceId?: string): Promise<WebhookEndpointRecord[]> {
+    const pg = resolvePgClient(['webhook_endpoints'], 'WebhookService');
+    if (!pg) return this.listEndpoints(userId, workspaceId);
+
+    const rows = await pg.webhook_endpoints.findMany({
+      where: {
+        user_id: userId,
+        status: { not: 'REVOKED' },
+        ...(workspaceId ? { workspace_id: workspaceId } : {}),
+      },
+      orderBy: { created_at: 'desc' },
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      workspaceId: r.workspace_id,
+      url: r.url,
+      description: r.description ?? undefined,
+      secretHash: r.secret_hash,
+      secretEncrypted: r.secret_encrypted,
+      events: JSON.parse(r.events_json || '[]') as WebhookEventType[],
+      status: r.status as WebhookEndpointRecord['status'],
+      failureCount: r.failure_count || 0,
+      lastDeliveryAt: r.last_delivery_at ?? undefined,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  public async getEndpointAsync(endpointId: string, userId: string): Promise<WebhookEndpointRecord | null> {
+    const pg = resolvePgClient(['webhook_endpoints'], 'WebhookService');
+    if (!pg) return this.getEndpoint(endpointId, userId);
+
+    const row = await pg.webhook_endpoints.findFirst({
+      where: { id: endpointId, user_id: userId },
+    });
+    if (!row) return null;
+
+    return {
+      id: row.id,
+      userId: row.user_id,
+      workspaceId: row.workspace_id,
+      url: row.url,
+      description: row.description ?? undefined,
+      secretHash: row.secret_hash,
+      secretEncrypted: row.secret_encrypted,
+      events: JSON.parse(row.events_json || '[]') as WebhookEventType[],
+      status: row.status as WebhookEndpointRecord['status'],
+      failureCount: row.failure_count || 0,
+      lastDeliveryAt: row.last_delivery_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public async deleteEndpointAsync(endpointId: string, userId: string): Promise<boolean> {
+    const pg = resolvePgClient(['webhook_endpoints'], 'WebhookService');
+    if (!pg) return this.deleteEndpoint(endpointId, userId);
+
+    const existing = await pg.webhook_endpoints.findFirst({
+      where: { id: endpointId, user_id: userId },
+      select: { id: true },
+    });
+    if (!existing) return false;
+
+    await pg.webhook_endpoints.update({
+      where: { id: endpointId },
+      data: { status: 'REVOKED', updated_at: new Date().toISOString() },
+    });
+
+    await logCommercialAuditAsync({
+      actorId: userId,
+      actorName: 'User',
+      actorRole: 'USER',
+      action: 'WEBHOOK_ENDPOINT_DELETED',
+      targetType: 'SYSTEM',
+      targetId: endpointId,
+      details: `Revoked webhook endpoint ${endpointId}`,
+      result: 'SUCCESS',
+    });
+
+    return true;
+  }
+
+  public async rotateSecretAsync(
+    endpointId: string,
+    userId: string
+  ): Promise<{ endpoint: WebhookEndpointRecord; newSecret: string }> {
+    const pg = resolvePgClient(['webhook_endpoints'], 'WebhookService');
+    if (!pg) return this.rotateSecret(endpointId, userId);
+
+    const endpoint = await this.getEndpointAsync(endpointId, userId);
+    if (!endpoint || endpoint.status === 'REVOKED') {
+      throw new Error('Webhook endpoint not found or revoked');
+    }
+
+    const rawSecret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
+    const secretHash = crypto.createHash('sha256').update(rawSecret).digest('hex');
+    const secretEncrypted = encryptData(rawSecret);
+    const now = new Date().toISOString();
+
+    await pg.webhook_endpoints.update({
+      where: { id: endpointId },
+      data: { secret_hash: secretHash, secret_encrypted: secretEncrypted, updated_at: now },
+    });
+
+    endpoint.secretHash = secretHash;
+    endpoint.secretEncrypted = secretEncrypted;
+    endpoint.updatedAt = now;
+
+    await logCommercialAuditAsync({
+      actorId: userId,
+      actorName: 'User',
+      actorRole: 'USER',
+      action: 'WEBHOOK_SECRET_ROTATED',
+      targetType: 'SYSTEM',
+      targetId: endpointId,
+      details: `Rotated signing secret for webhook endpoint ${endpointId}`,
+      result: 'SUCCESS',
+    });
+
+    return { endpoint, newSecret: rawSecret };
+  }
+
+  public async getDeliveriesAsync(
+    endpointId: string,
+    userId: string,
+    limit = 50
+  ): Promise<WebhookDeliveryRecord[]> {
+    const pg = resolvePgClient(['webhook_endpoints', 'webhook_deliveries'], 'WebhookService');
+    if (!pg) return this.getDeliveries(endpointId, userId, limit);
+
+    const endpoint = await pg.webhook_endpoints.findFirst({
+      where: { id: endpointId, user_id: userId },
+      select: { id: true },
+    });
+    if (!endpoint) return [];
+
+    const rows = await pg.webhook_deliveries.findMany({
+      where: { endpoint_id: endpointId },
+      orderBy: { delivered_at: 'desc' },
+      take: Math.min(limit, 100),
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      endpointId: r.endpoint_id,
+      eventId: r.event_id,
+      eventType: r.event_type as WebhookEventType,
+      payloadJson: r.payload_json,
+      destinationUrl: r.destination_url,
+      statusCode: r.status_code ?? undefined,
+      responseBody: r.response_body ?? undefined,
+      durationMs: r.duration_ms ?? undefined,
+      attemptCount: r.attempt_count,
+      success: Boolean(r.success),
+      errorMessage: r.error_message ?? undefined,
+      deliveredAt: r.delivered_at,
+    }));
   }
 
   private async deliverPayloadAsync(
@@ -669,44 +911,72 @@ export class WebhookService {
       }
     }
 
-    const db = getDatabase();
     const deliveryId = `whd_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
+    const pg = resolvePgClient(['webhook_deliveries', 'webhook_endpoints'], 'WebhookService');
 
-    db.prepare(`
-      INSERT INTO webhook_deliveries (
-        id, endpoint_id, event_id, event_type, payload_json, destination_url,
-        status_code, response_body, duration_ms, attempt_count, success, error_message, delivered_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      deliveryId,
-      endpoint.id,
-      payload.id,
-      payload.event,
-      payloadString,
-      endpoint.url,
-      lastStatusCode || null,
-      lastResponseBody ? lastResponseBody.substring(0, 1000) : null,
-      durationMs,
-      attempt,
-      success ? 1 : 0,
-      lastError || null,
-      now
-    );
+    if (pg) {
+      await pg.webhook_deliveries.create({
+        data: {
+          id: deliveryId,
+          endpoint_id: endpoint.id,
+          event_id: payload.id,
+          event_type: payload.event,
+          payload_json: payloadString,
+          destination_url: endpoint.url,
+          status_code: lastStatusCode || null,
+          response_body: lastResponseBody ? lastResponseBody.substring(0, 1000) : null,
+          duration_ms: durationMs,
+          attempt_count: attempt,
+          success: success ? 1 : 0,
+          error_message: lastError || null,
+          delivered_at: now,
+        },
+      });
 
-    // Update endpoint stats
-    if (success) {
-      db.prepare(`
-        UPDATE webhook_endpoints
-        SET last_delivery_at = ?, failure_count = 0
-        WHERE id = ?
-      `).run(now, endpoint.id);
+      await pg.webhook_endpoints.update({
+        where: { id: endpoint.id },
+        data: success
+          ? { last_delivery_at: now, failure_count: 0 }
+          : { last_delivery_at: now, failure_count: { increment: 1 } },
+      });
     } else {
+      const db = getDatabase();
       db.prepare(`
-        UPDATE webhook_endpoints
-        SET last_delivery_at = ?, failure_count = failure_count + 1
-        WHERE id = ?
-      `).run(now, endpoint.id);
+        INSERT INTO webhook_deliveries (
+          id, endpoint_id, event_id, event_type, payload_json, destination_url,
+          status_code, response_body, duration_ms, attempt_count, success, error_message, delivered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        deliveryId,
+        endpoint.id,
+        payload.id,
+        payload.event,
+        payloadString,
+        endpoint.url,
+        lastStatusCode || null,
+        lastResponseBody ? lastResponseBody.substring(0, 1000) : null,
+        durationMs,
+        attempt,
+        success ? 1 : 0,
+        lastError || null,
+        now
+      );
+
+      // Update endpoint stats
+      if (success) {
+        db.prepare(`
+          UPDATE webhook_endpoints
+          SET last_delivery_at = ?, failure_count = 0
+          WHERE id = ?
+        `).run(now, endpoint.id);
+      } else {
+        db.prepare(`
+          UPDATE webhook_endpoints
+          SET last_delivery_at = ?, failure_count = failure_count + 1
+          WHERE id = ?
+        `).run(now, endpoint.id);
+      }
     }
 
     return {

@@ -1,6 +1,7 @@
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import type { FeatureFlagDefinition, PlanTierId } from '../../10_CONFIG/shared/types/platform.js';
-import { logActivity } from './audit-service.js';
+import { logActivity, logActivityAsync } from './audit-service.js';
 
 const TIER_WEIGHTS: Record<PlanTierId, number> = {
   free: 0,
@@ -191,5 +192,114 @@ export function updateFeatureFlag(
   );
 
   logActivity('SETTINGS', 'WARNING', 'Update Feature Flag', `Updated feature flag "${key}"`);
+  return updated;
+}
+
+function mapFeatureFlagRow(r: SqliteFeatureFlagRow): FeatureFlagDefinition {
+  return {
+    key: r.key,
+    name: r.name,
+    description: r.description || '',
+    enabledGlobal: Boolean(r.enabled_global),
+    minPlanTier: r.min_plan_tier as PlanTierId,
+    rolloutPercentage: r.rollout_percentage || 100,
+    allowedUserIds: JSON.parse(r.allowed_user_ids_json || '[]') as string[],
+    allowedOrgIds: JSON.parse(r.allowed_org_ids_json || '[]') as string[],
+    killSwitchActive: Boolean(r.kill_switch_active),
+    updatedAt: r.updated_at,
+  };
+}
+
+export async function getFeatureFlagsAsync(): Promise<FeatureFlagDefinition[]> {
+  const pg = resolvePgClient(['feature_flags'], 'FeatureFlagService');
+  if (!pg) return getFeatureFlags();
+
+  const rows = await pg.feature_flags.findMany({ orderBy: { key: 'asc' } });
+  if (rows.length === 0) {
+    for (const flag of DEFAULT_FLAGS) {
+      await pg.feature_flags.upsert({
+        where: { key: flag.key },
+        update: {},
+        create: {
+          key: flag.key,
+          name: flag.name,
+          description: flag.description,
+          enabled_global: flag.enabledGlobal ? 1 : 0,
+          min_plan_tier: flag.minPlanTier,
+          rollout_percentage: flag.rolloutPercentage,
+          allowed_user_ids_json: JSON.stringify(flag.allowedUserIds),
+          allowed_org_ids_json: JSON.stringify(flag.allowedOrgIds),
+          kill_switch_active: flag.killSwitchActive ? 1 : 0,
+          updated_at: flag.updatedAt,
+        },
+      });
+    }
+    return DEFAULT_FLAGS;
+  }
+
+  return rows.map(mapFeatureFlagRow);
+}
+
+export async function isFeatureEnabledAsync(
+  flagKey: string,
+  userTier: PlanTierId = 'free',
+  userId?: string,
+  orgId?: string
+): Promise<boolean> {
+  const flags = await getFeatureFlagsAsync();
+  const flag = flags.find((f) => f.key === flagKey);
+  if (!flag) return true;
+  if (flag.killSwitchActive || !flag.enabledGlobal) return false;
+  if (userId && flag.allowedUserIds.includes(userId)) return true;
+  if (orgId && flag.allowedOrgIds.includes(orgId)) return true;
+  return (TIER_WEIGHTS[userTier] ?? 0) >= (TIER_WEIGHTS[flag.minPlanTier] ?? 0);
+}
+
+export async function updateFeatureFlagAsync(
+  key: string,
+  updates: Partial<FeatureFlagDefinition>
+): Promise<FeatureFlagDefinition | null> {
+  const pg = resolvePgClient(['feature_flags'], 'FeatureFlagService');
+  if (!pg) return updateFeatureFlag(key, updates);
+
+  const flags = await getFeatureFlagsAsync();
+  const existing = flags.find((f) => f.key === key);
+  if (!existing) return null;
+
+  const updated: FeatureFlagDefinition = {
+    ...existing,
+    ...updates,
+    key: existing.key,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await pg.feature_flags.upsert({
+    where: { key: updated.key },
+    update: {
+      name: updated.name,
+      description: updated.description,
+      enabled_global: updated.enabledGlobal ? 1 : 0,
+      min_plan_tier: updated.minPlanTier,
+      rollout_percentage: updated.rolloutPercentage,
+      allowed_user_ids_json: JSON.stringify(updated.allowedUserIds),
+      allowed_org_ids_json: JSON.stringify(updated.allowedOrgIds),
+      kill_switch_active: updated.killSwitchActive ? 1 : 0,
+      updated_at: updated.updatedAt,
+    },
+    create: {
+      key: updated.key,
+      name: updated.name,
+      description: updated.description,
+      enabled_global: updated.enabledGlobal ? 1 : 0,
+      min_plan_tier: updated.minPlanTier,
+      rollout_percentage: updated.rolloutPercentage,
+      allowed_user_ids_json: JSON.stringify(updated.allowedUserIds),
+      allowed_org_ids_json: JSON.stringify(updated.allowedOrgIds),
+      kill_switch_active: updated.killSwitchActive ? 1 : 0,
+      updated_at: updated.updatedAt,
+    },
+  });
+
+  await logActivityAsync('SETTINGS', 'WARNING', 'Update Feature Flag', `Updated feature flag "${key}"`);
   return updated;
 }

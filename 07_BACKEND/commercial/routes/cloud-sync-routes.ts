@@ -36,25 +36,25 @@ import {
   getProfileLockStatusAsync,
 } from '../../services/cloud-profile-service.js';
 import {
-  createTeamWorkspace,
-  listUserTeamWorkspaces,
-  getTeamWorkspace,
-  updateTeamWorkspace,
-  deleteTeamWorkspace,
-  transferWorkspaceOwnership,
-  getWorkspaceMembers,
-  updateMemberRole,
-  removeWorkspaceMember,
+  createTeamWorkspaceAsync as createTeamWorkspace,
+  listUserTeamWorkspacesAsync as listUserTeamWorkspaces,
+  getTeamWorkspaceAsync as getTeamWorkspace,
+  updateTeamWorkspaceAsync as updateTeamWorkspace,
+  deleteTeamWorkspaceAsync as deleteTeamWorkspace,
+  transferWorkspaceOwnershipAsync as transferWorkspaceOwnership,
+  getWorkspaceMembersAsync as getWorkspaceMembers,
+  updateMemberRoleAsync as updateMemberRole,
+  removeWorkspaceMemberAsync as removeWorkspaceMember,
   inviteWorkspaceMember,
-  listWorkspaceInvitations,
-  revokeWorkspaceInvitation,
-  acceptWorkspaceInvitation,
-  shareProfileToWorkspace,
-  revokeProfileShare,
-  listWorkspaceProfiles,
-  getWorkspaceAuditLogs,
-  getWorkspaceKeyEnvelope,
-  setWorkspaceKeyEnvelope,
+  listWorkspaceInvitationsAsync as listWorkspaceInvitations,
+  revokeWorkspaceInvitationAsync as revokeWorkspaceInvitation,
+  acceptWorkspaceInvitationAsync as acceptWorkspaceInvitation,
+  shareProfileToWorkspaceAsync as shareProfileToWorkspace,
+  revokeProfileShareAsync as revokeProfileShare,
+  listWorkspaceProfilesAsync as listWorkspaceProfiles,
+  getWorkspaceAuditLogsAsync as getWorkspaceAuditLogs,
+  getWorkspaceKeyEnvelopeAsync as getWorkspaceKeyEnvelope,
+  setWorkspaceKeyEnvelopeAsync as setWorkspaceKeyEnvelope,
 } from '../../services/team-workspace-service.js';
 
 export async function handleCloudSyncRoutes(
@@ -376,7 +376,7 @@ export async function handleCloudSyncRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized. Central login required.' });
       return true;
     }
-    const workspaces = listUserTeamWorkspaces(user.userId);
+    const workspaces = await listUserTeamWorkspaces(user.userId);
     sendJSON(res, 200, { success: true, workspaces });
     return true;
   }
@@ -391,7 +391,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(CreateWorkspaceSchema, rawBody, res);
       if (!parsed.ok) return true;
-      const ws = createTeamWorkspace(user.userId, parsed.data);
+      const ws = await createTeamWorkspace(user.userId, parsed.data);
       sendJSON(res, 201, { success: true, workspace: ws });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -409,7 +409,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(AcceptWorkspaceInvitationSchema, rawBody, res);
       if (!parsed.ok) return true;
-      const result = acceptWorkspaceInvitation(user.userId, parsed.data.token);
+      const result = await acceptWorkspaceInvitation(user.userId, parsed.data.token);
       sendJSON(res, 200, result);
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -424,7 +424,7 @@ export async function handleCloudSyncRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized.' });
       return true;
     }
-    const ws = getTeamWorkspace(user.userId, wsDetailMatch[1]);
+    const ws = await getTeamWorkspace(user.userId, wsDetailMatch[1]);
     if (!ws) {
       sendJSON(res, 404, { success: false, error: 'Workspace not found or access denied.' });
       return true;
@@ -443,7 +443,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(UpdateWorkspaceSchema, rawBody, res);
       if (!parsed.ok) return true;
-      const updated = updateTeamWorkspace(user.userId, wsDetailMatch[1], parsed.data);
+      const updated = await updateTeamWorkspace(user.userId, wsDetailMatch[1], parsed.data);
       sendJSON(res, 200, { success: true, workspace: updated });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -458,7 +458,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      deleteTeamWorkspace(user.userId, wsDetailMatch[1]);
+      await deleteTeamWorkspace(user.userId, wsDetailMatch[1]);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -477,7 +477,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(TransferWorkspaceOwnershipSchema, rawBody, res);
       if (!parsed.ok) return true;
-      transferWorkspaceOwnership(user.userId, wsTransferMatch[1], parsed.data.newOwnerUserId);
+      await transferWorkspaceOwnership(user.userId, wsTransferMatch[1], parsed.data.newOwnerUserId);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -493,7 +493,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      const members = getWorkspaceMembers(user.userId, wsMembersMatch[1]);
+      const members = await getWorkspaceMembers(user.userId, wsMembersMatch[1]);
       sendJSON(res, 200, { success: true, members });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -531,7 +531,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(UpdateWorkspaceMemberRoleSchema, rawBody, res);
       if (!parsed.ok) return true;
-      updateMemberRole(user.userId, wsRoleMatch[1], wsRoleMatch[2], parsed.data.role as TeamRole);
+      await updateMemberRole(user.userId, wsRoleMatch[1], wsRoleMatch[2], parsed.data.role as TeamRole);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -547,7 +547,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      removeWorkspaceMember(user.userId, wsRemoveMemberMatch[1], wsRemoveMemberMatch[2]);
+      await removeWorkspaceMember(user.userId, wsRemoveMemberMatch[1], wsRemoveMemberMatch[2]);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -563,7 +563,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      const invitations = listWorkspaceInvitations(user.userId, wsListInvitesMatch[1]);
+      const invitations = await listWorkspaceInvitations(user.userId, wsListInvitesMatch[1]);
       sendJSON(res, 200, { success: true, invitations });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -579,7 +579,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      revokeWorkspaceInvitation(user.userId, wsRevokeInviteMatch[1], wsRevokeInviteMatch[2]);
+      await revokeWorkspaceInvitation(user.userId, wsRevokeInviteMatch[1], wsRevokeInviteMatch[2]);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -595,7 +595,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      const profiles = listWorkspaceProfiles(user.userId, wsProfilesMatch[1]);
+      const profiles = await listWorkspaceProfiles(user.userId, wsProfilesMatch[1]);
       sendJSON(res, 200, { success: true, profiles });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -614,7 +614,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(ShareProfileToWorkspaceSchema, rawBody, res);
       if (!parsed.ok) return true;
-      const share = shareProfileToWorkspace(user.userId, wsShareMatch[1], parsed.data);
+      const share = await shareProfileToWorkspace(user.userId, wsShareMatch[1], parsed.data);
       sendJSON(res, 200, { success: true, share });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -630,7 +630,7 @@ export async function handleCloudSyncRoutes(
       return true;
     }
     try {
-      revokeProfileShare(user.userId, wsRevokeShareMatch[1], wsRevokeShareMatch[2]);
+      await revokeProfileShare(user.userId, wsRevokeShareMatch[1], wsRevokeShareMatch[2]);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
@@ -647,7 +647,7 @@ export async function handleCloudSyncRoutes(
     }
     try {
       const limit = parseInt(parsedUrl.searchParams.get('limit') || '50', 10);
-      const logs = getWorkspaceAuditLogs(user.userId, wsAuditMatch[1], limit);
+      const logs = await getWorkspaceAuditLogs(user.userId, wsAuditMatch[1], limit);
       sendJSON(res, 200, { success: true, logs });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 403 });
@@ -662,7 +662,7 @@ export async function handleCloudSyncRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized.' });
       return true;
     }
-    const envelope = getWorkspaceKeyEnvelope(user.userId, wsKeyMatch[1]);
+    const envelope = await getWorkspaceKeyEnvelope(user.userId, wsKeyMatch[1]);
     sendJSON(res, 200, { success: true, keyEnvelope: envelope });
     return true;
   }
@@ -677,7 +677,7 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(SetWorkspaceKeyEnvelopeSchema, rawBody, res);
       if (!parsed.ok) return true;
-      setWorkspaceKeyEnvelope(user.userId, wsKeyMatch[1], parsed.data.targetUserId, parsed.data.encryptedKey);
+      await setWorkspaceKeyEnvelope(user.userId, wsKeyMatch[1], parsed.data.targetUserId, parsed.data.encryptedKey);
       sendJSON(res, 200, { success: true });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });

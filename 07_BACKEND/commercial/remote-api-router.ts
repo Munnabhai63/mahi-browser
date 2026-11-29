@@ -12,7 +12,7 @@ import { URL } from 'node:url';
 import {
   RemoteApiService,
   checkRateLimitAsync,
-  getCachedIdempotentResponse,
+  getCachedIdempotentResponseAsync,
 } from '../services/remote-api-service.js';
 import { WebhookService } from '../services/webhook-service.js';
 import { getErrorStatusCode } from '../utils/http-security.js';
@@ -106,7 +106,7 @@ export async function handleRemoteApiRoutes(
   const rateLimitKey = auth.apiKeyId ? `key:${auth.apiKeyId}` : `usr:${auth.userId}`;
   const rateLimit = await checkRateLimitAsync(rateLimitKey);
   if (!rateLimit.allowed) {
-    RemoteApiService.getInstance().logAudit(
+    await RemoteApiService.getInstance().logAuditAsync(
       auth.apiKeyId || 'jwt',
       auth.userId,
       'RATE_LIMITED',
@@ -132,7 +132,7 @@ export async function handleRemoteApiRoutes(
 
   const idempotencyKey = (req.headers['idempotency-key'] as string) || '';
   if (idempotencyKey && (method === 'POST' || method === 'PUT')) {
-    const cached = getCachedIdempotentResponse(idempotencyKey, auth.userId);
+    const cached = await getCachedIdempotentResponseAsync(idempotencyKey, auth.userId);
     if (cached) {
       sendRemoteJSON(
         req,

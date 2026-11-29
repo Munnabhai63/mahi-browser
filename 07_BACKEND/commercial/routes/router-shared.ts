@@ -2,7 +2,7 @@ import type http from 'node:http';
 import crypto from 'node:crypto';
 import { verifyAccessToken } from '../../../05_AUTH/central-auth-service.js';
 import { verifyToken } from '../commercial-auth-service.js';
-import { verifyAdminAccess } from '../../../05_AUTH/admin-auth.js';
+import { verifyAdminAccess, verifyAdminAccessAsync } from '../../../05_AUTH/admin-auth.js';
 import { isValidAdminWebSecret } from '../../../08_SECURITY/install-secrets.js';
 import type { CommercialRole } from '../../../10_CONFIG/shared/types/commercial.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
@@ -564,7 +564,7 @@ export async function checkAdminAuthAsync(
 
   const headerSecret = req.headers['x-admin-secret'] as string;
   const secret = headerSecret || extractBodyAdminSecret(body);
-  if (secret && (verifyAdminAccess(secret) || isValidAdminWebSecret(secret))) {
+  if (secret && ((await verifyAdminAccessAsync(secret)) || isValidAdminWebSecret(secret))) {
     return {
       isAdmin: true,
       isNonStaff: false,
@@ -637,38 +637,45 @@ export const MAX_WEB_HANDOFF_SESSIONS = 5000;
 
 export function pruneWebHandoffSessions(): void {
   const now = Date.now();
+  const skipSqlite = isPostgresConfigured();
   for (const [code, session] of webHandoffSessions.entries()) {
     if (session.expiresAt <= now || session.used) {
       webHandoffSessions.delete(code);
-      try {
-        const db = getDatabase();
-        db.prepare('DELETE FROM web_handoff_sessions WHERE code = ?').run(code);
-      } catch (err) {
-        log.debug('Skipped expiring individual SQLite web_handoff_sessions row', {
-          err: err instanceof Error ? err.message : String(err),
-        });
+      if (!skipSqlite) {
+        try {
+          const db = getDatabase();
+          db.prepare('DELETE FROM web_handoff_sessions WHERE code = ?').run(code);
+        } catch (err) {
+          log.debug('Skipped expiring individual SQLite web_handoff_sessions row', {
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
   }
-  try {
-    const db = getDatabase();
-    db.prepare('DELETE FROM web_handoff_sessions WHERE expires_at <= ? OR used = 1').run(now);
-  } catch (err) {
-    log.debug('Skipped bulk pruning SQLite web_handoff_sessions', {
-      err: err instanceof Error ? err.message : String(err),
-    });
+  if (!skipSqlite) {
+    try {
+      const db = getDatabase();
+      db.prepare('DELETE FROM web_handoff_sessions WHERE expires_at <= ? OR used = 1').run(now);
+    } catch (err) {
+      log.debug('Skipped bulk pruning SQLite web_handoff_sessions', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 }
 
 export function _resetWebHandoffSessions(): void {
   webHandoffSessions.clear();
-  try {
-    const db = getDatabase();
-    db.prepare('DELETE FROM web_handoff_sessions').run();
-  } catch (err) {
-    log.debug('Skipped resetting SQLite web_handoff_sessions table', {
-      err: err instanceof Error ? err.message : String(err),
-    });
+  if (!isPostgresConfigured()) {
+    try {
+      const db = getDatabase();
+      db.prepare('DELETE FROM web_handoff_sessions').run();
+    } catch (err) {
+      log.debug('Skipped resetting SQLite web_handoff_sessions table', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
 }
 

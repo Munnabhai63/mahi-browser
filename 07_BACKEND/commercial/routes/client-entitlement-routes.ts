@@ -16,13 +16,12 @@ import {
 } from '../review-reward-service.js';
 import { getCentralUserByIdAsync, verifyAccessToken, type AuthUser } from '../../../05_AUTH/central-auth-service.js';
 import {
-  evaluateUserEntitlements,
   evaluateUserEntitlementsAsync,
-  activateCommercialLicenseForUser,
+  activateCommercialLicenseForUserAsync,
 } from '../commercial-entitlement-service.js';
-import { createDemoRequest } from '../demo-service.js';
-import { recordFunnelEvent } from '../funnel-service.js';
-import { getUserDevices, revokeCommercialDevice, registerOrUpdateDevice } from '../commercial-device-service.js';
+import { createDemoRequestAsync } from '../demo-service.js';
+import { recordFunnelEventAsync } from '../funnel-service.js';
+import { getUserDevicesAsync, revokeCommercialDeviceAsync, registerOrUpdateDeviceAsync } from '../commercial-device-service.js';
 import { evaluateServerStatus } from '../../../04_LICENSING/license-engine.js';
 import type { LicenseStatus } from '../../../10_CONFIG/shared/types/license.js';
 import {
@@ -31,9 +30,10 @@ import {
   syncCommercialPlansWithPostgresAsync,
 } from '../commercial-plan-service.js';
 import { buildPlanCatalogAsync } from '../pricing-admin-service.js';
-import { checkVersionCompatibility } from '../commercial-version-service.js';
+import { checkVersionCompatibilityAsync } from '../commercial-version-service.js';
 import { resolveCommercialPlan } from '../payment-service.js';
 import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
+import { resolvePgClient } from '../../../06_DATABASE/prisma-client.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
 import {
   fetchActivePgEntitlementAsync,
@@ -81,7 +81,7 @@ export async function handleClientEntitlementRoutes(
     const hwidParam = (parsedUrl.searchParams.get('hwid') || '').trim();
     const legacyHwidParam = (parsedUrl.searchParams.get('legacyHwid') || parsedUrl.searchParams.get('legacyDeviceId') || '').trim() || undefined;
 
-    const entitlements = evaluateUserEntitlements(auth.userId, hwidParam || undefined, undefined, legacyHwidParam);
+    const entitlements = await evaluateUserEntitlementsAsync(auth.userId, hwidParam || undefined, undefined, legacyHwidParam);
 
     // 1. Fetch authoritative central user record & active PG subscriptions/licenses
     let centralUser: AuthUser | null = null;
@@ -202,7 +202,7 @@ export async function handleClientEntitlementRoutes(
     const hwid = body.hwid || '';
     const legacyHwid = body.legacyHwid || body.legacyDeviceId || undefined;
     if (hwid) {
-      registerOrUpdateDevice({
+      await registerOrUpdateDeviceAsync({
         userId,
         deviceId: hwid,
         legacyDeviceId: legacyHwid,
@@ -218,7 +218,7 @@ export async function handleClientEntitlementRoutes(
     const rawBody = await parseBody(req);
     const parsed = validateStrictBody(DemoRequestSchema, rawBody, res);
     if (!parsed.ok) return true;
-    const result = createDemoRequest(parsed.data as unknown as Parameters<typeof createDemoRequest>[0]);
+    const result = await createDemoRequestAsync(parsed.data as unknown as Parameters<typeof createDemoRequestAsync>[0]);
     sendJSON(res, result.success ? 201 : 400, result);
     return true;
   }
@@ -227,8 +227,8 @@ export async function handleClientEntitlementRoutes(
     const rawBody = await parseBody(req);
     const parsed = validateStrictBody(FunnelTrackSchema, rawBody, res);
     if (!parsed.ok) return true;
-    const result = recordFunnelEvent({
-      ...(parsed.data as unknown as Parameters<typeof recordFunnelEvent>[0]),
+    const result = await recordFunnelEventAsync({
+      ...(parsed.data as unknown as Parameters<typeof recordFunnelEventAsync>[0]),
       ipAddress: clientIp,
     });
     sendJSON(res, result.success ? 200 : 400, result);
@@ -239,6 +239,89 @@ export async function handleClientEntitlementRoutes(
     const auth = await getAuthUserAsync(req);
     if (!auth) {
       sendJSON(res, 401, { success: false, error: 'Unauthorized. Bearer token required.' });
+      return true;
+    }
+
+    const pg = resolvePgClient(
+      ['licenses', 'license_devices', 'commercial_subscriptions', 'auth_users'],
+      'ClientEntitlementRoutes'
+    );
+
+    if (pg) {
+      const userLicenses = await pg.licenses.findMany({
+        where: { account_id: auth.userId },
+        orderBy: { created_at: 'desc' },
+      });
+      const sorted = [...userLicenses].sort((a, b) => {
+        const aRank = a.status === 'ACTIVE' ? 0 : 1;
+        const bRank = b.status === 'ACTIVE' ? 0 : 1;
+        return aRank - bRank;
+      });
+      const row = sorted[0];
+      if (!row) {
+        sendJSON(res, 404, { success: false, error: 'NO_LICENSE' });
+        return true;
+      }
+
+      const devicesCount = await pg.license_devices.count({
+        where: { license_id: row.id, status: 'ACTIVE' },
+      });
+
+      const evaluatedStatus = evaluateServerStatus(row.status as LicenseStatus, row.expires_at, row.revoked_at);
+      if (evaluatedStatus !== row.status) {
+        try {
+          await pg.licenses.update({
+            where: { id: row.id },
+            data: { status: evaluatedStatus },
+          });
+        } catch (err) {
+          log.warn('Failed updating evaluated license status in PostgreSQL', {
+            licenseId: row.id,
+            evaluatedStatus,
+            err: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      let planId = '';
+      if (row.notes) {
+        const match = row.notes.match(/Plan:\s*([^\s|]+)/i);
+        if (match) planId = match[1];
+      }
+      if (!planId) {
+        const subRow = await pg.commercial_subscriptions.findFirst({
+          where: { user_id: auth.userId },
+          orderBy: { created_at: 'desc' },
+          select: { plan_id: true },
+        });
+        if (subRow?.plan_id) planId = subRow.plan_id;
+        else {
+          const u = await pg.auth_users.findUnique({
+            where: { id: auth.userId },
+            select: { plan_id: true },
+          });
+          if (u?.plan_id) planId = u.plan_id;
+        }
+      }
+      if (!planId) planId = 'free';
+
+      const plan = getCommercialPlanById(planId);
+      const planName = plan ? plan.name : planId;
+
+      sendJSON(res, 200, {
+        success: true,
+        data: {
+          hasLicense: true,
+          keyMasked: row.key_masked,
+          planId,
+          planName,
+          status: evaluatedStatus,
+          deviceLimit: row.max_devices || 1,
+          devicesUsed: devicesCount,
+          validUntil: row.expires_at || null,
+          createdAt: row.created_at || null,
+        },
+      });
       return true;
     }
 
@@ -334,7 +417,7 @@ export async function handleClientEntitlementRoutes(
     const parsed = validateStrictBody(ActivateLicenseKeySchema, rawBody, res);
     if (!parsed.ok) return true;
     const body = parsed.data;
-    const result = activateCommercialLicenseForUser(auth.userId, body.licenseKey, body.deviceId, body.deviceName);
+    const result = await activateCommercialLicenseForUserAsync(auth.userId, body.licenseKey, body.deviceId, body.deviceName);
     sendJSON(res, result.success ? 200 : 400, result);
     return true;
   }
@@ -348,7 +431,7 @@ export async function handleClientEntitlementRoutes(
       sendJSON(res, 401, { success: false, error: 'Unauthorized. Bearer token required.' });
       return true;
     }
-    const devices = getUserDevices(auth.userId);
+    const devices = await getUserDevicesAsync(auth.userId);
     sendJSON(res, 200, { success: true, data: devices });
     return true;
   }
@@ -362,7 +445,7 @@ export async function handleClientEntitlementRoutes(
     const rawBody = await parseBody(req);
     const parsed = validateStrictBody(RevokeDeviceSchema, rawBody, res);
     if (!parsed.ok) return true;
-    const ok = revokeCommercialDevice(parsed.data.deviceId, { id: auth.userId, name: auth.email, role: auth.role }, auth.userId);
+    const ok = await revokeCommercialDeviceAsync(parsed.data.deviceId, { id: auth.userId, name: auth.email, role: auth.role }, auth.userId);
     sendJSON(res, 200, { success: ok });
     return true;
   }
@@ -445,7 +528,7 @@ export async function handleClientEntitlementRoutes(
 
   if (pathname === '/api/v1/updates/check' && method === 'GET') {
     const clientVersion = parsedUrl.searchParams.get('clientVersion') || '1.0.0';
-    const status = checkVersionCompatibility(clientVersion);
+    const status = await checkVersionCompatibilityAsync(clientVersion);
     sendJSON(res, 200, { success: true, data: status });
     return true;
   }

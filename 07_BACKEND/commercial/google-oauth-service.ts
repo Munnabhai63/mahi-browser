@@ -2,14 +2,16 @@ import crypto from 'node:crypto';
 import https from 'node:https';
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import { isPostgresConfigured, getCentralRepository } from '../../06_DATABASE/central-repository.js';
-import { signToken, getUserById } from './commercial-auth-service.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
+import { signToken, getUserById, getUserByIdAsync } from './commercial-auth-service.js';
 import {
+  ensurePgCommercialMirror,
   syncCommercialMirrorFromAuthSqlite,
   type AuthUserUnifiedRow,
 } from '../../05_AUTH/user-model-unifier.js';
 import { CANONICAL_PLAN_CATALOG } from './canonical-plan-catalog.js';
-import { recordFunnelEvent } from './funnel-service.js';
-import { logCommercialAudit } from './commercial-audit-service.js';
+import { recordFunnelEvent, recordFunnelEventAsync } from './funnel-service.js';
+import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 import {
   CURRENT_TERMS_VERSION,
   type CommercialRole,
@@ -305,10 +307,7 @@ export function normalizePlanId(planId?: string): string {
   return 'professional_50';
 }
 
-/**
- * Generates secure OAuth authorization parameters and registers state in SQLite
- */
-export function generateOAuthAuthorization(params: {
+function buildOAuthAuthorizationParams(params: {
   intent?: string;
   planId?: string;
   billingCycle?: string;
@@ -317,15 +316,12 @@ export function generateOAuthAuthorization(params: {
   handoff?: string;
   acceptedTerms?: boolean;
   termsVersion?: string;
-}): { authUrl: string; state: string; nonce: string; configured: boolean; redirectUri: string } {
+}) {
   const config = getGoogleOAuthConfig();
-  const db = getDatabase();
-
   const state = crypto.randomBytes(32).toString('hex');
   const nonce = crypto.randomBytes(16).toString('hex');
   const now = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString(); // 10 minutes TTL
-
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
   const intent = (params.intent || 'trial').toLowerCase();
   const planId = normalizePlanId(params.planId);
   const billingCycle = (params.billingCycle || 'annual').toLowerCase();
@@ -339,19 +335,32 @@ export function generateOAuthAuthorization(params: {
   const redirectUri = params.redirectUri || config.defaultRedirectUri;
   const acceptedTermsInt = params.acceptedTerms === true ? 1 : (params.acceptedTerms === false ? 0 : null);
   const termsVersion = params.termsVersion || null;
+  return {
+    config,
+    state,
+    nonce,
+    now,
+    expiresAt,
+    intent,
+    planId,
+    billingCycle,
+    returnUrl,
+    redirectUri,
+    acceptedTermsInt,
+    termsVersion,
+  };
+}
 
-  db.prepare(`
-    INSERT INTO oauth_states (
-      state, nonce, provider, intent, plan_id, billing_cycle, return_url, expires_at, created_at, accepted_terms, terms_version
-    ) VALUES (?, ?, 'google', ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(state, nonce, intent, planId, billingCycle, returnUrl, expiresAt, now, acceptedTermsInt, termsVersion);
-
+function finalizeOAuthAuthUrl(
+  config: ReturnType<typeof getGoogleOAuthConfig>,
+  state: string,
+  nonce: string,
+  redirectUri: string,
+) {
   if (!config.clientId || !config.clientSecret) {
     throw new Error('GOOGLE_OAUTH_NOT_CONFIGURED');
   }
-  const clientId = config.clientId;
-  const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=openid%20email%20profile&state=${state}&nonce=${nonce}&prompt=select_account`;
-
+  const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=openid%20email%20profile&state=${state}&nonce=${nonce}&prompt=select_account`;
   return {
     authUrl,
     state,
@@ -359,6 +368,67 @@ export function generateOAuthAuthorization(params: {
     configured: isGoogleOAuthConfigured(),
     redirectUri,
   };
+}
+
+/**
+ * Generates secure OAuth authorization parameters and registers state in SQLite
+ */
+export function generateOAuthAuthorization(params: {
+  intent?: string;
+  planId?: string;
+  billingCycle?: string;
+  returnUrl?: string;
+  redirectUri?: string;
+  handoff?: string;
+  acceptedTerms?: boolean;
+  termsVersion?: string;
+}): { authUrl: string; state: string; nonce: string; configured: boolean; redirectUri: string } {
+  const db = getDatabase();
+  const p = buildOAuthAuthorizationParams(params);
+
+  db.prepare(`
+    INSERT INTO oauth_states (
+      state, nonce, provider, intent, plan_id, billing_cycle, return_url, expires_at, created_at, accepted_terms, terms_version
+    ) VALUES (?, ?, 'google', ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(p.state, p.nonce, p.intent, p.planId, p.billingCycle, p.returnUrl, p.expiresAt, p.now, p.acceptedTermsInt, p.termsVersion);
+
+  return finalizeOAuthAuthUrl(p.config, p.state, p.nonce, p.redirectUri);
+}
+
+/**
+ * PG-first OAuth authorization generator (Cloud Gateway stores oauth_states in PostgreSQL).
+ */
+export async function generateOAuthAuthorizationAsync(params: {
+  intent?: string;
+  planId?: string;
+  billingCycle?: string;
+  returnUrl?: string;
+  redirectUri?: string;
+  handoff?: string;
+  acceptedTerms?: boolean;
+  termsVersion?: string;
+}): Promise<{ authUrl: string; state: string; nonce: string; configured: boolean; redirectUri: string }> {
+  const pg = resolvePgClient(['oauth_states'], 'google-oauth-state');
+  if (!pg) {
+    return generateOAuthAuthorization(params);
+  }
+  const p = buildOAuthAuthorizationParams(params);
+  await pg.oauth_states.create({
+    data: {
+      state: p.state,
+      nonce: p.nonce,
+      provider: 'google',
+      intent: p.intent,
+      plan_id: p.planId,
+      billing_cycle: p.billingCycle,
+      return_url: p.returnUrl,
+      expires_at: p.expiresAt,
+      created_at: p.now,
+      accepted_terms: p.acceptedTermsInt,
+      terms_version: p.termsVersion,
+    },
+  });
+  return finalizeOAuthAuthUrl(p.config, p.state, p.nonce, p.redirectUri);
 }
 
 /**
@@ -382,10 +452,46 @@ export function validateAndConsumeOAuthState(state: string): OAuthStateRecord | 
     state: row.state,
     nonce: row.nonce,
     provider: row.provider,
-    intent: row.intent,
-    planId: row.plan_id,
-    billingCycle: row.billing_cycle,
-    returnUrl: row.return_url,
+    intent: row.intent || 'trial',
+    planId: row.plan_id || 'professional_50',
+    billingCycle: row.billing_cycle || 'annual',
+    returnUrl: row.return_url || '/dashboard',
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+    acceptedTerms: row.accepted_terms === 1 ? true : (row.accepted_terms === 0 ? false : null),
+    termsVersion: row.terms_version || null,
+  };
+}
+
+/**
+ * PG-first single-use OAuth state validator & consumer.
+ */
+export async function validateAndConsumeOAuthStateAsync(state: string): Promise<OAuthStateRecord | null> {
+  if (!state || typeof state !== 'string') return null;
+  const pg = resolvePgClient(['oauth_states'], 'google-oauth-state');
+  if (!pg) {
+    return validateAndConsumeOAuthState(state);
+  }
+  const row = await pg.oauth_states.findUnique({ where: { state } });
+  if (!row) return null;
+
+  const deleted = await pg.oauth_states.deleteMany({ where: { state } });
+  if (deleted.count === 0) {
+    return null;
+  }
+
+  if (new Date(row.expires_at) < new Date()) {
+    return null;
+  }
+
+  return {
+    state: row.state,
+    nonce: row.nonce,
+    provider: row.provider,
+    intent: row.intent || 'trial',
+    planId: row.plan_id || 'professional_50',
+    billingCycle: row.billing_cycle || 'annual',
+    returnUrl: row.return_url || '/dashboard',
     expiresAt: row.expires_at,
     createdAt: row.created_at,
     acceptedTerms: row.accepted_terms === 1 ? true : (row.accepted_terms === 0 ? false : null),
@@ -672,17 +778,257 @@ export async function verifyGoogleIdToken(idToken: string): Promise<GoogleClaims
   };
 }
 
+async function authenticateWithGoogleClaimsPgAsync(
+  pg: NonNullable<ReturnType<typeof resolvePgClient>>,
+  claims: GoogleClaims,
+  stateRecord?: OAuthStateRecord | null,
+  clientIp: string = '127.0.0.1',
+): Promise<GoogleAuthResult> {
+  const cleanEmail = claims.email.trim().toLowerCase();
+  const now = new Date().toISOString();
+  const intent = stateRecord?.intent || 'trial';
+  const planId = normalizePlanId(stateRecord?.planId);
+  const billingCycle = stateRecord?.billingCycle || 'annual';
+  const profileQuota = deriveProfileQuota(planId);
+  const returnUrl = resolvePostAuthRedirect({
+    intent,
+    planId,
+    billingCycle,
+    returnUrl: stateRecord?.returnUrl,
+  });
+  const repo = isPostgresConfigured() ? getCentralRepository() : null;
+
+  let pgUser =
+    (await pg.auth_users.findFirst({ where: { google_sub: claims.sub } })) ??
+    (await pg.auth_users.findFirst({
+      where: { OR: [{ normalized_email: cleanEmail }, { email: cleanEmail }] },
+    }));
+
+  if (!pgUser && repo) {
+    const repoUser = await repo.findAuthUserByEmail(cleanEmail).catch(() => null);
+    if (repoUser) {
+      pgUser = await pg.auth_users.findUnique({ where: { id: repoUser.id } });
+    }
+  }
+
+  if (pgUser?.google_sub && pgUser.google_sub !== claims.sub) {
+    return {
+      success: false,
+      isNewAccount: false,
+      isLinked: false,
+      trialActive: false,
+      returnUrl: '/signup',
+      error: 'GOOGLE_SUB_MISMATCH: This account is already linked to a different Google identity.',
+    };
+  }
+
+  if (pgUser?.status && pgUser.status !== 'ACTIVE') {
+    await logCommercialAuditAsync({
+      actorId: pgUser.id,
+      actorName: claims.name || cleanEmail,
+      actorRole: (pgUser.role || 'USER') as CommercialRole,
+      action: 'OAUTH_LOGIN_BLOCKED',
+      targetType: 'USER',
+      targetId: pgUser.id,
+      details: `Google login rejected because account is ${pgUser.status}: ${cleanEmail}`,
+      ipAddress: clientIp,
+      result: 'FAILURE',
+    });
+    return {
+      success: false,
+      isNewAccount: false,
+      isLinked: false,
+      trialActive: false,
+      returnUrl: '/signup',
+      error: `ACCOUNT_SUSPENDED: Account is ${pgUser.status}.`,
+    };
+  }
+
+  let userId: string;
+  let isNewAccount = false;
+  let isLinked = false;
+  const acceptedTermsInt = stateRecord?.acceptedTerms === true ? 1 : (stateRecord?.acceptedTerms === false ? 0 : null);
+  const termsVersion = stateRecord?.termsVersion || null;
+
+  if (pgUser) {
+    userId = pgUser.id;
+    isLinked = !pgUser.google_sub || pgUser.auth_provider !== 'GOOGLE';
+    const nextAvatar = claims.picture || pgUser.avatar_url || null;
+
+    await pg.auth_users.update({
+      where: { id: userId },
+      data: {
+        google_sub: claims.sub,
+        avatar_url: nextAvatar,
+        email_verified: 1,
+        last_login_at: now,
+        updated_at: now,
+      },
+    });
+    await ensurePgCommercialMirror(pg, userId);
+
+    if (repo && acceptedTermsInt !== null && pgUser.accepted_terms !== 1) {
+      try {
+        await repo.updateAuthUserTerms(userId, acceptedTermsInt, termsVersion || CURRENT_TERMS_VERSION);
+      } catch (err) {
+        log.error('[GoogleOAuth] PG terms write error', err);
+      }
+    }
+
+    await logCommercialAuditAsync({
+      actorId: userId,
+      actorName: pgUser.name || claims.name || cleanEmail,
+      actorRole: (pgUser.role || 'USER') as CommercialRole,
+      action: isLinked ? 'OAUTH_LINK_GOOGLE' : 'OAUTH_LOGIN_GOOGLE',
+      targetType: 'USER',
+      targetId: userId,
+      details: `Google identity (${claims.sub}) linked/authenticated in PG: ${cleanEmail}`,
+      ipAddress: clientIp,
+      result: 'SUCCESS',
+    });
+  } else {
+    isNewAccount = true;
+    userId = `usr_${crypto.randomUUID()}`;
+    const displayName = (claims.name || cleanEmail.split('@')[0] || 'Google User').trim();
+    const avatarUrl = claims.picture || null;
+    const isTrial = intent === 'trial';
+    const trialStartedAt = isTrial ? now : null;
+    const trialExpiresAt = isTrial ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null;
+    const trialUsed = isTrial ? 1 : 0;
+    const pendingPlanId = intent === 'paid' ? planId : null;
+    const pendingBillingCycle = intent === 'paid' ? billingCycle : null;
+    const initialPlanId = intent === 'paid' ? 'free' : planId;
+    const initialProfileQuota = intent === 'paid' ? 15 : profileQuota;
+
+    await pg.auth_users.create({
+      data: {
+        id: userId,
+        email: cleanEmail,
+        normalized_email: cleanEmail,
+        password_hash: 'OAUTH_GOOGLE',
+        salt: 'OAUTH_GOOGLE',
+        name: displayName,
+        role: 'USER',
+        status: 'ACTIVE',
+        email_verified: 1,
+        email_verified_at: now,
+        plan_id: initialPlanId,
+        profile_quota: initialProfileQuota,
+        trial_started_at: trialStartedAt,
+        trial_expires_at: trialExpiresAt,
+        trial_used: trialUsed,
+        signup_intent: intent,
+        google_sub: claims.sub,
+        avatar_url: avatarUrl,
+        auth_provider: 'GOOGLE',
+        created_at: now,
+        updated_at: now,
+        last_login_at: now,
+        accepted_terms: acceptedTermsInt !== null ? acceptedTermsInt : 0,
+        terms_version: termsVersion || CURRENT_TERMS_VERSION,
+      },
+    });
+    await ensurePgCommercialMirror(pg, userId);
+    await pg.commercial_users.updateMany({
+      where: { id: userId },
+      data: {
+        pending_plan_id: pendingPlanId,
+        pending_billing_cycle: pendingBillingCycle,
+        updated_at: now,
+      },
+    });
+
+    if (isTrial) {
+      await pg.commercial_subscriptions.create({
+        data: {
+          id: `sub_${crypto.randomUUID()}`,
+          user_id: userId,
+          plan_id: planId,
+          status: 'ACTIVE',
+          billing_cycle: 'TRIAL',
+          starts_at: now,
+          expires_at: trialExpiresAt,
+          payment_provider: 'GOOGLE_OAUTH_TRIAL',
+          created_at: now,
+        },
+      });
+    }
+
+    await logCommercialAuditAsync({
+      actorId: userId,
+      actorName: displayName,
+      actorRole: 'USER',
+      action: 'OAUTH_REGISTER_GOOGLE',
+      targetType: 'USER',
+      targetId: userId,
+      details: `New user account created via Google OAuth in PG: ${cleanEmail} (Plan: ${planId})`,
+      ipAddress: clientIp,
+      result: 'SUCCESS',
+    });
+
+    try {
+      await recordFunnelEventAsync({
+        eventName: 'signup_completed',
+        userId,
+        planId,
+        ipAddress: clientIp,
+        metadata: { provider: 'google', intent, planId },
+      });
+      if (isTrial) {
+        await recordFunnelEventAsync({
+          eventName: 'trial_activated',
+          userId,
+          planId,
+          ipAddress: clientIp,
+        });
+      }
+    } catch (funnelErr) {
+      log.debug('Skipped Google OAuth PG funnel telemetry write', {
+        err: funnelErr instanceof Error ? funnelErr.message : String(funnelErr),
+      });
+    }
+  }
+
+  const user: GoogleAuthUser = (await getUserByIdAsync(userId)) || {
+    id: userId,
+    email: cleanEmail,
+    name: (claims.name || pgUser?.name || cleanEmail.split('@')[0] || 'Google User').trim(),
+    role: (pgUser?.role || 'USER') as CommercialRole,
+    status: (pgUser?.status || 'ACTIVE') as CommercialUserStatus,
+    planId: pgUser?.plan_id || planId,
+    trialExpiresAt: pgUser?.trial_expires_at || null,
+    avatarUrl: claims.picture || pgUser?.avatar_url || null,
+    createdAt: pgUser?.created_at || now,
+    updatedAt: now,
+  };
+  const token = signToken({ userId: user.id, email: user.email, role: user.role });
+  const isTrialActive = Boolean(user.trialExpiresAt && new Date(user.trialExpiresAt) > new Date());
+
+  return {
+    success: true,
+    token,
+    user: {
+      ...user,
+      googleSub: claims.sub,
+      avatarUrl: claims.picture || user.avatarUrl,
+    },
+    isNewAccount,
+    isLinked,
+    trialActive: isTrialActive,
+    trialExpiresAt: user.trialExpiresAt,
+    returnUrl,
+  };
+}
+
 /**
  * Unifies Google OAuth identity with Central Auth, preserving plan/trial intent
- * Asynchronous version that synchronizes to Supabase PostgreSQL (auth_users) and local SQLite.
+ * Asynchronous version that stores all state in PostgreSQL when active, or SQLite locally.
  */
 export async function authenticateWithGoogleClaimsAsync(
   claims: GoogleClaims,
   stateRecord?: OAuthStateRecord | null,
   clientIp: string = '127.0.0.1'
 ): Promise<GoogleAuthResult> {
-  const db = getDatabase();
-
   if (
     claims?.email_verified !== true ||
     typeof claims.sub !== 'string' ||
@@ -699,6 +1045,16 @@ export async function authenticateWithGoogleClaimsAsync(
       error: 'GOOGLE_EMAIL_NOT_VERIFIED: Verified Google subject and email are required.',
     };
   }
+
+  const pgFull = resolvePgClient(
+    ['auth_users', 'commercial_users', 'commercial_subscriptions'],
+    'GoogleOAuthService',
+  );
+  if (pgFull) {
+    return authenticateWithGoogleClaimsPgAsync(pgFull, claims, stateRecord, clientIp);
+  }
+
+  const db = getDatabase();
 
   const cleanEmail = claims.email.trim().toLowerCase();
   const now = new Date().toISOString();

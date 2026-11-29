@@ -1,6 +1,7 @@
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import type { SoftwareVersionRecord, CommercialRole } from '../../10_CONFIG/shared/types/commercial.js';
-import { logCommercialAudit } from './commercial-audit-service.js';
+import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 
 export const CURRENT_SOFTWARE_VERSION = '2.0.0';
 
@@ -15,21 +16,93 @@ interface SqliteSoftwareVersionRow {
   released_at: string;
 }
 
+function buildDefaultVersion(): SoftwareVersionRecord {
+  return {
+    id: 'ver_2.0.0',
+    version: '2.0.0',
+    releaseNotes: 'MAHI Browser Commercial Release with User & Admin Control Architecture.',
+    minSupportedVersion: '1.0.0',
+    downloadUrlSetup: '/download/setup',
+    downloadUrlPortable: '/download/portable',
+    isMandatory: false,
+    releasedAt: new Date().toISOString(),
+  };
+}
+
+function mapVersionRow(r: SqliteSoftwareVersionRow): SoftwareVersionRecord {
+  return {
+    id: r.id,
+    version: r.version,
+    releaseNotes: r.release_notes,
+    minSupportedVersion: r.min_supported_version,
+    downloadUrlSetup: r.download_url_setup || undefined,
+    downloadUrlPortable: r.download_url_portable || undefined,
+    isMandatory: Boolean(r.is_mandatory),
+    releasedAt: r.released_at,
+  };
+}
+
+function computeVersionCompatibility(versions: SoftwareVersionRecord[], clientVersion: string) {
+  const latest = versions[0];
+  if (!latest) {
+    return {
+      isCompatible: true,
+      currentLatest: CURRENT_SOFTWARE_VERSION,
+      hasUpdate: false,
+      isMandatoryUpdate: false,
+    };
+  }
+
+  const isBelowMin = compareSemver(clientVersion, latest.minSupportedVersion) < 0;
+  const hasUpdate = compareSemver(clientVersion, latest.version) < 0;
+
+  return {
+    isCompatible: !isBelowMin,
+    currentLatest: latest.version,
+    hasUpdate,
+    isMandatoryUpdate: isBelowMin || latest.isMandatory,
+    releaseNotes: latest.releaseNotes,
+  };
+}
+
+export async function getSoftwareVersionsAsync(): Promise<SoftwareVersionRecord[]> {
+  const pg = resolvePgClient(['software_versions'], 'CommercialVersionService');
+  if (!pg) {
+    return getSoftwareVersions();
+  }
+
+  const rows = await pg.software_versions.findMany({
+    orderBy: { released_at: 'desc' },
+  });
+
+  if (rows.length === 0) {
+    const defaultVersion = buildDefaultVersion();
+    await pg.software_versions.upsert({
+      where: { id: defaultVersion.id },
+      update: {},
+      create: {
+        id: defaultVersion.id,
+        version: defaultVersion.version,
+        release_notes: defaultVersion.releaseNotes,
+        min_supported_version: defaultVersion.minSupportedVersion,
+        download_url_setup: defaultVersion.downloadUrlSetup || null,
+        download_url_portable: defaultVersion.downloadUrlPortable || null,
+        is_mandatory: defaultVersion.isMandatory ? 1 : 0,
+        released_at: defaultVersion.releasedAt,
+      },
+    });
+    return [defaultVersion];
+  }
+
+  return rows.map(mapVersionRow);
+}
+
 export function getSoftwareVersions(): SoftwareVersionRecord[] {
   const db = getDatabase();
   const rows = db.prepare('SELECT * FROM software_versions ORDER BY released_at DESC').all() as SqliteSoftwareVersionRow[];
 
   if (rows.length === 0) {
-    const defaultVersion: SoftwareVersionRecord = {
-      id: 'ver_2.0.0',
-      version: '2.0.0',
-      releaseNotes: 'MAHI Browser Commercial Release with User & Admin Control Architecture.',
-      minSupportedVersion: '1.0.0',
-      downloadUrlSetup: '/download/setup',
-      downloadUrlPortable: '/download/portable',
-      isMandatory: false,
-      releasedAt: new Date().toISOString(),
-    };
+    const defaultVersion = buildDefaultVersion();
 
     db.prepare(`
       INSERT OR REPLACE INTO software_versions (
@@ -49,16 +122,75 @@ export function getSoftwareVersions(): SoftwareVersionRecord[] {
     return [defaultVersion];
   }
 
-  return rows.map((r) => ({
-    id: r.id,
-    version: r.version,
-    releaseNotes: r.release_notes,
-    minSupportedVersion: r.min_supported_version,
-    downloadUrlSetup: r.download_url_setup || undefined,
-    downloadUrlPortable: r.download_url_portable || undefined,
-    isMandatory: Boolean(r.is_mandatory),
-    releasedAt: r.released_at,
-  }));
+  return rows.map(mapVersionRow);
+}
+
+export async function publishSoftwareVersionAsync(
+  dto: {
+    version: string;
+    releaseNotes: string;
+    minSupportedVersion?: string;
+    downloadUrlSetup?: string;
+    downloadUrlPortable?: string;
+    isMandatory?: boolean;
+  },
+  actor: { id: string; name: string; role: CommercialRole }
+): Promise<SoftwareVersionRecord> {
+  const pg = resolvePgClient(['software_versions'], 'CommercialVersionService');
+  if (!pg) {
+    return publishSoftwareVersion(dto, actor);
+  }
+
+  const cleanVersion = dto.version.trim();
+  const cleanNotes = dto.releaseNotes.trim();
+  const cleanMin = dto.minSupportedVersion?.trim() || '1.0.0';
+  const id = `ver_${cleanVersion}`;
+  const now = new Date().toISOString();
+
+  await pg.software_versions.upsert({
+    where: { id },
+    update: {
+      version: cleanVersion,
+      release_notes: cleanNotes,
+      min_supported_version: cleanMin,
+      download_url_setup: dto.downloadUrlSetup || null,
+      download_url_portable: dto.downloadUrlPortable || null,
+      is_mandatory: dto.isMandatory ? 1 : 0,
+      released_at: now,
+    },
+    create: {
+      id,
+      version: cleanVersion,
+      release_notes: cleanNotes,
+      min_supported_version: cleanMin,
+      download_url_setup: dto.downloadUrlSetup || null,
+      download_url_portable: dto.downloadUrlPortable || null,
+      is_mandatory: dto.isMandatory ? 1 : 0,
+      released_at: now,
+    },
+  });
+
+  await logCommercialAuditAsync({
+    actorId: actor.id,
+    actorName: actor.name,
+    actorRole: actor.role,
+    action: 'VERSION_PUBLISHED',
+    targetType: 'SOFTWARE_VERSION',
+    targetId: cleanVersion,
+    details: `Published software release v${cleanVersion} (Mandatory: ${Boolean(dto.isMandatory)})`,
+    result: 'SUCCESS',
+  });
+
+  return {
+    id,
+    version: cleanVersion,
+    releaseNotes: cleanNotes,
+    minSupportedVersion: cleanMin,
+    downloadUrlSetup: dto.downloadUrlSetup,
+    downloadUrlPortable: dto.downloadUrlPortable,
+    isMandatory: Boolean(dto.isMandatory),
+    releasedAt: now,
+  };
 }
 
 export function publishSoftwareVersion(
@@ -114,6 +246,17 @@ export function publishSoftwareVersion(
   };
 }
 
+export async function checkVersionCompatibilityAsync(clientVersion: string): Promise<{
+  isCompatible: boolean;
+  currentLatest: string;
+  hasUpdate: boolean;
+  isMandatoryUpdate: boolean;
+  releaseNotes?: string;
+}> {
+  const versions = await getSoftwareVersionsAsync();
+  return computeVersionCompatibility(versions, clientVersion);
+}
+
 export function checkVersionCompatibility(clientVersion: string): {
   isCompatible: boolean;
   currentLatest: string;
@@ -121,28 +264,7 @@ export function checkVersionCompatibility(clientVersion: string): {
   isMandatoryUpdate: boolean;
   releaseNotes?: string;
 } {
-  const versions = getSoftwareVersions();
-  const latest = versions[0];
-
-  if (!latest) {
-    return {
-      isCompatible: true,
-      currentLatest: CURRENT_SOFTWARE_VERSION,
-      hasUpdate: false,
-      isMandatoryUpdate: false,
-    };
-  }
-
-  const isBelowMin = compareSemver(clientVersion, latest.minSupportedVersion) < 0;
-  const hasUpdate = compareSemver(clientVersion, latest.version) < 0;
-
-  return {
-    isCompatible: !isBelowMin,
-    currentLatest: latest.version,
-    hasUpdate,
-    isMandatoryUpdate: isBelowMin || latest.isMandatory,
-    releaseNotes: latest.releaseNotes,
-  };
+  return computeVersionCompatibility(getSoftwareVersions(), clientVersion);
 }
 
 function compareSemver(a: string, b: string): number {

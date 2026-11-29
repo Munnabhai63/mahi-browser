@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
+import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import type { ApiKeyRecord } from '../../10_CONFIG/shared/types/platform.js';
-import { logActivity } from './audit-service.js';
+import { logActivity, logActivityAsync } from './audit-service.js';
 
 export function hashApiKey(secretToken: string): string {
   return crypto.createHash('sha256').update(secretToken).digest('hex');
@@ -129,5 +130,112 @@ export function revokeApiKey(keyId: string, ownerUserId?: string): boolean {
     return false;
   }
   logActivity('API', 'WARNING', 'Revoke API Key', `Revoked API Key ID: ${keyId}`);
+  return true;
+}
+
+export async function generateApiKeyAsync(
+  name: string,
+  userId = 'owner',
+  scopes = ['profiles:read', 'profiles:write', 'profiles:launch', 'proxies:read']
+): Promise<{ keyRecord: ApiKeyRecord; secretKey: string }> {
+  const pg = resolvePgClient(['api_keys_v2'], 'ApiV2Service');
+  if (!pg) return generateApiKey(name, userId, scopes);
+
+  const id = crypto.randomUUID();
+  const rawHex = crypto.randomBytes(24).toString('hex');
+  const secretKey = `mahi_live_${rawHex}`;
+  const keyPrefix = secretKey.substring(0, 14);
+  const keyHash = hashApiKey(secretKey);
+  const now = new Date().toISOString();
+
+  await pg.api_keys_v2.create({
+    data: {
+      id,
+      user_id: userId,
+      name,
+      key_prefix: keyPrefix,
+      key_hash: keyHash,
+      scopes_json: JSON.stringify(scopes),
+      rate_limit_per_min: 120,
+      requests_count_month: 0,
+      created_at: now,
+    },
+  });
+
+  await logActivityAsync('API', 'INFO', 'Generate API Key', `Created API Key "${name}" (${keyPrefix}...)`);
+  return {
+    keyRecord: {
+      id,
+      userId,
+      name,
+      keyPrefix,
+      keyHash,
+      scopes,
+      rateLimitPerMin: 120,
+      requestsCountMonth: 0,
+      createdAt: now,
+    },
+    secretKey,
+  };
+}
+
+export async function getApiKeysAsync(userId?: string): Promise<ApiKeyRecord[]> {
+  const pg = resolvePgClient(['api_keys_v2'], 'ApiV2Service');
+  if (!pg) return getApiKeys(userId);
+
+  const rows = await pg.api_keys_v2.findMany({
+    where: userId ? { user_id: userId, revoked_at: null } : { revoked_at: null },
+    orderBy: { created_at: 'desc' },
+  });
+  return rows.map(mapApiKeyRow);
+}
+
+export async function getApiKeyByIdAsync(keyId: string): Promise<ApiKeyRecord | null> {
+  if (!keyId) return null;
+  const pg = resolvePgClient(['api_keys_v2'], 'ApiV2Service');
+  if (!pg) return getApiKeyById(keyId);
+
+  const row = await pg.api_keys_v2.findFirst({
+    where: { id: keyId, revoked_at: null },
+  });
+  return row ? mapApiKeyRow(row) : null;
+}
+
+export async function validateApiKeyAsync(secretKey: string): Promise<ApiKeyRecord | null> {
+  if (!secretKey) return null;
+  const pg = resolvePgClient(['api_keys_v2'], 'ApiV2Service');
+  if (!pg) return validateApiKey(secretKey);
+
+  const hash = hashApiKey(secretKey);
+  const row = await pg.api_keys_v2.findFirst({
+    where: { key_hash: hash, revoked_at: null },
+  });
+  if (!row) return null;
+
+  const now = new Date().toISOString();
+  const updated = await pg.api_keys_v2.update({
+    where: { id: row.id },
+    data: {
+      requests_count_month: { increment: 1 },
+      last_used_at: now,
+    },
+  });
+  return mapApiKeyRow(updated);
+}
+
+export async function revokeApiKeyAsync(keyId: string, ownerUserId?: string): Promise<boolean> {
+  const pg = resolvePgClient(['api_keys_v2'], 'ApiV2Service');
+  if (!pg) return revokeApiKey(keyId, ownerUserId);
+
+  const now = new Date().toISOString();
+  const res = await pg.api_keys_v2.updateMany({
+    where: ownerUserId
+      ? { id: keyId, user_id: ownerUserId, revoked_at: null }
+      : { id: keyId, revoked_at: null },
+    data: { revoked_at: now },
+  });
+  if (res.count === 0) return false;
+
+  await logActivityAsync('API', 'WARNING', 'Revoke API Key', `Revoked API Key ID: ${keyId}`);
   return true;
 }
