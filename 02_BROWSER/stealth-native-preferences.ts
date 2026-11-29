@@ -6,6 +6,10 @@ import { createLogger } from '../07_BACKEND/utils/logger.js';
 interface ChromiumPreferencesDocument {
   mahi?: Record<string, unknown>;
   gologin?: Record<string, unknown>;
+  intl?: {
+    accept_languages?: string;
+    [key: string]: unknown;
+  };
   security?: {
     https_first_mode_enabled?: boolean;
     [key: string]: unknown;
@@ -125,32 +129,37 @@ export function injectNativeStealthPreferences(
     const fakeVideoEnabled = Boolean(settings?.fakeVideoCapture?.enable && settings?.fakeVideoCapture?.filePath);
     const fakeVideoFile = fakeVideoEnabled ? String(settings?.fakeVideoCapture?.filePath || '') : '';
 
+    const canvasDisabled = fp.canvas === 'off' || fp.canvas === 'real';
+    const clientRectsDisabled = fp.clientRects === 'off' || fp.clientRects === 'real';
+    const audioDisabled = fp.audio === 'off' || fp.audio === 'real';
+    const webglDisabled = fp.webgl === 'off' || fp.webgl === 'real';
+
     const nativeMahiStealthConfig: Record<string, unknown> = {
       // 1. 2D Canvas Noise (Skia engine hooks)
-      canvasMode: fp.canvas === 'off' ? 'off' : 'noise',
-      canvasNoise: fp.canvas === 'off' ? 0 : canvasNoiseVal,
+      canvasMode: canvasDisabled ? 'off' : 'noise',
+      canvasNoise: canvasDisabled ? 0 : canvasNoiseVal,
       canvasCntPixels: 10,
 
       // 2. ClientRects DOM Jitter (Layout fingerprinting protection)
-      client_rects_noise_enable: fp.clientRects !== 'off',
-      get_client_rects_noise: fp.clientRects !== 'off',
+      client_rects_noise_enable: !clientRectsDisabled,
+      get_client_rects_noise: !clientRectsDisabled,
 
       // 3. AudioContext Floating Point Delta
       audioContext: {
-        enable: fp.audio !== 'off',
-        noiseValue: fp.audio !== 'off' ? audioNoiseVal : 0,
+        enable: !audioDisabled,
+        noiseValue: audioDisabled ? 0 : audioNoiseVal,
       },
 
       // 4. WebGL Native Metadata & Buffer Limits
       webgl: {
         metadata: {
-          mode: 'mask',
+          mode: webglDisabled ? 'off' : 'mask',
           vendor: webglVendor,
           renderer: webglRenderer,
         },
       },
-      webgl_noise_enable: fp.webgl !== 'off',
-      webgl_noise_value: fp.webgl !== 'off' ? webglNoiseVal : 0,
+      webgl_noise_enable: !webglDisabled,
+      webgl_noise_value: webglDisabled ? 0 : webglNoiseVal,
       webglParams: {
         antialiasing: true,
         textureMaxAnisotropyExt: 16,
@@ -246,7 +255,7 @@ export function injectNativeStealthPreferences(
     };
 
     // Timezone injection
-    if (locale.timezone) {
+    if (locale.timezone && String(locale.timezone).trim().toLowerCase() !== 'auto') {
       nativeMahiStealthConfig.timezone = {
         id: locale.timezone,
       };
@@ -280,6 +289,15 @@ export function injectNativeStealthPreferences(
     // Attach native schema to the root of Chromium Preferences
     prefs.mahi = nativeMahiStealthConfig;
     prefs.gologin = nativeMahiStealthConfig; // Legacy mirror for compatibility with C++ engine and existing tests
+
+    // Configure native Chromium intl.accept_languages so navigator.languages and HTTP Accept-Language match natively
+    if (languagesList.length > 0) {
+      if (!prefs.intl || typeof prefs.intl !== 'object' || Array.isArray(prefs.intl)) {
+        prefs.intl = {};
+      }
+      prefs.intl.accept_languages = languagesList.join(',');
+      prefs.intl.selected_languages = languagesList.join(',');
+    }
 
     // Disable HTTPS-First Mode interstitial to allow seamless proxy & HTTP testing
     if (!prefs.security || typeof prefs.security !== 'object') {

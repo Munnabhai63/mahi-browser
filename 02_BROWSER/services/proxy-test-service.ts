@@ -176,6 +176,116 @@ export async function resolveGeoLocation(target: string): Promise<GeoLocationDet
   return null;
 }
 
+const DIRECT_GEO_CACHE_TTL_MS = 5 * 60 * 1000;
+let cachedDirectGeo: { expiresAt: number; data: GeoLocationDetails } | null = null;
+let inFlightDirectGeoPromise: Promise<GeoLocationDetails | null> | null = null;
+
+/**
+ * Clears cached direct public IP geolocation (intended for unit tests).
+ */
+export function resetDirectGeoCacheForTesting(): void {
+  cachedDirectGeo = null;
+  inFlightDirectGeoPromise = null;
+}
+
+/**
+ * Resolves the host's public exit IP, country, and IANA timezone when running without a proxy
+ * (or when "auto" IP timezone/locale sync is requested). Results are cached for 5 minutes.
+ */
+export async function resolveDirectPublicGeoLocation(): Promise<GeoLocationDetails | null> {
+  if (cachedDirectGeo && cachedDirectGeo.expiresAt > Date.now()) {
+    return cachedDirectGeo.data;
+  }
+  if (inFlightDirectGeoPromise) {
+    return inFlightDirectGeoPromise;
+  }
+
+  inFlightDirectGeoPromise = (async () => {
+    // 1. Primary: ipwho.is (returns both IP and canonical IANA timezone ID)
+    try {
+      const res = await fetch('https://ipwho.is/', { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const data = (await res.json()) as IpWhoIsResponse;
+        if (data && data.success !== false && data.country_code && data.timezone?.id) {
+          const result: GeoLocationDetails = {
+            ip: data.ip || '',
+            country: data.country || 'United States',
+            countryCode: String(data.country_code).toUpperCase(),
+            region: data.region || undefined,
+            city: data.city || undefined,
+            timezone: data.timezone.id,
+            isp: data.connection?.isp || undefined,
+            asn: data.connection?.asn ? `AS${data.connection.asn}` : undefined,
+            org: data.connection?.org || undefined,
+          };
+          cachedDirectGeo = { expiresAt: Date.now() + DIRECT_GEO_CACHE_TTL_MS, data: result };
+          return result;
+        }
+      }
+    } catch (err) {
+      log.debug('Direct GeoIP lookup (ipwho.is) fell back', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // 2. Secondary: freeipapi.com
+    try {
+      const res = await fetch('https://freeipapi.com/api/json/', { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const data = (await res.json()) as FreeIpApiResponse;
+        if (data?.countryCode) {
+          const result: GeoLocationDetails = {
+            ip: data.ipAddress || '',
+            country: data.countryName || 'United States',
+            countryCode: String(data.countryCode).toUpperCase(),
+            region: data.regionName || undefined,
+            city: data.cityName || undefined,
+            timezone: data.timeZone || undefined,
+          };
+          cachedDirectGeo = { expiresAt: Date.now() + DIRECT_GEO_CACHE_TTL_MS, data: result };
+          return result;
+        }
+      }
+    } catch (err) {
+      log.debug('Direct GeoIP lookup (freeipapi.com) fell back', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // 3. Tertiary: ipapi.co
+    try {
+      const res = await fetch('https://ipapi.co/json/', { signal: AbortSignal.timeout(3000) });
+      if (res.ok) {
+        const data = (await res.json()) as IpApiCoResponse;
+        if (data?.country_code) {
+          const result: GeoLocationDetails = {
+            ip: data.ip || '',
+            country: data.country_name || 'United States',
+            countryCode: String(data.country_code).toUpperCase(),
+            region: data.region || undefined,
+            city: data.city || undefined,
+            timezone: data.timezone || undefined,
+            org: data.org || undefined,
+            asn: data.asn || undefined,
+          };
+          cachedDirectGeo = { expiresAt: Date.now() + DIRECT_GEO_CACHE_TTL_MS, data: result };
+          return result;
+        }
+      }
+    } catch (err) {
+      log.debug('Direct GeoIP lookup (ipapi.co) fell back', {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    return null;
+  })().finally(() => {
+    inFlightDirectGeoPromise = null;
+  });
+
+  return inFlightDirectGeoPromise;
+}
+
 /**
  * Performs true end-to-end HTTPS CONNECT through the proxy to verify real internet connectivity
  * and retrieves the actual public exit IP that websites will see.

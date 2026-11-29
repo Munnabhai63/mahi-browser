@@ -10,9 +10,11 @@ import {
   type LauncherFingerprintSettings,
   type LauncherProfileSettings,
   type StealthScriptContext,
+  isRealHardwareFingerprintMode,
+  resolveDynamicWindowsPlatformVersion,
   resolveEffectiveWebrtcPolicy,
 } from './launcher-shared.js';
-import { getProfileDebugPort } from './cdp-attach-helper.js';
+import { getProfileDebugPort, type CdpUserAgentOverrideOptions } from './cdp-attach-helper.js';
 import {
   buildStealthCoreScript,
   buildBackgroundWorkerScript,
@@ -23,7 +25,8 @@ function resolveStealthContext(
   profileId: string,
   profileName: string,
   settings?: LauncherProfileSettings | null,
-  explicitDebugPort?: number
+  explicitDebugPort?: number,
+  binaryVersion?: string
 ): StealthScriptContext {
   const safeProfileName = profileName || profileId || 'Profile 1';
   const numMatch = safeProfileName.match(/\d+/);
@@ -59,10 +62,34 @@ function resolveStealthContext(
 
   const clientHintsPlatform = isMobile ? 'Android' : isMac ? 'macOS' : isLinux ? 'Linux' : 'Windows';
   const clientHintsModel = isMobile ? mobileModel : '';
-  const clientHintsPlatformVersion = isMobile ? mobileOsVersion : isMac ? '14.5.0' : isLinux ? '6.5.0' : '15.0.0';
+  const explicitWinPlatformVer =
+    !isMobile &&
+    !isMac &&
+    !isLinux &&
+    fp.clientHints?.platform === 'Windows' &&
+    typeof fp.clientHints?.platformVersion === 'string' &&
+    fp.clientHints.platformVersion.trim().length > 0
+      ? fp.clientHints.platformVersion.trim()
+      : '';
+  const clientHintsPlatformVersion = isMobile
+    ? mobileOsVersion
+    : isMac
+      ? '14.5.0'
+      : isLinux
+        ? '6.5.0'
+        : explicitWinPlatformVer || resolveDynamicWindowsPlatformVersion();
   const clientHintsArch = isMobile ? 'arm' : isMac ? (isMacArm ? 'arm' : 'x86') : isLinux ? 'x86_64' : 'x86';
   const chromeVerMatch = ua.match(/Chrome\/([0-9.]+)/i);
-  const chromeFullVer = chromeVerMatch ? chromeVerMatch[1] : CHROMIUM_PRODUCTION_VERSION;
+  const rawUaVersion = chromeVerMatch?.[1] || '';
+  const isQuad = (v: unknown): v is string => typeof v === 'string' && /^\d+\.\d+\.\d+\.\d+$/.test(v.trim());
+  const explicitBinaryVer = isQuad(binaryVersion) ? binaryVersion.trim() : '';
+  const nonReducedUaVer = isQuad(rawUaVersion) && !rawUaVersion.endsWith('.0.0.0') ? rawUaVersion : '';
+  const nonReducedSettingsVer =
+    isQuad(settings?.browser?.version) && !settings.browser.version.endsWith('.0.0.0')
+      ? settings.browser.version.trim()
+      : '';
+  const chromeFullVer =
+    explicitBinaryVer || nonReducedUaVer || nonReducedSettingsVer || CHROMIUM_PRODUCTION_VERSION;
   const chromeMajorVer = chromeFullVer.split('.')[0] || '138';
 
   const rawLangs = settings?.locale?.languagesList || settings?.locale?.languages || settings?.locale?.language;
@@ -76,7 +103,7 @@ function resolveStealthContext(
       : ['en-US', 'en'];
   const acceptLanguageHeader = languagesList
     .map((l: string, idx: number) => (idx === 0 ? l : `${l};q=${Math.max(0.1, 1 - idx * 0.1).toFixed(1)}`))
-    .join(', ');
+    .join(',');
 
   const profileDebugPort = explicitDebugPort !== undefined ? explicitDebugPort : getProfileDebugPort(profileId);
   const isCamoufox = settings?.browser?.engine === 'camoufox';
@@ -124,23 +151,54 @@ function resolveStealthContext(
           ]
         : [
             'Arial',
+            'Bahnschrift',
             'Calibri',
             'Cambria',
+            'Cambria Math',
+            'Candara',
+            'Comic Sans MS',
             'Consolas',
+            'Constantia',
+            'Corbel',
             'Courier New',
+            'Ebrima',
+            'Franklin Gothic Medium',
+            'Gabriola',
+            'Gadugi',
             'Georgia',
+            'Impact',
+            'Leelawadee UI',
             'Lucida Console',
+            'Lucida Sans Unicode',
+            'Malgun Gothic',
+            'Microsoft JhengHei',
+            'Microsoft Sans Serif',
+            'Microsoft YaHei',
             'MS Sans Serif',
+            'Nirmala UI',
+            'Palatino Linotype',
+            'Segoe Print',
+            'Segoe Script',
             'Segoe UI',
+            'Segoe UI Emoji',
+            'Segoe UI Historic',
+            'Segoe UI Symbol',
+            'SimSun',
+            'Sitka Text',
+            'Sylfaen',
+            'Symbol',
             'Tahoma',
             'Times New Roman',
             'Trebuchet MS',
             'Verdana',
+            'Webdings',
+            'Wingdings',
+            'Yu Gothic',
           ];
-  const allowedFonts: string[] =
-    Array.isArray(fp.fonts) && fp.fonts.length > 0
-      ? fp.fonts.map((f: unknown) => String(f)).filter(Boolean)
-      : defaultOsFonts;
+  const hasExplicitFonts = Array.isArray(fp.fonts) && fp.fonts.length > 0;
+  const allowedFonts: string[] = hasExplicitFonts
+    ? (fp.fonts as unknown[]).map((f: unknown) => String(f)).filter(Boolean)
+    : defaultOsFonts;
 
   const hasCustomNonLegacyGrease = Boolean(
     fp.clientHints?.brands &&
@@ -200,6 +258,7 @@ function resolveStealthContext(
     effectiveBrands,
     effectiveFullVersionList,
     allowedFonts,
+    hasExplicitFonts,
     glLimits,
     osVoiceProfile: isMobile ? 'android' : isMac ? 'macos' : isLinux ? 'linux' : 'windows',
     targetScreenWidth: settings?.display?.screenWidth || (isMobile ? 412 : 1920),
@@ -213,7 +272,7 @@ function resolveStealthContext(
     targetTimezone: settings?.locale?.timezone || '',
     hardwareConcurrency:
       fp.hardwareConcurrency || (isMobile ? 8 : isMac ? (isMacArm ? 12 : 8) : isLinux ? 8 : 16),
-    deviceMemory: fp.deviceMemory || (isMobile ? 8 : isLinux ? 8 : 16),
+    deviceMemory: fp.deviceMemory || 8,
     platformStr: isMobile ? 'Linux armv8l' : isMac ? 'MacIntel' : isLinux ? 'Linux x86_64' : 'Win32',
     maxTouchPoints: fp.maxTouchPoints !== undefined ? fp.maxTouchPoints : isMobile ? 5 : 0,
     userAgent: ua,
@@ -223,6 +282,7 @@ function resolveStealthContext(
     audioMode: fp.audio || 'noise',
     webglMode: fp.webgl || 'noise',
     clientRectsMode: fp.clientRects || 'noise',
+    realHardwareMode: isRealHardwareFingerprintMode(settings),
     gpuSpoofOn,
     gpuVendor: gpuSpoofOn ? (fp.webglVendor as string) : '',
     gpuRenderer: gpuSpoofOn ? (fp.webglRenderer as string) : '',
@@ -323,6 +383,41 @@ function buildDnrRules(ctx: StealthScriptContext) {
 }
 
 /**
+ * Derives coherent CDP Emulation.setUserAgentOverride payload matching the DNR headers
+ * so Chromium C++ sets navigator.userAgent, platform, languages, and userAgentData without JS hooks.
+ */
+export function resolveCdpUserAgentOverride(
+  profileId: string,
+  profileName: string,
+  settings?: LauncherProfileSettings | null,
+  binaryVersion?: string
+): CdpUserAgentOverrideOptions | undefined {
+  if (settings?.browser?.engine === 'camoufox') {
+    return undefined;
+  }
+  const ctx = resolveStealthContext(profileId, profileName, settings, 0, binaryVersion);
+  if (!ctx.userAgent) {
+    return undefined;
+  }
+  return {
+    userAgent: ctx.userAgent,
+    acceptLanguage: ctx.languagesList.join(','),
+    platform: ctx.platformStr,
+    userAgentMetadata: {
+      brands: ctx.effectiveBrands,
+      fullVersionList: ctx.effectiveFullVersionList,
+      platform: ctx.clientHintsPlatform,
+      platformVersion: ctx.clientHintsPlatformVersion,
+      architecture: ctx.clientHintsArch,
+      model: ctx.clientHintsModel,
+      mobile: ctx.isMobile,
+      bitness: '64',
+      wow64: false,
+    },
+  };
+}
+
+/**
  * Creates or updates the MAHI Anti-Detect & Fingerprint Guard Extension in the profile directory.
  * Injects deterministic Canvas, WebGL, Audio noise, and removes all automation traces.
  */
@@ -331,16 +426,18 @@ export function ensureProfileStealthExtension(
   profileId: string,
   profileName: string,
   settings?: LauncherProfileSettings | null,
-  options?: { nativeStealthActive?: boolean; debugPort?: number } | boolean
+  options?: { nativeStealthActive?: boolean; debugPort?: number; binaryVersion?: string } | boolean
 ): string {
   const isNativeStealth = typeof options === 'boolean' ? options : Boolean(options?.nativeStealthActive);
   const explicitDebugPort = typeof options === 'object' ? options?.debugPort : undefined;
+  const explicitBinaryVersion = typeof options === 'object' ? options?.binaryVersion : undefined;
   const extDir = path.join(storageDir, 'mahi_title_extension');
   if (!fs.existsSync(extDir)) {
     fs.mkdirSync(extDir, { recursive: true });
   }
 
-  const ctx = resolveStealthContext(profileId, profileName, settings, explicitDebugPort);
+  const ctx = resolveStealthContext(profileId, profileName, settings, explicitDebugPort, explicitBinaryVersion);
+  const omitMainWorldStealth = isNativeStealth || Boolean(ctx.realHardwareMode);
 
   // Manifest V3 Extension with declarativeNetRequest Client Hints spoofing
   const manifest = {
@@ -365,7 +462,7 @@ export function ensureProfileStealthExtension(
         },
       ],
     },
-    content_scripts: isNativeStealth
+    content_scripts: omitMainWorldStealth
       ? [
           {
             matches: ['http://*/*', 'https://*/*', '<all_urls>'],
@@ -404,7 +501,7 @@ export function ensureProfileStealthExtension(
 
   fs.writeFileSync(path.join(extDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
   fs.writeFileSync(path.join(extDir, 'rules.json'), JSON.stringify(dnrRules, null, 2), 'utf8');
-  if (!isNativeStealth) {
+  if (!omitMainWorldStealth) {
     fs.writeFileSync(path.join(extDir, 'stealth-core.js'), stealthCoreJs, 'utf8');
   } else {
     const oldStealthCore = path.join(extDir, 'stealth-core.js');

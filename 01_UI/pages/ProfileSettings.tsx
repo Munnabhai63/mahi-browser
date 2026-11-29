@@ -587,6 +587,50 @@ export const ProfileSettingsPage: React.FC<ProfileSettingsProps> = ({ onNavigate
               </div>
             </div>
 
+            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <label
+                htmlFor="field-fingerprint-mode"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+              >
+                Hardware Fingerprint Mode (Canvas / WebGL / Audio / ClientRects)
+              </label>
+              <select
+                id="field-fingerprint-mode"
+                value={
+                  settings.fingerprint?.canvas === 'real' &&
+                  settings.fingerprint?.webgl === 'real' &&
+                  settings.fingerprint?.audio === 'real' &&
+                  settings.fingerprint?.clientRects === 'real'
+                    ? 'real'
+                    : 'noise'
+                }
+                onChange={(e) => {
+                  const mode = e.target.value === 'real' ? 'real' : 'noise';
+                  const useNoise = mode === 'noise';
+                  setSettings({
+                    ...settings,
+                    fingerprint: {
+                      ...settings.fingerprint,
+                      canvas: mode,
+                      webgl: mode,
+                      audio: mode,
+                      clientRects: mode,
+                      canvasNoise: useNoise,
+                      audioContextNoise: useNoise,
+                    },
+                  });
+                  setIsDirty(true);
+                }}
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+              >
+                <option value="noise">Balanced Stealth Noise (Edge-Aware Canvas &amp; Smooth Audio)</option>
+                <option value="real">Native Hardware / Pixelscan-Safe (Zero JS Masking)</option>
+              </select>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Native Hardware (Pixelscan-Safe) disables Canvas, WebGL, Audio, ClientRects, DOM/Node, Intl, Navigator, and WebRTC JS hooks in favor of native Chromium + CDP emulation.
+              </p>
+            </div>
+
             <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
               <div>
                 <div className="text-xs font-bold text-slate-700 dark:text-slate-200">

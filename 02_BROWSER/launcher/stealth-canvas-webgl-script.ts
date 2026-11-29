@@ -11,7 +11,7 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
   // -------------------------------------------------------------
   // 3. Canvas Dynamic Hash Perturbation (Single-Pass Noise)
   // -------------------------------------------------------------
-  if (${canvasMode !== 'off'}) {
+  if (${canvasMode !== 'off' && canvasMode !== 'real'}) {
     try {
       var origToDataURL = HTMLCanvasElement.prototype.toDataURL;
       var origToBlob = HTMLCanvasElement.prototype.toBlob;
@@ -141,8 +141,14 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
   // -------------------------------------------------------------
   // 3.5 ClientRects DOM Subpixel Jitter (Multi-Method Parity)
   // -------------------------------------------------------------
-  if (${clientRectsMode !== 'off'}) {
+  if (${clientRectsMode !== 'off' && clientRectsMode !== 'real'}) {
     try {
+      function shouldPreserveRect(r) {
+        if (!r || (r.width === 0 && r.height === 0)) return true;
+        if (r.x === 0 && r.y === 0) return true;
+        return false;
+      }
+
       function shiftDOMRectList(origList, shiftX, shiftY) {
         if (!origList || origList.length === 0 || (shiftX === 0 && shiftY === 0)) return origList;
         var count = origList.length || 0;
@@ -150,22 +156,22 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
         for (var i = 0; i < count; i++) {
           var r = origList[i] || (origList.item && origList.item(i));
           if (r) {
-            if (r.width === 0 && r.height === 0) {
+            if (shouldPreserveRect(r)) {
               shifted.push(r);
             } else {
               shifted.push(new DOMRect(r.x + shiftX, r.y + shiftY, r.width, r.height));
             }
           }
         }
+        var shiftedItemFn = function item(idx) { return shifted[idx] || null; };
+        var shiftedIterFn = function() { return shifted[Symbol.iterator](); };
+        registerNative(shiftedItemFn, 'item');
+        registerNative(shiftedIterFn, '[Symbol.iterator]');
         return new Proxy(origList, {
           get: function(target, prop, receiver) {
             if (prop === 'length') return shifted.length;
-            if (prop === 'item') {
-              return function(idx) { return shifted[idx] || null; };
-            }
-            if (prop === Symbol.iterator) {
-              return function() { return shifted[Symbol.iterator](); };
-            }
+            if (prop === 'item') return shiftedItemFn;
+            if (prop === Symbol.iterator) return shiftedIterFn;
             var idx = Number(prop);
             if (!isNaN(idx) && idx >= 0 && idx < shifted.length) {
               return shifted[idx];
@@ -182,7 +188,7 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
       var proxyGetBoundingClientRect = new Proxy(origGetBoundingClientRect, {
         apply: function(target, thisArg, argumentsList) {
           var rect = target.apply(thisArg, argumentsList);
-          if (!rect || (rect.width === 0 && rect.height === 0)) return rect;
+          if (shouldPreserveRect(rect)) return rect;
           return new DOMRect(
             rect.x + crShiftX,
             rect.y + crShiftY,
@@ -213,7 +219,7 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
         var proxyRangeGetBoundingClientRect = new Proxy(origRangeGetBoundingClientRect, {
           apply: function(target, thisArg, argumentsList) {
             var rect = target.apply(thisArg, argumentsList);
-            if (!rect || (rect.width === 0 && rect.height === 0)) return rect;
+            if (shouldPreserveRect(rect)) return rect;
             return new DOMRect(
               rect.x + crShiftX,
               rect.y + crShiftY,
@@ -245,69 +251,72 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
   // -------------------------------------------------------------
   // 4. WebGL GPU Hardware & Renderer Spoofing + Buffer Limits
   // -------------------------------------------------------------
-  if (${webglMode !== 'off'}) {
+  if (${webglMode !== 'off' && webglMode !== 'real'}) {
     try {
       var spoofVendor = ${JSON.stringify(gpuVendor)};
       var spoofRenderer = ${JSON.stringify(gpuRenderer)};
+      var hasExplicitGpuSpoof = Boolean(spoofVendor || spoofRenderer);
 
       var hookWebGL = function(proto) {
-        var origGetParam = proto.getParameter;
-        var proxyGetParam = new Proxy(origGetParam, {
-          apply: function(target, thisArg, argumentsList) {
-            var param = argumentsList[0];
-            // UNMASKED_VENDOR_WEBGL
-            if (spoofVendor && param === 37445) return spoofVendor;
-            // UNMASKED_RENDERER_WEBGL
-            if (spoofRenderer && param === 37446) return spoofRenderer;
-            // VENDOR
-            if (param === 7936) return 'WebKit';
-            // RENDERER
-            if (param === 7937) return 'WebKit WebGL';
-            // MAX_TEXTURE_SIZE
-            if (param === 3379) return glLimitsCfg.maxTextureSize;
-            // MAX_RENDERBUFFER_SIZE
-            if (param === 34024) return glLimitsCfg.maxRenderbufferSize;
-            // MAX_VERTEX_UNIFORM_VECTORS
-            if (param === 36347) return glLimitsCfg.maxVertexUniformVectors;
-            // MAX_VARYING_VECTORS
-            if (param === 36348) return glLimitsCfg.maxVaryingVectors;
-            // MAX_VERTEX_ATTRIBS
-            if (param === 34921) return glLimitsCfg.maxVertexAttribs;
-            return target.apply(thisArg, argumentsList);
-          }
-        });
-        proto.getParameter = proxyGetParam;
-        registerNative(proxyGetParam, 'getParameter');
-        registerNative(origGetParam, 'getParameter');
+        if (hasExplicitGpuSpoof) {
+          var origGetParam = proto.getParameter;
+          var proxyGetParam = new Proxy(origGetParam, {
+            apply: function(target, thisArg, argumentsList) {
+              var param = argumentsList[0];
+              // UNMASKED_VENDOR_WEBGL
+              if (spoofVendor && param === 37445) return spoofVendor;
+              // UNMASKED_RENDERER_WEBGL
+              if (spoofRenderer && param === 37446) return spoofRenderer;
+              // VENDOR
+              if (param === 7936) return 'WebKit';
+              // RENDERER
+              if (param === 7937) return 'WebKit WebGL';
+              // MAX_TEXTURE_SIZE
+              if (param === 3379) return glLimitsCfg.maxTextureSize;
+              // MAX_RENDERBUFFER_SIZE
+              if (param === 34024) return glLimitsCfg.maxRenderbufferSize;
+              // MAX_VERTEX_UNIFORM_VECTORS
+              if (param === 36347) return glLimitsCfg.maxVertexUniformVectors;
+              // MAX_VARYING_VECTORS
+              if (param === 36348) return glLimitsCfg.maxVaryingVectors;
+              // MAX_VERTEX_ATTRIBS
+              if (param === 34921) return glLimitsCfg.maxVertexAttribs;
+              return target.apply(thisArg, argumentsList);
+            }
+          });
+          proto.getParameter = proxyGetParam;
+          registerNative(proxyGetParam, 'getParameter', origGetParam);
+          registerNative(origGetParam, 'getParameter');
 
-        var cachedExtMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
-        var origGetExtension = proto.getExtension;
-        var proxyGetExtension = new Proxy(origGetExtension, {
-          apply: function(target, thisArg, argumentsList) {
-            var name = argumentsList[0];
-            var ext = target.apply(thisArg, argumentsList);
-            if (name === 'WEBGL_debug_renderer_info') {
-              if (!ext) return null;
-              if (cachedExtMap) {
-                var cached = cachedExtMap.get(thisArg);
-                if (cached) return cached;
-                try {
-                  if (ext.UNMASKED_VENDOR_WEBGL === undefined) ext.UNMASKED_VENDOR_WEBGL = 37445;
-                  if (ext.UNMASKED_RENDERER_WEBGL === undefined) ext.UNMASKED_RENDERER_WEBGL = 37446;
-                } catch(e) { void 0; /* page-context stealth isolation */ }
-                cachedExtMap.set(thisArg, ext);
+          var cachedExtMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+          var origGetExtension = proto.getExtension;
+          var proxyGetExtension = new Proxy(origGetExtension, {
+            apply: function(target, thisArg, argumentsList) {
+              var name = argumentsList[0];
+              var ext = target.apply(thisArg, argumentsList);
+              if (name === 'WEBGL_debug_renderer_info') {
+                if (!ext) return null;
+                if (cachedExtMap) {
+                  var cached = cachedExtMap.get(thisArg);
+                  if (cached) return cached;
+                  try {
+                    if (ext.UNMASKED_VENDOR_WEBGL === undefined) ext.UNMASKED_VENDOR_WEBGL = 37445;
+                    if (ext.UNMASKED_RENDERER_WEBGL === undefined) ext.UNMASKED_RENDERER_WEBGL = 37446;
+                  } catch(e) { void 0; /* page-context stealth isolation */ }
+                  cachedExtMap.set(thisArg, ext);
+                  return ext;
+                }
                 return ext;
               }
               return ext;
             }
-            return ext;
-          }
-        });
-        proto.getExtension = proxyGetExtension;
-        registerNative(proxyGetExtension, 'getExtension');
-        registerNative(origGetExtension, 'getExtension');
+          });
+          proto.getExtension = proxyGetExtension;
+          registerNative(proxyGetExtension, 'getExtension', origGetExtension);
+          registerNative(origGetExtension, 'getExtension');
+        }
 
-        // Deterministic coordinate-seeded readPixels micro-jitter if webgl noise is enabled
+        // Edge-aware coordinate-seeded readPixels micro-jitter (never corrupts flat solid WebGL buffers)
         if (proto.readPixels) {
           var origReadPixels = proto.readPixels;
           var proxyReadPixels = new Proxy(origReadPixels, {
@@ -321,7 +330,22 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
                 var maxPx = Math.floor(pixels.length / 4);
                 for (var pi = 0; pi < maxPx; pi++) {
                   var baseIdx = pi * 4;
-                  if (pixels[baseIdx + 3] === 0) continue;
+                  var pa = pixels[baseIdx + 3];
+                  if (pa === 0) continue;
+                  var pr = pixels[baseIdx];
+                  var pg = pixels[baseIdx + 1];
+                  var pb = pixels[baseIdx + 2];
+                  var pEdge = false;
+                  if (pi > 0) {
+                    var pl = baseIdx - 4;
+                    if (pixels[pl] !== pr || pixels[pl + 1] !== pg || pixels[pl + 2] !== pb || pixels[pl + 3] !== pa) pEdge = true;
+                  }
+                  if (!pEdge && pi + 1 < maxPx) {
+                    var prg = baseIdx + 4;
+                    if (pixels[prg] !== pr || pixels[prg + 1] !== pg || pixels[prg + 2] !== pb || pixels[prg + 3] !== pa) pEdge = true;
+                  }
+                  if (!pEdge) continue;
+
                   var px = rx + (pi % rw);
                   var py = ry + Math.floor(pi / rw);
                   var ph = Math.imul((px + canvasSaltA) | 0, 0x85ebca6b) ^
@@ -338,7 +362,7 @@ export function buildStealthCanvasWebglSection(ctx: StealthScriptContext): strin
             }
           });
           proto.readPixels = proxyReadPixels;
-          registerNative(proxyReadPixels, 'readPixels');
+          registerNative(proxyReadPixels, 'readPixels', origReadPixels);
           registerNative(origReadPixels, 'readPixels');
         }
       };

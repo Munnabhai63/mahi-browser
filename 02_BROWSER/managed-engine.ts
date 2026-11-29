@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import https from 'node:https';
 import http from 'node:http';
-import { exec } from 'node:child_process';
+import { exec, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { app } from '../08_SECURITY/electron-bridge.js';
 import {
@@ -1192,5 +1192,154 @@ export function hasNativeStealthEngine(executablePath: string): boolean {
   // Stock googleapis snapshot builds without manifest never have native C++ stealth
   return false;
 }
+
+const resolvedBinaryVersionCache = new Map<string, string>();
+const QUAD_VERSION_PATTERN = /^\d+\.\d+\.\d+\.\d+$/;
+
+function isQuadVersion(value: unknown): value is string {
+  return typeof value === 'string' && QUAD_VERSION_PATTERN.test(value.trim());
+}
+
+/**
+ * Clears the cached binary version lookups (intended for unit tests).
+ */
+export function clearBinaryVersionCacheForTesting(): void {
+  resolvedBinaryVersionCache.clear();
+}
+
+/**
+ * Dynamically extracts the real Chromium X.Y.Z.W build version from the given executable path.
+ * Checks mahi-engine.json, Windows `.manifest` / versioned sibling directories, macOS Info.plist,
+ * ancestor directory segments, and POSIX `--version` output before falling back to
+ * `CHROMIUM_PRODUCTION_VERSION`.
+ */
+export function resolveChromiumBinaryVersion(executablePath?: string | null): string {
+  if (!executablePath || typeof executablePath !== 'string' || !executablePath.trim()) {
+    return CHROMIUM_PRODUCTION_VERSION;
+  }
+
+  const normalizedKey = normalizeComparablePath(executablePath);
+  const cached = resolvedBinaryVersionCache.get(normalizedKey);
+  if (cached) {
+    return cached;
+  }
+
+  const cacheAndReturn = (version: string): string => {
+    const clean = version.trim();
+    resolvedBinaryVersionCache.set(normalizedKey, clean);
+    return clean;
+  };
+
+  try {
+    let realPath = executablePath;
+    try {
+      if (fs.existsSync(executablePath)) {
+        realPath = fs.realpathSync(executablePath);
+      }
+    } catch (err) {
+      log.debug('Failed realpath resolution during binary version lookup', {
+        executablePath,
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // 1. Check mahi-engine.json alongside the binary or bundle
+    const manifest = resolveEngineManifest(realPath);
+    if (manifest && isQuadVersion(manifest.chromiumVersion)) {
+      return cacheAndReturn(manifest.chromiumVersion);
+    }
+
+    // 2. Inspect Chromium's own bundle directory for `<ver>.manifest` or versioned directory
+    const directDir = path.dirname(realPath);
+    if (fs.existsSync(directDir)) {
+      try {
+        const entries = fs.readdirSync(directDir);
+        for (const entry of entries) {
+          const manifestMatch = entry.match(/^(\d+\.\d+\.\d+\.\d+)\.manifest$/i);
+          if (manifestMatch?.[1] && isQuadVersion(manifestMatch[1])) {
+            return cacheAndReturn(manifestMatch[1]);
+          }
+        }
+        const versionDirs = entries
+          .filter((entry) => isQuadVersion(entry))
+          .filter((entry) => {
+            try {
+              return fs.statSync(path.join(directDir, entry)).isDirectory();
+            } catch {
+              return false;
+            }
+          });
+        if (versionDirs.length > 0) {
+          return cacheAndReturn(versionDirs[versionDirs.length - 1]);
+        }
+      } catch (dirErr) {
+        log.debug('Failed inspecting Chromium directory for version metadata', {
+          directDir,
+          err: dirErr instanceof Error ? dirErr.message : String(dirErr),
+        });
+      }
+
+      // 3. macOS `.app/Contents/Info.plist`
+      const plistPath = path.resolve(directDir, '..', 'Info.plist');
+      if (fs.existsSync(plistPath)) {
+        try {
+          const plistContent = fs.readFileSync(plistPath, 'utf8');
+          const plistMatch = plistContent.match(
+            /<key>(?:CFBundleShortVersionString|CFBundleVersion)<\/key>\s*<string>(\d+\.\d+\.\d+\.\d+)<\/string>/i
+          );
+          if (plistMatch?.[1] && isQuadVersion(plistMatch[1])) {
+            return cacheAndReturn(plistMatch[1]);
+          }
+        } catch (plistErr) {
+          log.debug('Failed reading Info.plist for binary version', {
+            plistPath,
+            err: plistErr instanceof Error ? plistErr.message : String(plistErr),
+          });
+        }
+      }
+    }
+
+    // 4. Parent engine folder path segment (e.g., `.mahi_data/engines/138.0.7204.0/chrome-win/chrome.exe`)
+    const engineFolderMatch = realPath.match(/engines[\\/](\d+\.\d+\.\d+\.\d+)(?:[\\/]|$)/i);
+    if (engineFolderMatch?.[1] && isQuadVersion(engineFolderMatch[1])) {
+      return cacheAndReturn(engineFolderMatch[1]);
+    }
+
+    const pathSegments = realPath.split(/[\\/]+/);
+    for (let i = pathSegments.length - 2; i >= 0; i--) {
+      if (isQuadVersion(pathSegments[i])) {
+        return cacheAndReturn(pathSegments[i]);
+      }
+    }
+
+    // 5. POSIX `--version` probe (safe & fast on Linux/macOS; avoided on Windows where GUI binaries spawn/hang)
+    if (process.platform !== 'win32' && fs.existsSync(realPath)) {
+      try {
+        const versionOutput = execFileSync(realPath, ['--version'], {
+          timeout: 2500,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        const cliMatch = versionOutput.match(/(\d+\.\d+\.\d+\.\d+)/);
+        if (cliMatch?.[1] && isQuadVersion(cliMatch[1])) {
+          return cacheAndReturn(cliMatch[1]);
+        }
+      } catch (execErr) {
+        log.debug('POSIX --version probe failed cleanly', {
+          realPath,
+          err: execErr instanceof Error ? execErr.message : String(execErr),
+        });
+      }
+    }
+  } catch (err) {
+    log.debug('Falling back to production binary version after lookup error', {
+      executablePath,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+
+  return cacheAndReturn(CHROMIUM_PRODUCTION_VERSION);
+}
+
 export { DEFAULT_MAHI_ENGINE_MANIFEST };
 export type { MahiEngineManifest };

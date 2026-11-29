@@ -60,11 +60,19 @@ export function getDeterministicWebglLimits(
   isMobile: boolean
 ): WebglDeterministicLimits {
   const seed = typeof seedInput === 'number' ? Math.abs(seedInput) : getDeterministicSeed(String(seedInput || 'default'));
+  if (!isMobile) {
+    // Desktop ANGLE Direct3D11 hardware capabilities must match vs_5_0 shader limits (maxVertexUniformVectors <= 4096)
+    return {
+      maxTextureSize: 16384,
+      maxRenderbufferSize: 16384,
+      maxVertexUniformVectors: 4096,
+      maxVaryingVectors: 30,
+      maxVertexAttribs: 16,
+    };
+  }
   const maxTextureSize = (seed & 1) === 0 ? 16384 : 8192;
-  const maxRenderbufferSize = ((seed >>> 1) & 1) === 0 ? maxTextureSize : 8192;
-  const maxVertexUniformVectors = isMobile
-    ? (((seed >>> 2) & 1) === 0 ? 4096 : 1024)
-    : (((seed >>> 2) & 1) === 0 ? 4096 : 8192);
+  const maxRenderbufferSize = maxTextureSize;
+  const maxVertexUniformVectors = ((seed >>> 2) & 1) === 0 ? 4096 : 1024;
   const maxVaryingVectors = ((seed >>> 3) & 1) === 0 ? 30 : 16;
   return {
     maxTextureSize,

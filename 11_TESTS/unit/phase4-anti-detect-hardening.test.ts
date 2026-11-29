@@ -24,7 +24,7 @@ import {
   generateStatisticalProfileSettings,
   StatisticalProfileOptions,
 } from '../../03_HARDWARE/fingerprint-generator-service.js';
-import { MANAGED_ENGINE_VERSION } from '../../10_CONFIG/engine-config.js';
+import { CHROMIUM_PRODUCTION_VERSION } from '../../10_CONFIG/engine-config.js';
 import {
   generateConsistentEnvironmentSettings,
   getDefaultProfileSettings,
@@ -708,8 +708,8 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
       expect(unseeded.fingerprint?.clientHints?.brands?.some((b: any) => b.brand === 'Google Chrome')).toBe(true);
     });
 
-    it('verifies unseeded generateStatisticalProfileSettings aligns clientHints with MANAGED_ENGINE_VERSION', () => {
-      const chromeMajor = MANAGED_ENGINE_VERSION.split('.')[0];
+    it('verifies unseeded generateStatisticalProfileSettings aligns clientHints with CHROMIUM_PRODUCTION_VERSION', () => {
+      const chromeMajor = CHROMIUM_PRODUCTION_VERSION.split('.')[0];
 
       // Test Chrome engine
       const unseededChrome = generateStatisticalProfileSettings({
@@ -728,7 +728,7 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
       }
       for (const fv of chromeFullVersions) {
         if (fv.brand === 'Chromium' || fv.brand === 'Google Chrome') {
-          expect(fv.version).toBe(MANAGED_ENGINE_VERSION);
+          expect(fv.version).toBe(CHROMIUM_PRODUCTION_VERSION);
         }
       }
 
@@ -751,13 +751,13 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
       }
       for (const fv of edgeFullVersions) {
         if (fv.brand === 'Chromium' || fv.brand === 'Microsoft Edge') {
-          expect(fv.version).toBe(MANAGED_ENGINE_VERSION);
+          expect(fv.version).toBe(CHROMIUM_PRODUCTION_VERSION);
         }
       }
     });
 
     it('proves HeadlessChrome never leaks in unseeded clientHints across 100 random iterations', () => {
-      const chromeMajor = MANAGED_ENGINE_VERSION.split('.')[0];
+      const chromeMajor = CHROMIUM_PRODUCTION_VERSION.split('.')[0];
       for (let i = 0; i < 100; i++) {
         const engineChoice = i % 2 === 0 ? 'chrome' : 'edge';
         const targetOs = i % 3 === 0 ? 'windows' : (i % 3 === 1 ? 'mac' : 'linux');
@@ -779,13 +779,13 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
           const chromeBrand = brands.find((b: any) => b.brand === 'Google Chrome');
           expect(chromeBrand?.version).toBe(chromeMajor);
           const chromeFv = fullVersionList.find((fv: any) => fv.brand === 'Google Chrome');
-          expect(chromeFv?.version).toBe(MANAGED_ENGINE_VERSION);
+          expect(chromeFv?.version).toBe(CHROMIUM_PRODUCTION_VERSION);
         } else {
           expect(brands.some((b: any) => b.brand === 'Microsoft Edge')).toBe(true);
           const edgeBrand = brands.find((b: any) => b.brand === 'Microsoft Edge');
           expect(edgeBrand?.version).toBe(chromeMajor);
           const edgeFv = fullVersionList.find((fv: any) => fv.brand === 'Microsoft Edge');
-          expect(edgeFv?.version).toBe(MANAGED_ENGINE_VERSION);
+          expect(edgeFv?.version).toBe(CHROMIUM_PRODUCTION_VERSION);
         }
       }
     });

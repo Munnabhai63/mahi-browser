@@ -12,9 +12,11 @@ import {
   getProductionChromiumExecutablePath,
   getBundledEngineExecutablePath,
   hasNativeStealthEngine,
+  resolveChromiumBinaryVersion,
 } from '../managed-engine.js';
 import { CURRENT_ENGINE_DISTRIBUTION } from '../../10_CONFIG/engine-config.js';
 import { getProxyById, getDecryptedProxyCredentials, testAndSaveProxyStatus } from '../services/proxy-service.js';
+import { resolveDirectPublicGeoLocation } from '../services/proxy-test-service.js';
 import { getExtensions } from '../services/extension-service.js';
 import { createProxyTunnel, type ProxyTunnelHandle } from '../proxy-tunnel.js';
 import { injectNativeStealthPreferences } from '../stealth-native-preferences.js';
@@ -24,8 +26,10 @@ import {
   log,
   debugLog,
   pushUniqueFlag,
+  isRealHardwareFingerprintMode,
   resolveEffectiveWebrtcPolicy,
   applyStrictWebrtcArgs,
+  synchronizeBrowserSettingsToBinaryVersion,
   type TimezoneMismatchWarning,
   type LaunchedProcessInfo,
 } from './launcher-shared.js';
@@ -38,9 +42,9 @@ import {
 import {
   allocateEphemeralDebugPort,
   readAllowCdpDebugPortSettingSafe,
-  applyCdpOverrides,
+  attachCdpEmulationController,
 } from './cdp-attach-helper.js';
-import { ensureProfileStealthExtension } from './extension-loader.js';
+import { ensureProfileStealthExtension, resolveCdpUserAgentOverride } from './extension-loader.js';
 import { launchCamoufoxProfile } from './camoufox-launcher.js';
 
 /**
@@ -111,6 +115,8 @@ export async function launchBrowser(
       throw new Error(errMsg);
     }
     debugLog(`[Launcher Step 2/7] Executable verified successfully.`);
+    const resolvedBinaryVersion = resolveChromiumBinaryVersion(executablePath);
+    debugLog(`[Launcher Step 2/7] Resolved Chromium binary version: ${resolvedBinaryVersion}`);
 
     // -------------------------------------------------------------
     // Step 3: Prepare Storage Directory & Session Persistence
@@ -133,6 +139,21 @@ export async function launchBrowser(
     // Step 4: Resolve Runtime Geo-Synced Locale (No Stored Mutation) & Build Args
     // -------------------------------------------------------------
     const effectiveSettings = JSON.parse(JSON.stringify(profile.settings || {}));
+    if (synchronizeBrowserSettingsToBinaryVersion(effectiveSettings, resolvedBinaryVersion)) {
+      debugLog(
+        `[Launcher Step 4/7] Synchronized runtime UA/ClientHints to binary Chromium ${resolvedBinaryVersion}.`
+      );
+    }
+
+    const rawConfiguredTz =
+      typeof effectiveSettings?.locale?.timezone === 'string'
+        ? effectiveSettings.locale.timezone.trim()
+        : '';
+    const wantsAutoSync =
+      effectiveSettings?.locale?.autoSyncFromIp === true ||
+      rawConfiguredTz.toLowerCase() === 'auto' ||
+      (rawConfiguredTz.length === 0 && effectiveSettings?.locale?.autoSyncFromIp !== false);
+
     const cachedProxy =
       !effectiveSettings?.network?.directConnection && effectiveSettings?.network?.proxyId
         ? getProxyById(effectiveSettings.network.proxyId)
@@ -162,7 +183,7 @@ export async function launchBrowser(
       const geoTimezone = cachedHealthResult?.timezone || cachedProxy.timezone;
       const derivedLocale = deriveLocaleFromGeo({ countryCode: geoCountry, timezone: geoTimezone });
 
-      if (effectiveSettings?.locale?.autoSyncFromIp === true && derivedLocale) {
+      if (wantsAutoSync && derivedLocale) {
         effectiveSettings.locale = effectiveSettings.locale || {};
         effectiveSettings.locale.timezone = derivedLocale.timezone;
         effectiveSettings.locale.language = derivedLocale.language;
@@ -184,6 +205,9 @@ export async function launchBrowser(
             err: auditErr instanceof Error ? auditErr.message : String(auditErr),
           });
         }
+      } else if (rawConfiguredTz.toLowerCase() === 'auto' || !rawConfiguredTz) {
+        effectiveSettings.locale = effectiveSettings.locale || {};
+        effectiveSettings.locale.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
       } else if (
         derivedLocale?.timezone &&
         effectiveSettings?.locale?.timezone &&
@@ -214,6 +238,36 @@ export async function launchBrowser(
           });
         }
       }
+    } else if (wantsAutoSync) {
+      try {
+        const directGeo = await resolveDirectPublicGeoLocation();
+        const derivedDirectLocale = deriveLocaleFromGeo({
+          countryCode: directGeo?.countryCode,
+          timezone: directGeo?.timezone,
+        });
+        effectiveSettings.locale = effectiveSettings.locale || {};
+        if (derivedDirectLocale) {
+          effectiveSettings.locale.timezone = derivedDirectLocale.timezone;
+          effectiveSettings.locale.language = derivedDirectLocale.language;
+          effectiveSettings.locale.languagesList = derivedDirectLocale.languagesList;
+          debugLog(
+            `[Launcher Step 4/7] Direct IP Geo Locale Auto-Sync applied runtime timezone=${derivedDirectLocale.timezone}, language=${derivedDirectLocale.language} (stored JSON untouched).`
+          );
+        } else if (!rawConfiguredTz || rawConfiguredTz.toLowerCase() === 'auto') {
+          effectiveSettings.locale.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+          debugLog(
+            `[Launcher Step 4/7] Direct GeoIP unavailable; resolved local OS timezone=${effectiveSettings.locale.timezone}.`
+          );
+        }
+      } catch (directGeoErr: unknown) {
+        effectiveSettings.locale = effectiveSettings.locale || {};
+        if (!rawConfiguredTz || rawConfiguredTz.toLowerCase() === 'auto') {
+          effectiveSettings.locale.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        }
+        debugLog(
+          `[Launcher Step 4/7 WARNING] Direct GeoIP sync skipped: ${directGeoErr instanceof Error ? directGeoErr.message : String(directGeoErr)}`
+        );
+      }
     }
 
     const settings = effectiveSettings;
@@ -225,11 +279,25 @@ export async function launchBrowser(
       Boolean(launchOptions?.allowCdpDebugPort ?? readAllowCdpDebugPortSettingSafe());
     const debugPort = exposeCdpPort ? await allocateEphemeralDebugPort() : 0;
 
+    const targetTz =
+      typeof settings?.locale?.timezone === 'string' &&
+      settings.locale.timezone.trim().length > 0 &&
+      settings.locale.timezone.trim().toLowerCase() !== 'auto'
+        ? settings.locale.timezone.trim()
+        : '';
+    const targetLocale =
+      (Array.isArray(settings?.locale?.languagesList) && settings.locale.languagesList.length > 0
+        ? settings.locale.languagesList[0]
+        : settings?.locale?.language) || '';
+    const cdpUaOverride = resolveCdpUserAgentOverride(profile.id, profile.name, settings, resolvedBinaryVersion);
+    const useRemotePipe = !exposeCdpPort && Boolean(targetTz || targetLocale || cdpUaOverride);
+
     // Ensure the stealth extension (Client Hints, Canvas/WebGL Guard, Shortcuts) is loaded
     // When native C++ stealth engine is active via mahi-engine.json, omit stealth-core.js (zero double noise)
     const isNativeStealth = hasNativeStealthEngine(executablePath);
     const titleExtDir = ensureProfileStealthExtension(storageDir, profile.id, profile.name, settings, {
       nativeStealthActive: isNativeStealth,
+      binaryVersion: resolvedBinaryVersion,
       ...(debugPort > 0 ? { debugPort } : {}),
     });
 
@@ -263,6 +331,7 @@ export async function launchBrowser(
     const args = buildSanitizedLaunchArgs({
       storageDir,
       debugPort: debugPort > 0 ? debugPort : undefined,
+      useRemoteDebuggingPipe: useRemotePipe,
       loadExtensionsArg,
       settings,
       mode: launchOptions?.mode || 'normal',
@@ -277,8 +346,9 @@ export async function launchBrowser(
       debugLog(`[Launcher Step 4/7] Injected virtual camera stream from: ${videoCapture.resolvedPath}`);
     }
 
-    // Native Font Masking Flags (GoLogin Parity)
+    // Native Font Masking Flags (GoLogin Parity — skipped in Native Hardware 'real' mode)
     if (
+      !isRealHardwareFingerprintMode(settings) &&
       settings?.fingerprint?.fonts &&
       Array.isArray(settings.fingerprint.fonts) &&
       settings.fingerprint.fonts.length > 0
@@ -399,14 +469,14 @@ export async function launchBrowser(
       GOOGLE_API_KEY: 'no',
       GOOGLE_DEFAULT_CLIENT_ID: 'no',
       GOOGLE_DEFAULT_CLIENT_SECRET: 'no',
-      ...(settings?.locale?.timezone ? { TZ: settings.locale.timezone } : {}),
+      ...(targetTz ? { TZ: targetTz } : {}),
       ...(isNativeStealth || args.includes('--mahi-cdp-isolated') ? { MAHI_CDP_ISOLATED: '1' } : {}),
     };
 
     const child = spawn(executablePath, args, {
       detached: true,
       windowsHide: false,
-      stdio: 'ignore',
+      stdio: useRemotePipe ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore',
       env: browserEnv,
     });
 
@@ -425,13 +495,17 @@ export async function launchBrowser(
       );
     }
 
-    if (exposeCdpPort && debugPort > 0 && settings?.locale?.timezone) {
-      const targetLocale =
-        (Array.isArray(settings?.locale?.languagesList)
-          ? settings.locale.languagesList[0]
-          : settings?.locale?.language) || 'en-US';
-      const ok = await applyCdpOverrides(debugPort, settings.locale.timezone, targetLocale);
-      if (!ok) debugLog('[Launcher] CDP timezone override FAILED — JS fallback stays active');
+    if ((exposeCdpPort && debugPort > 0) || useRemotePipe) {
+      const ok = await attachCdpEmulationController({
+        child,
+        ...(exposeCdpPort && debugPort > 0 ? { debugPort } : {}),
+        tz: targetTz,
+        locale: targetLocale || 'en-US',
+        ...(cdpUaOverride ? { userAgentOverride: cdpUaOverride } : {}),
+      }).catch(() => false);
+      if (!ok) {
+        debugLog('[Launcher] Persistent CDP emulation attach skipped — native prefs/JS fallback remains active');
+      }
     }
 
     // -------------------------------------------------------------

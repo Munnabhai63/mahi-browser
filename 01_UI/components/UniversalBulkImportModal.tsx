@@ -185,7 +185,7 @@ export const UniversalBulkImportModal: React.FC<UniversalBulkImportModalProps> =
                       profiles: [
                         {
                           name: 'GoLogin Profile 1',
-                          navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/158.0.0.0 Safari/537.36', language: 'en-US', resolution: '1920x1080' },
+                          navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/138.0.0.0 Safari/537.36', language: 'en-US', resolution: '1920x1080' },
                           proxy: { mode: 'socks5', host: '157.240.1.10', port: 1080, username: 'usr', password: 'pwd' },
                           timezone: { id: 'America/New_York' },
                         },

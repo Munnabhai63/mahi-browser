@@ -121,21 +121,24 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
   } catch(e) { void 0; /* page-context stealth isolation */ }
 
   // -------------------------------------------------------------
-  // 5. AudioContext Acoustic Frequency Jitter (No In-Place Drift)
+  // 5. AudioContext Acoustic Frequency Micro-Gain (Zero Periodic Impulses)
   // -------------------------------------------------------------
-  if (${audioMode !== 'off'}) {
+  if (${audioMode !== 'off' && audioMode !== 'real'}) {
     try {
       if (typeof window !== 'undefined' && window.AudioBuffer) {
         var perturbedBuffers = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
         var audioRng = createMulberry32(pSeed ^ 0x41554449);
-        var audioOffsets = [];
-        for (var ai = 0; ai < 64; ai++) {
-          var ao = (audioRng() - 0.5) * 2e-6;
-          audioOffsets.push(ao === 0 ? 1e-7 : ao);
-        }
-        var isBufferSilent = function(buf) {
-          for (var si = 0; si < buf.length; si++) {
-            if (buf[si] !== 0) return false;
+        var audioGainSign = audioRng() < 0.5 ? -1 : 1;
+        var audioGainEpsilon = audioGainSign * (2e-7 + Math.floor(audioRng() * 8) * 1e-7);
+        var isBufferUniformOrSilent = function(buf) {
+          if (!buf || buf.length === 0) return true;
+          var minVal = buf[0];
+          var maxVal = buf[0];
+          for (var si = 1; si < buf.length; si++) {
+            var v = buf[si];
+            if (v < minVal) minVal = v;
+            else if (v > maxVal) maxVal = v;
+            if ((maxVal - minVal) >= 1e-7) return false;
           }
           return true;
         };
@@ -146,9 +149,10 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
             var buffer = target.apply(thisArg, argumentsList);
             if (perturbedBuffers && !perturbedBuffers.has(buffer)) {
               perturbedBuffers.add(buffer);
-              if (!isBufferSilent(buffer)) {
-                for (var i = 0, step = 0; i < buffer.length; i += 100, step++) {
-                  buffer[i] += audioOffsets[step & 63];
+              if (!isBufferUniformOrSilent(buffer)) {
+                var gainFactor = 1 + audioGainEpsilon;
+                for (var i = 0; i < buffer.length; i++) {
+                  buffer[i] = buffer[i] * gainFactor;
                 }
               }
             }
@@ -156,7 +160,7 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
           }
         });
         AudioBuffer.prototype.getChannelData = proxyGetChannelData;
-        registerNative(proxyGetChannelData, 'getChannelData');
+        registerNative(proxyGetChannelData, 'getChannelData', origGetChannelData);
         registerNative(origGetChannelData, 'getChannelData');
 
         if (AudioBuffer.prototype.copyFromChannel) {
@@ -177,28 +181,36 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
             }
           });
           AudioBuffer.prototype.copyFromChannel = proxyCopyFromChannel;
-          registerNative(proxyCopyFromChannel, 'copyFromChannel');
+          registerNative(proxyCopyFromChannel, 'copyFromChannel', origCopyFromChannel);
           registerNative(origCopyFromChannel, 'copyFromChannel');
         }
       }
 
       if (typeof window !== 'undefined' && window.AnalyserNode && window.AnalyserNode.prototype && window.AnalyserNode.prototype.getFloatFrequencyData) {
         var freqRng = createMulberry32(pSeed ^ 0x46524551);
-        var freqOffsets = [];
-        for (var fi = 0; fi < 64; fi++) {
-          var fo = (freqRng() - 0.5) * 0.002;
-          freqOffsets.push(fo === 0 ? 0.0005 : fo);
-        }
+        var freqShiftSign = freqRng() < 0.5 ? -1 : 1;
+        var freqUniformShift = freqShiftSign * (0.0001 + Math.floor(freqRng() * 9) * 0.0001);
         var origGetFloatFrequencyData = window.AnalyserNode.prototype.getFloatFrequencyData;
         var proxyGetFloatFrequencyData = new Proxy(origGetFloatFrequencyData, {
           apply: function(target, thisArg, argumentsList) {
             var res = target.apply(thisArg, argumentsList);
             var arr = argumentsList && argumentsList[0];
-            if (arr && typeof arr.length === 'number') {
-              for (var j = 0; j < arr.length; j++) {
-                var val = arr[j];
-                if (typeof val === 'number' && isFinite(val)) {
-                  arr[j] = val + freqOffsets[j & 63];
+            if (arr && typeof arr.length === 'number' && arr.length > 0) {
+              var minF = Infinity;
+              var maxF = -Infinity;
+              for (var k = 0; k < arr.length; k++) {
+                var kv = arr[k];
+                if (typeof kv === 'number' && isFinite(kv)) {
+                  if (kv < minF) minF = kv;
+                  if (kv > maxF) maxF = kv;
+                }
+              }
+              if (isFinite(minF) && isFinite(maxF) && (maxF - minF) > 1e-5) {
+                for (var j = 0; j < arr.length; j++) {
+                  var val = arr[j];
+                  if (typeof val === 'number' && isFinite(val)) {
+                    arr[j] = val + freqUniformShift;
+                  }
                 }
               }
             }
@@ -206,7 +218,7 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
           }
         });
         window.AnalyserNode.prototype.getFloatFrequencyData = proxyGetFloatFrequencyData;
-        registerNative(proxyGetFloatFrequencyData, 'getFloatFrequencyData');
+        registerNative(proxyGetFloatFrequencyData, 'getFloatFrequencyData', origGetFloatFrequencyData);
         registerNative(origGetFloatFrequencyData, 'getFloatFrequencyData');
       }
     } catch(e) { void 0; /* page-context stealth isolation */ }
@@ -219,8 +231,32 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
     var rtcMode = ${JSON.stringify(webrtcOpt)};
     if (rtcMode === 'proxy_only' || rtcMode === 'disabled' || rtcMode === 'disable_non_proxied_udp' || rtcMode === 'altered') {
       var hookedProtos = new WeakSet();
+      var wrappedCtorMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+      var filterSDP = function(desc) {
+        if (desc && desc.sdp) {
+          var lines = desc.sdp.split('\\r\\n');
+          var filtered = lines.filter(function(line) {
+            if (line.startsWith('a=candidate:') && (line.indexOf('typ host') !== -1 || line.indexOf('typ srflx') !== -1)) {
+              return false;
+            }
+            return true;
+          });
+          var newSdp = filtered.join('\\r\\n');
+          if (typeof RTCSessionDescription !== 'undefined') {
+            try {
+              return new RTCSessionDescription({ type: desc.type, sdp: newSdp });
+            } catch(e) { void 0; /* page-context stealth isolation */ }
+          }
+          return { type: desc.type, sdp: newSdp };
+        }
+        return desc;
+      };
       var hookPeerConnection = function(RTCClass, name) {
         if (!RTCClass) return;
+        if (wrappedCtorMap && wrappedCtorMap.has(RTCClass)) {
+          window[name] = wrappedCtorMap.get(RTCClass);
+          return;
+        }
         var OrigPC = RTCClass;
 
         if (OrigPC.prototype && !hookedProtos.has(OrigPC.prototype)) {
@@ -275,24 +311,10 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
               configurable: protoDesc ? protoDesc.configurable : true
             });
           } catch(e) { void 0; /* page-context stealth isolation */ }
-        }
 
-        var ProxyPC = function(config, constraints) {
-          var conf = Object.assign({}, config);
-          if (rtcMode === 'proxy_only' || rtcMode === 'disabled' || rtcMode === 'disable_non_proxied_udp') {
-            conf.iceTransportPolicy = 'relay';
-          }
-          var pc = new OrigPC(conf, constraints);
-
-          try {
-            if (Object.prototype.hasOwnProperty.call(pc, 'onicecandidate')) {
-              delete pc.onicecandidate;
-            }
-          } catch(e) { void 0; /* page-context stealth isolation */ }
-
-          if (pc.addIceCandidate) {
-            var origAddIce = pc.addIceCandidate;
-            pc.addIceCandidate = new Proxy(origAddIce, {
+          if (OrigPC.prototype.addIceCandidate) {
+            var origAddIce = OrigPC.prototype.addIceCandidate;
+            OrigPC.prototype.addIceCandidate = new Proxy(origAddIce, {
               apply: function(target, thisArg, args) {
                 var cand = args[0];
                 if (cand && cand.candidate) {
@@ -303,88 +325,100 @@ export function buildStealthMediaWebrtcSection(ctx: StealthScriptContext): strin
                 return target.apply(thisArg, args);
               }
             });
-            registerNative(pc.addIceCandidate, 'addIceCandidate');
+            registerNative(OrigPC.prototype.addIceCandidate, 'addIceCandidate', origAddIce);
           }
 
-          if (pc.addEventListener) {
-            var origAddEv = pc.addEventListener;
-            pc.addEventListener = function(type, listener, options) {
-              if (type === 'icecandidate' && typeof listener === 'function') {
-                var wrapped = function(event) {
-                  if (event && event.candidate && event.candidate.candidate) {
-                    var c = event.candidate.candidate;
-                    if (c.indexOf('typ host') !== -1 || c.indexOf('typ srflx') !== -1) {
-                      return;
+          if (OrigPC.prototype.addEventListener) {
+            var origAddEv = OrigPC.prototype.addEventListener;
+            OrigPC.prototype.addEventListener = new Proxy(origAddEv, {
+              apply: function(target, thisArg, args) {
+                var type = args[0];
+                var listener = args[1];
+                var options = args[2];
+                if (type === 'icecandidate' && typeof listener === 'function') {
+                  var wrapped = function(event) {
+                    if (event && event.candidate && event.candidate.candidate) {
+                      var c = event.candidate.candidate;
+                      if (c.indexOf('typ host') !== -1 || c.indexOf('typ srflx') !== -1) {
+                        return;
+                      }
                     }
+                    return listener.call(this, event);
+                  };
+                  return target.call(thisArg, type, wrapped, options);
+                }
+                return target.apply(thisArg, args);
+              }
+            });
+            registerNative(OrigPC.prototype.addEventListener, 'addEventListener', origAddEv);
+          }
+
+          if (OrigPC.prototype.dispatchEvent) {
+            var origDispatch = OrigPC.prototype.dispatchEvent;
+            OrigPC.prototype.dispatchEvent = new Proxy(origDispatch, {
+              apply: function(target, thisArg, args) {
+                var event = args[0];
+                if (event && event.candidate && event.candidate.candidate) {
+                  var c = event.candidate.candidate;
+                  if (c.indexOf('typ host') !== -1 || c.indexOf('typ srflx') !== -1) {
+                    return true;
                   }
-                  return listener.call(this, event);
-                };
-                return origAddEv.call(this, type, wrapped, options);
+                }
+                return target.apply(thisArg, args);
               }
-              return origAddEv.apply(this, arguments);
-            };
-            registerNative(pc.addEventListener, 'addEventListener');
+            });
+            registerNative(OrigPC.prototype.dispatchEvent, 'dispatchEvent', origDispatch);
           }
 
-          if (pc.dispatchEvent) {
-            var origDispatch = pc.dispatchEvent;
-            pc.dispatchEvent = function(event) {
-              if (event && event.candidate && event.candidate.candidate) {
-                var c = event.candidate.candidate;
-                if (c.indexOf('typ host') !== -1 || c.indexOf('typ srflx') !== -1) {
-                  return true;
-                }
+          if (OrigPC.prototype.createOffer) {
+            var origCreateOffer = OrigPC.prototype.createOffer;
+            OrigPC.prototype.createOffer = new Proxy(origCreateOffer, {
+              apply: function(target, thisArg, args) {
+                return target.apply(thisArg, args).then(filterSDP);
               }
-              return origDispatch.apply(this, arguments);
-            };
-            registerNative(pc.dispatchEvent, 'dispatchEvent');
+            });
+            registerNative(OrigPC.prototype.createOffer, 'createOffer', origCreateOffer);
           }
 
-          function filterSDP(desc) {
-            if (desc && desc.sdp) {
-              var lines = desc.sdp.split('\\r\\n');
-              var filtered = lines.filter(function(line) {
-                if (line.startsWith('a=candidate:') && (line.indexOf('typ host') !== -1 || line.indexOf('typ srflx') !== -1)) {
-                  return false;
-                }
-                return true;
-              });
-              var newSdp = filtered.join('\\r\\n');
-              if (typeof RTCSessionDescription !== 'undefined') {
-                try {
-                  return new RTCSessionDescription({ type: desc.type, sdp: newSdp });
-                } catch(e) { void 0; /* page-context stealth isolation */ }
+          if (OrigPC.prototype.createAnswer) {
+            var origCreateAnswer = OrigPC.prototype.createAnswer;
+            OrigPC.prototype.createAnswer = new Proxy(origCreateAnswer, {
+              apply: function(target, thisArg, args) {
+                return target.apply(thisArg, args).then(filterSDP);
               }
-              return { type: desc.type, sdp: newSdp };
+            });
+            registerNative(OrigPC.prototype.createAnswer, 'createAnswer', origCreateAnswer);
+          }
+        }
+
+        var wrapConstructedPc = function(pc) {
+          try {
+            if (Object.prototype.hasOwnProperty.call(pc, 'onicecandidate')) {
+              delete pc.onicecandidate;
             }
-            return desc;
-          }
-
-          if (pc.createOffer) {
-            var origCreateOffer = pc.createOffer;
-            pc.createOffer = new Proxy(origCreateOffer, {
-              apply: function(target, thisArg, args) {
-                return target.apply(thisArg, args).then(filterSDP);
-              }
-            });
-            registerNative(pc.createOffer, 'createOffer');
-          }
-
-          if (pc.createAnswer) {
-            var origCreateAnswer = pc.createAnswer;
-            pc.createAnswer = new Proxy(origCreateAnswer, {
-              apply: function(target, thisArg, args) {
-                return target.apply(thisArg, args).then(filterSDP);
-              }
-            });
-            registerNative(pc.createAnswer, 'createAnswer');
-          }
-
+          } catch(e) { void 0; /* page-context stealth isolation */ }
           return pc;
         };
-        ProxyPC.prototype = OrigPC.prototype;
+
+        var ProxyPC = new Proxy(OrigPC, {
+          construct: function(target, args, newTarget) {
+            var config = args[0];
+            var constraints = args[1];
+            var conf = Object.assign({}, config);
+            if (rtcMode === 'proxy_only' || rtcMode === 'disabled' || rtcMode === 'disable_non_proxied_udp') {
+              conf.iceTransportPolicy = 'relay';
+            }
+            var pc = Reflect.construct(target, [conf, constraints], newTarget === ProxyPC ? target : newTarget);
+            return wrapConstructedPc(pc);
+          }
+        });
         window[name] = ProxyPC;
-        registerNative(ProxyPC, name);
+        if (wrappedCtorMap) {
+          wrappedCtorMap.set(OrigPC, ProxyPC);
+          wrappedCtorMap.set(ProxyPC, ProxyPC);
+        }
+        registerNative(ProxyPC, name, OrigPC);
+        registerNative(OrigPC, name, OrigPC);
       };
 
       if (window.RTCPeerConnection) hookPeerConnection(window.RTCPeerConnection, 'RTCPeerConnection');

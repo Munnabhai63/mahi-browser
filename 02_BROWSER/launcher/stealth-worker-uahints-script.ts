@@ -81,13 +81,21 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
         '      for (var y = 0; y < sh; y++) {',
         '        var gy = startY + y;',
         '        for (var x = 0; x < sw; x++) {',
+        '          var dataIdx = (y * sw + x) * 4;',
+        '          var pa = data[dataIdx + 3];',
+        '          if (pa !== 255) continue;',
+        '          var pr = data[dataIdx], pg = data[dataIdx + 1], pb = data[dataIdx + 2];',
+        '          var pEdge = false;',
+        '          if (x > 0) { var li = dataIdx - 4; if (data[li] !== pr || data[li + 1] !== pg || data[li + 2] !== pb || data[li + 3] !== pa) pEdge = true; }',
+        '          if (!pEdge && x + 1 < sw) { var ri = dataIdx + 4; if (data[ri] !== pr || data[ri + 1] !== pg || data[ri + 2] !== pb || data[ri + 3] !== pa) pEdge = true; }',
+        '          if (!pEdge && y > 0) { var ui = dataIdx - sw * 4; if (data[ui] !== pr || data[ui + 1] !== pg || data[ui + 2] !== pb || data[ui + 3] !== pa) pEdge = true; }',
+        '          if (!pEdge && y + 1 < sh) { var di = dataIdx + sw * 4; if (data[di] !== pr || data[di + 1] !== pg || data[di + 2] !== pb || data[di + 3] !== pa) pEdge = true; }',
+        '          if (!pEdge) continue;',
         '          var gx = startX + x;',
         '          var _h = Math.imul((gx + pCanvasSaltA) | 0, 0x85ebca6b) ^ Math.imul((gy + pCanvasSaltB) | 0, 0xc2b2ae35) ^ pSeed;',
         '          _h ^= _h >>> 15; _h = Math.imul(_h, 0x2545f491);',
         '          _h ^= _h >>> 13;',
         '          if ((_h & 63) === 0) {',
-        '            var dataIdx = (y * sw + x) * 4;',
-        '            if (data[dataIdx + 3] === 0) continue;',
         '            var chIdx = pCanvasChTable[(_h >>> 6) & 63];',
         '            data[dataIdx + chIdx] ^= 1;',
         '          }',
@@ -150,11 +158,7 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
         '        try {',
         '          var wBrands = ' + JSON.stringify(defaultBrands) + ';',
         '          var wFullList = ' + JSON.stringify(defaultFullVersionList) + ';',
-        '          var wUaObj = {',
-        '            brands: wBrands,',
-        '            mobile: ' + (${isMobile ? 'true' : 'false'}) + ',',
-        '            platform: ' + JSON.stringify(${JSON.stringify(clientHintsPlatform)}) + ',',
-        '            getHighEntropyValues: function(hints) {',
+        '          var wGetHEV = function getHighEntropyValues(hints) {',
         '              var res = { brands: wBrands, mobile: ' + (${isMobile ? 'true' : 'false'}) + ', platform: ' + JSON.stringify(${JSON.stringify(clientHintsPlatform)}) + ' };',
         '              if (Array.isArray(hints)) {',
         '                for (var wi = 0; wi < hints.length; wi++) {',
@@ -164,11 +168,21 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
         '                  if (hints[wi] === "platformVersion") res.platformVersion = ' + JSON.stringify(${JSON.stringify(clientHintsPlatformVersion)}) + ';',
         '                  if (hints[wi] === "uaFullVersion") res.uaFullVersion = ' + JSON.stringify(${JSON.stringify(chromeFullVer)}) + ';',
         '                  if (hints[wi] === "fullVersionList") res.fullVersionList = wFullList;',
+        '                  if (hints[wi] === "formFactors") res.formFactors = ' + JSON.stringify([isMobile ? 'Mobile' : 'Desktop']) + ';',
+        '                  if (hints[wi] === "wow64") res.wow64 = false;',
         '                }',
         '              }',
         '              return Promise.resolve(res);',
-        '            },',
-        '            toJSON: function() { return { brands: wBrands, mobile: ' + (${isMobile ? 'true' : 'false'}) + ', platform: ' + JSON.stringify(${JSON.stringify(clientHintsPlatform)}) + ' }; }',
+        '          };',
+        '          var wToJSON = function toJSON() { return { brands: wBrands, mobile: ' + (${isMobile ? 'true' : 'false'}) + ', platform: ' + JSON.stringify(${JSON.stringify(clientHintsPlatform)}) + ' }; };',
+        '          wReg(wGetHEV, "getHighEntropyValues");',
+        '          wReg(wToJSON, "toJSON");',
+        '          var wUaObj = {',
+        '            brands: wBrands,',
+        '            mobile: ' + (${isMobile ? 'true' : 'false'}) + ',',
+        '            platform: ' + JSON.stringify(${JSON.stringify(clientHintsPlatform)}) + ',',
+        '            getHighEntropyValues: wGetHEV,',
+        '            toJSON: wToJSON',
         '          };',
         '          if (typeof Symbol !== "undefined" && Symbol.toStringTag) {',
         '            try { Object.defineProperty(wUaObj, Symbol.toStringTag, { value: "NavigatorUAData", configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }',
@@ -243,7 +257,7 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
         '      }',
         '    }',
         '    function spoofWorkerGL(glProto) {',
-        '      if (!glProto || !glProto.getParameter) return;',
+        '      if (!glProto || !glProto.getParameter || (!pGpuVendor && !pGpuRenderer)) return;',
         '      var origGP = glProto.getParameter;',
         '      var proxyGP = new Proxy(origGP, {',
         '        apply: function(target, thisArg, args) {',
@@ -281,7 +295,40 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
         '    }',
         '    if (typeof WebGLRenderingContext !== "undefined") spoofWorkerGL(WebGLRenderingContext.prototype);',
         '    if (typeof WebGL2RenderingContext !== "undefined") spoofWorkerGL(WebGL2RenderingContext.prototype);',
+        '    function wIsTzAlreadyNative(tz) {',
+        '      if (!tz) return true;',
+        '      try {',
+        '        if (typeof Intl === "undefined" || !Intl.DateTimeFormat) return false;',
+        '        var curTz = new Intl.DateTimeFormat().resolvedOptions().timeZone;',
+        '        if (curTz === tz) return true;',
+        '        var canonCur = new Intl.DateTimeFormat("en-US", { timeZone: curTz }).resolvedOptions().timeZone;',
+        '        var canonTarget = new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;',
+        '        return Boolean(canonTarget && canonCur === canonTarget);',
+        '      } catch(e) { return false; }',
+        '    }',
         '    if (!mahiTzApplied && pTz) {',
+        '      var wNativeTzMatched = wIsTzAlreadyNative(pTz);',
+        '      var wCurNativeTz = "";',
+        '      try { if (typeof Intl !== "undefined" && Intl.DateTimeFormat) wCurNativeTz = new Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch(e) {}',
+        '      if (wNativeTzMatched && wCurNativeTz && wCurNativeTz !== pTz && typeof Intl !== "undefined" && Intl.DateTimeFormat) {',
+        '        var wAliasMap = typeof WeakMap !== "undefined" ? new WeakMap() : null;',
+        '        var wOrigADTF = Intl.DateTimeFormat;',
+        '        var wProxyADTF = new Proxy(wOrigADTF, {',
+        '          apply: function(t, th, a) { var i = Reflect.apply(t, th, a); if (wAliasMap && i && typeof i === "object") wAliasMap.set(i, Boolean(a[1] && a[1].timeZone)); return i; },',
+        '          construct: function(t, a, nt) { var i = Reflect.construct(t, a, nt === wProxyADTF ? t : nt); if (wAliasMap && i && typeof i === "object") wAliasMap.set(i, Boolean(a[1] && a[1].timeZone)); return i; }',
+        '        });',
+        '        try { Object.defineProperty(wOrigADTF.prototype, "constructor", { value: wProxyADTF, writable: true, enumerable: false, configurable: true }); } catch(e) {}',
+        '        Intl.DateTimeFormat = wProxyADTF;',
+        '        wReg(wProxyADTF, "DateTimeFormat");',
+        '        wReg(wOrigADTF, "DateTimeFormat");',
+        '        var wOrigARes = wOrigADTF.prototype.resolvedOptions;',
+        '        var wProxyARes = new Proxy(wOrigARes, { apply: function(t, th, a) { var r = t.apply(th, a); if (r && (!wAliasMap || !wAliasMap.get(th)) && r.timeZone === wCurNativeTz) r.timeZone = pTz; return r; } });',
+        '        wOrigADTF.prototype.resolvedOptions = wProxyARes;',
+        '        wReg(wProxyARes, "resolvedOptions");',
+        '        wReg(wOrigARes, "resolvedOptions");',
+        '      }',
+        '    }',
+        '    if (!mahiTzApplied && pTz && !wIsTzAlreadyNative(pTz)) {',
         '      var getTzOffset = function(date, tz) {',
         '        try {',
         '          var formatter = new Intl.DateTimeFormat("en-US", {',
@@ -311,20 +358,29 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
         '      if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {',
         '        var origDTF = Intl.DateTimeFormat;',
         '        var explicitTzMap = typeof WeakMap !== "undefined" ? new WeakMap() : null;',
-        '        var ProxyDTF = function DateTimeFormat() {',
-        '          var locales = arguments[0];',
-        '          var options = arguments[1];',
-        '          var hasExplicitTz = options && options.timeZone;',
-        '          var opts = Object.assign({}, options);',
-        '          if (!opts.timeZone) opts.timeZone = pTz;',
-        '          var inst = (this instanceof ProxyDTF) ? new origDTF(locales, opts) : origDTF(locales, opts);',
-        '          if (explicitTzMap && inst && typeof inst === "object") explicitTzMap.set(inst, !!hasExplicitTz);',
-        '          return inst;',
-        '        };',
-        '        try { Object.defineProperty(ProxyDTF, "length", { value: 0, configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }',
-        '        ProxyDTF.prototype = origDTF.prototype;',
-        '        ProxyDTF.prototype.constructor = ProxyDTF;',
-        '        if (origDTF.supportedLocalesOf) ProxyDTF.supportedLocalesOf = origDTF.supportedLocalesOf;',
+        '        var ProxyDTF = new Proxy(origDTF, {',
+        '          apply: function(target, thisArg, args) {',
+        '            var locales = args[0];',
+        '            var options = args[1];',
+        '            var hasExplicitTz = options && options.timeZone;',
+        '            var opts = Object.assign({}, options);',
+        '            if (!opts.timeZone) opts.timeZone = pTz;',
+        '            var inst = Reflect.apply(target, thisArg, [locales, opts]);',
+        '            if (explicitTzMap && inst && typeof inst === "object") explicitTzMap.set(inst, !!hasExplicitTz);',
+        '            return inst;',
+        '          },',
+        '          construct: function(target, args, newTarget) {',
+        '            var locales = args[0];',
+        '            var options = args[1];',
+        '            var hasExplicitTz = options && options.timeZone;',
+        '            var opts = Object.assign({}, options);',
+        '            if (!opts.timeZone) opts.timeZone = pTz;',
+        '            var inst = Reflect.construct(target, [locales, opts], newTarget === ProxyDTF ? target : newTarget);',
+        '            if (explicitTzMap && inst && typeof inst === "object") explicitTzMap.set(inst, !!hasExplicitTz);',
+        '            return inst;',
+        '          }',
+        '        });',
+        '        try { Object.defineProperty(origDTF.prototype, "constructor", { value: ProxyDTF, writable: true, enumerable: false, configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }',
         '        Intl.DateTimeFormat = ProxyDTF;',
         '        wReg(ProxyDTF, "DateTimeFormat");',
         '        wReg(origDTF, "DateTimeFormat");',
@@ -533,74 +589,152 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
     // -------------------------------------------------------------
     if (!${isCamoufox}) {
       try {
-
         var chPlatform = ${JSON.stringify(clientHintsPlatform)};
         var chMobile = ${isMobile ? 'true' : 'false'};
         var chModel = ${JSON.stringify(clientHintsModel)};
         var chPlatformVersion = ${JSON.stringify(clientHintsPlatformVersion)};
         var chArch = ${JSON.stringify(clientHintsArch)};
         var chBitness = "64";
+        var chFormFactors = ${JSON.stringify([isMobile ? 'Mobile' : 'Desktop'])};
+
+        var uaTargetProto = (typeof window.NavigatorUAData !== 'undefined' && window.NavigatorUAData.prototype)
+          ? window.NavigatorUAData.prototype
+          : null;
+        var origBrandsDesc = uaTargetProto ? Object.getOwnPropertyDescriptor(uaTargetProto, 'brands') : null;
+        var origMobileDesc = uaTargetProto ? Object.getOwnPropertyDescriptor(uaTargetProto, 'mobile') : null;
+        var origPlatformDesc = uaTargetProto ? Object.getOwnPropertyDescriptor(uaTargetProto, 'platform') : null;
+        var origGetHEV = uaTargetProto && typeof uaTargetProto.getHighEntropyValues === 'function'
+          ? uaTargetProto.getHighEntropyValues
+          : null;
+        var origToJSON = uaTargetProto && typeof uaTargetProto.toJSON === 'function'
+          ? uaTargetProto.toJSON
+          : null;
+
+        var checkMainUaThis = function(thisArg, origFn, kind, label) {
+          if (typeof origFn === 'function') {
+            origFn.call(thisArg);
+            return;
+          }
+          if (typeof NavigatorUAData !== 'undefined' && (!thisArg || !(thisArg instanceof NavigatorUAData))) {
+            throw new TypeError("Failed to " + kind + " '" + label + "' on 'NavigatorUAData': Illegal invocation");
+          }
+        };
 
         var dummyUaProto = {
-          get brands() {
-            if (typeof NavigatorUAData !== 'undefined' && (!this || !(this instanceof NavigatorUAData))) {
-              throw new TypeError("Failed to read the 'brands' property from 'NavigatorUAData': Illegal invocation");
-            }
+          get brands() { return defaultBrands; },
+          get mobile() { return chMobile; },
+          get platform() { return chPlatform; }
+        };
+        var fallbackBrands = Object.getOwnPropertyDescriptor(dummyUaProto, 'brands').get;
+        var fallbackMobile = Object.getOwnPropertyDescriptor(dummyUaProto, 'mobile').get;
+        var fallbackPlatform = Object.getOwnPropertyDescriptor(dummyUaProto, 'platform').get;
+
+        var baseBrands = (origBrandsDesc && typeof origBrandsDesc.get === 'function') ? origBrandsDesc.get : fallbackBrands;
+        var getBrands = new Proxy(baseBrands, {
+          apply: function(target, thisArg, args) {
+            checkMainUaThis(thisArg, origBrandsDesc && origBrandsDesc.get, 'read the', 'brands');
             return defaultBrands;
-          },
-          get mobile() {
-            if (typeof NavigatorUAData !== 'undefined' && (!this || !(this instanceof NavigatorUAData))) {
-              throw new TypeError("Failed to read the 'mobile' property from 'NavigatorUAData': Illegal invocation");
-            }
+          }
+        });
+
+        var baseMobile = (origMobileDesc && typeof origMobileDesc.get === 'function') ? origMobileDesc.get : fallbackMobile;
+        var getMobile = new Proxy(baseMobile, {
+          apply: function(target, thisArg, args) {
+            checkMainUaThis(thisArg, origMobileDesc && origMobileDesc.get, 'read the', 'mobile');
             return chMobile;
-          },
-          get platform() {
-            if (typeof NavigatorUAData !== 'undefined' && (!this || !(this instanceof NavigatorUAData))) {
-              throw new TypeError("Failed to read the 'platform' property from 'NavigatorUAData': Illegal invocation");
-            }
+          }
+        });
+
+        var basePlatform = (origPlatformDesc && typeof origPlatformDesc.get === 'function') ? origPlatformDesc.get : fallbackPlatform;
+        var getPlatform = new Proxy(basePlatform, {
+          apply: function(target, thisArg, args) {
+            checkMainUaThis(thisArg, origPlatformDesc && origPlatformDesc.get, 'read the', 'platform');
             return chPlatform;
           }
-        };
+        });
 
-        var getBrands = Object.getOwnPropertyDescriptor(dummyUaProto, 'brands').get;
-        var getMobile = Object.getOwnPropertyDescriptor(dummyUaProto, 'mobile').get;
-        var getPlatform = Object.getOwnPropertyDescriptor(dummyUaProto, 'platform').get;
-
-        var getHighEntropyValues = function getHighEntropyValues(hints) {
-          if (typeof NavigatorUAData !== 'undefined' && (!this || !(this instanceof NavigatorUAData))) {
-            return Promise.reject(new TypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation"));
+        var fallbackGetHEV = function getHighEntropyValues() {};
+        var getHighEntropyValues = new Proxy(origGetHEV || fallbackGetHEV, {
+          apply: function(target, thisArg, args) {
+            var hints = args[0];
+            try {
+              if (origGetHEV) {
+                var nativeResPromise = origGetHEV.apply(thisArg, [hints]);
+                if (nativeResPromise && typeof nativeResPromise.catch === 'function') nativeResPromise.catch(function() {});
+              } else if (typeof NavigatorUAData !== 'undefined' && (!thisArg || !(thisArg instanceof NavigatorUAData))) {
+                throw new TypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation");
+              }
+            } catch (hevErr) {
+              return Promise.reject(hevErr);
+            }
+            var res = {
+              brands: defaultBrands,
+              mobile: chMobile,
+              platform: chPlatform
+            };
+            if (!Array.isArray(hints)) return Promise.resolve(res);
+            for (var i = 0; i < hints.length; i++) {
+              var h = hints[i];
+              if (h === 'architecture') res.architecture = chArch;
+              if (h === 'bitness') res.bitness = chBitness;
+              if (h === 'model') res.model = chModel;
+              if (h === 'platformVersion') res.platformVersion = chPlatformVersion;
+              if (h === 'uaFullVersion') res.uaFullVersion = chromeFullVer;
+              if (h === 'fullVersionList') res.fullVersionList = defaultFullVersionList;
+              if (h === 'formFactors') res.formFactors = chFormFactors;
+              if (h === 'wow64') res.wow64 = false;
+            }
+            return Promise.resolve(res);
           }
-          var res = {
-            brands: defaultBrands,
-            mobile: chMobile,
-            platform: chPlatform
-          };
-          if (!Array.isArray(hints)) return Promise.resolve(res);
-          for (var i = 0; i < hints.length; i++) {
-            var h = hints[i];
-            if (h === 'architecture') res.architecture = chArch;
-            if (h === 'bitness') res.bitness = chBitness;
-            if (h === 'model') res.model = chModel;
-            if (h === 'platformVersion') res.platformVersion = chPlatformVersion;
-            if (h === 'uaFullVersion') res.uaFullVersion = chromeFullVer;
-            if (h === 'fullVersionList') res.fullVersionList = defaultFullVersionList;
-          }
-          return Promise.resolve(res);
-        };
+        });
 
-        var toJSON = function toJSON() {
-          if (typeof NavigatorUAData !== 'undefined' && (!this || !(this instanceof NavigatorUAData))) {
-            throw new TypeError("Failed to execute 'toJSON' on 'NavigatorUAData': Illegal invocation");
+        var fallbackToJSON = function toJSON() {};
+        var toJSON = new Proxy(origToJSON || fallbackToJSON, {
+          apply: function(target, thisArg, args) {
+            checkMainUaThis(thisArg, origToJSON, 'execute', 'toJSON');
+            return {
+              brands: defaultBrands,
+              mobile: chMobile,
+              platform: chPlatform
+            };
           }
-          return {
-            brands: defaultBrands,
-            mobile: chMobile,
-            platform: chPlatform
-          };
-        };
+        });
 
-        var uaDataObj;
-        var uaTargetProto = (typeof window.NavigatorUAData !== 'undefined' && window.NavigatorUAData.prototype) ? window.NavigatorUAData.prototype : null;
+        var origUaDataDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgentData');
+        var uaDataObj = null;
+        if (origUaDataDesc && typeof origUaDataDesc.get === 'function' && typeof navigator !== 'undefined') {
+          try {
+            uaDataObj = origUaDataDesc.get.call(navigator);
+          } catch(e) { uaDataObj = null; }
+        }
+        var uadAlreadyMatches = false;
+        try {
+          if (
+            origUaDataDesc &&
+            typeof origUaDataDesc.get === 'function' &&
+            String(origUaDataDesc.get).indexOf('[native code]') !== -1 &&
+            uaDataObj &&
+            typeof navigator !== 'undefined' &&
+            !Object.prototype.hasOwnProperty.call(navigator, 'userAgentData') &&
+            uaDataObj.mobile === chMobile &&
+            uaDataObj.platform === chPlatform &&
+            Array.isArray(uaDataObj.brands) &&
+            uaDataObj.brands.length === defaultBrands.length
+          ) {
+            uadAlreadyMatches = true;
+            for (var ubi = 0; ubi < defaultBrands.length; ubi++) {
+              if (
+                !uaDataObj.brands[ubi] ||
+                uaDataObj.brands[ubi].brand !== defaultBrands[ubi].brand ||
+                String(uaDataObj.brands[ubi].version) !== String(defaultBrands[ubi].version)
+              ) {
+                uadAlreadyMatches = false;
+                break;
+              }
+            }
+          }
+        } catch(e) { uadAlreadyMatches = false; }
+        if (!uadAlreadyMatches) {
         if (uaTargetProto) {
           Object.defineProperties(uaTargetProto, {
             brands: { get: getBrands, enumerable: true, configurable: true },
@@ -612,8 +746,10 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
           if (typeof Symbol !== 'undefined' && Symbol.toStringTag) {
             try { Object.defineProperty(uaTargetProto, Symbol.toStringTag, { value: 'NavigatorUAData', configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }
           }
-          uaDataObj = Object.create(uaTargetProto);
-        } else {
+          if (!uaDataObj) {
+            uaDataObj = Object.create(uaTargetProto);
+          }
+        } else if (!uaDataObj) {
           uaDataObj = {};
           Object.defineProperties(uaDataObj, {
             brands: { get: getBrands, enumerable: true, configurable: true },
@@ -624,16 +760,24 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
           });
         }
         if (typeof Symbol !== 'undefined' && Symbol.toStringTag) {
-          try { Object.defineProperty(uaDataObj, Symbol.toStringTag, { value: 'NavigatorUAData', configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }
+          try {
+            if (Object.prototype.toString.call(uaDataObj) !== '[object NavigatorUAData]') {
+              Object.defineProperty(uaDataObj, Symbol.toStringTag, { value: 'NavigatorUAData', configurable: true });
+            }
+          } catch(e) { void 0; /* page-context stealth isolation */ }
         }
 
-        registerNative(getBrands, 'get brands');
-        registerNative(getMobile, 'get mobile');
-        registerNative(getPlatform, 'get platform');
-        registerNative(getHighEntropyValues, 'getHighEntropyValues');
-        registerNative(toJSON, 'toJSON');
+        registerNative(getBrands, 'get brands', baseBrands);
+        registerNative(getMobile, 'get mobile', baseMobile);
+        registerNative(getPlatform, 'get platform', basePlatform);
+        registerNative(getHighEntropyValues, 'getHighEntropyValues', origGetHEV);
+        registerNative(toJSON, 'toJSON', origToJSON);
+        if (origBrandsDesc && origBrandsDesc.get) registerNative(origBrandsDesc.get, 'get brands');
+        if (origMobileDesc && origMobileDesc.get) registerNative(origMobileDesc.get, 'get mobile');
+        if (origPlatformDesc && origPlatformDesc.get) registerNative(origPlatformDesc.get, 'get platform');
+        if (origGetHEV) registerNative(origGetHEV, 'getHighEntropyValues');
+        if (origToJSON) registerNative(origToJSON, 'toJSON');
 
-        var origUaDataDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgentData');
         var dummyUa = { get userAgentData() { return uaDataObj; } };
         var fallbackUaGetter = Object.getOwnPropertyDescriptor(dummyUa, 'userAgentData').get;
         var targetUaGetter = (origUaDataDesc && origUaDataDesc.get && origUaDataDesc.get.name === 'get userAgentData')
@@ -641,14 +785,16 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
           : fallbackUaGetter;
         var proxyUaData = new Proxy(targetUaGetter, {
           apply: function(target, thisArg, argumentsList) {
-            if (!thisArg || !(thisArg instanceof Navigator)) {
-              if (origUaDataDesc && typeof origUaDataDesc.get === 'function') {
-                try {
-                  return origUaDataDesc.get.apply(thisArg, argumentsList);
-                } catch(e) {
-                  throw e;
-                }
+            if (origUaDataDesc && typeof origUaDataDesc.get === 'function') {
+              try {
+                origUaDataDesc.get.apply(thisArg, argumentsList);
+              } catch (uaErr) {
+                throw stripExtStack(uaErr);
               }
+            } else if (!thisArg || !(thisArg instanceof Navigator)) {
+              throw new TypeError("Failed to execute 'userAgentData' on 'Navigator': Illegal invocation");
+            }
+            if (!thisArg || !(thisArg instanceof Navigator)) {
               throw new TypeError("Failed to execute 'userAgentData' on 'Navigator': Illegal invocation");
             }
             return uaDataObj;
@@ -657,12 +803,13 @@ export function buildStealthWorkerUaHintsSection(ctx: StealthScriptContext): str
 
         Object.defineProperty(Navigator.prototype, 'userAgentData', {
           get: proxyUaData,
-          enumerable: true,
-          configurable: true
+          enumerable: origUaDataDesc ? origUaDataDesc.enumerable : true,
+          configurable: origUaDataDesc ? origUaDataDesc.configurable : true
         });
 
-        registerNative(proxyUaData, 'get userAgentData');
+        registerNative(proxyUaData, 'get userAgentData', targetUaGetter);
         if (origUaDataDesc && origUaDataDesc.get) registerNative(origUaDataDesc.get, 'get userAgentData');
+        }
       } catch(e) { void 0; /* page-context stealth isolation */ }
     }
 

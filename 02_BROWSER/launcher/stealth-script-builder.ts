@@ -1,5 +1,5 @@
 import { getApiAuthToken } from '../../08_SECURITY/install-secrets.js';
-import type { StealthScriptContext } from './launcher-shared.js';
+import { isRealHardwareStealthContext, type StealthScriptContext } from './launcher-shared.js';
 import { buildStealthEnvDeviceSection } from './stealth-env-device-script.js';
 import { buildStealthIframeRealmSection } from './stealth-iframe-realm-script.js';
 import { buildStealthNavigatorTzSection } from './stealth-navigator-tz-script.js';
@@ -8,6 +8,22 @@ import { buildStealthCanvasWebglSection } from './stealth-canvas-webgl-script.js
 import { buildStealthMediaWebrtcSection } from './stealth-media-webrtc-script.js';
 
 export function buildStealthCoreScript(ctx: StealthScriptContext): string {
+  if (isRealHardwareStealthContext(ctx)) {
+    return `
+(function() {
+  'use strict';
+  try {
+    var names = Object.getOwnPropertyNames(window);
+    var autoRe = /^(\\$?cdc_|__webdriver|__selenium|__fxdriver)/;
+    for (var i = 0; i < names.length; i++) {
+      if (autoRe.test(names[i])) {
+        try { delete window[names[i]]; } catch (e) { void 0; /* page-context stealth isolation */ }
+      }
+    }
+  } catch (e) { void 0; /* page-context stealth isolation */ }
+})();
+`;
+  }
   return [
     buildStealthEnvDeviceSection(ctx),
     buildStealthIframeRealmSection(ctx),

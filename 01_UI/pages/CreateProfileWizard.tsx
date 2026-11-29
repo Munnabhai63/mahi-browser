@@ -47,7 +47,17 @@ export const CreateProfileWizard: React.FC<CreateProfileWizardProps> = ({ onNavi
   const [notes, setNotes] = useState('');
 
   // Settings
-  const [settings, setSettings] = useState<ProfileSettings>(getDefaultProfileSettings());
+  const [settings, setSettings] = useState<ProfileSettings>(() => {
+    const base = getDefaultProfileSettings();
+    return {
+      ...base,
+      locale: {
+        ...base.locale,
+        timezone: 'auto',
+        autoSyncFromIp: true,
+      },
+    };
+  });
 
   useEffect(() => {
     fetchProxies();
@@ -820,12 +830,17 @@ export const CreateProfileWizard: React.FC<CreateProfileWizardProps> = ({ onNavi
                 </label>
                 <select
                   value={settings.locale.timezone}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextTz = e.target.value;
                     setSettings({
                       ...settings,
-                      locale: { ...settings.locale, timezone: e.target.value },
-                    })
-                  }
+                      locale: {
+                        ...settings.locale,
+                        timezone: nextTz,
+                        autoSyncFromIp: nextTz === 'auto',
+                      },
+                    });
+                  }}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
                 >
                   {TIMEZONES.map((tz) => (
@@ -885,6 +900,49 @@ export const CreateProfileWizard: React.FC<CreateProfileWizardProps> = ({ onNavi
                   <option value={2}>2.0 (Retina / 4K)</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="field-wizard-fp-mode"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Hardware Fingerprint Mode (Canvas / WebGL / Audio / ClientRects)
+              </label>
+              <select
+                id="field-wizard-fp-mode"
+                value={
+                  settings.fingerprint?.canvas === 'real' &&
+                  settings.fingerprint?.webgl === 'real' &&
+                  settings.fingerprint?.audio === 'real' &&
+                  settings.fingerprint?.clientRects === 'real'
+                    ? 'real'
+                    : 'noise'
+                }
+                onChange={(e) => {
+                  const mode = e.target.value === 'real' ? 'real' : 'noise';
+                  const useNoise = mode === 'noise';
+                  setSettings({
+                    ...settings,
+                    fingerprint: {
+                      ...settings.fingerprint,
+                      canvas: mode,
+                      webgl: mode,
+                      audio: mode,
+                      clientRects: mode,
+                      canvasNoise: useNoise,
+                      audioContextNoise: useNoise,
+                    },
+                  });
+                }}
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-800 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+              >
+                <option value="noise">Balanced Stealth Noise (Edge-Aware Canvas &amp; Smooth Audio)</option>
+                <option value="real">Native Hardware / Pixelscan-Safe (Zero JS Masking)</option>
+              </select>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                Native Hardware disables Canvas, WebGL, Audio, ClientRects, DOM/Node, Intl, Navigator, and WebRTC JS hooks in favor of native Chromium + CDP emulation.
+              </p>
             </div>
 
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800">

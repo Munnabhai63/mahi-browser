@@ -42,7 +42,11 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
               if (found !== undefined) {
                 return 'function ' + found + '() { [native code] }';
               }
-              return target.apply(thisArg, argumentsList);
+              try {
+                return target.apply(thisArg, argumentsList);
+              } catch (err) {
+                throw stripExtStack(err);
+              }
             }
           });
           targetWin.Function.prototype.toString = frameProxyToString;
@@ -52,21 +56,50 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
         // 2. Navigator.prototype spoofing in targetWin
         if (targetWin.Navigator && targetWin.Navigator.prototype) {
           var tNavProto = targetWin.Navigator.prototype;
+          function tNavValuesMatch(actual, expected) {
+            if (Array.isArray(expected) && Array.isArray(actual)) {
+              if (actual.length !== expected.length) return false;
+              for (var li = 0; li < expected.length; li++) {
+                if (actual[li] !== expected[li]) return false;
+              }
+              return true;
+            }
+            return actual === expected;
+          }
           function spoofTargetNav(prop, val) {
             try {
-              if (targetWin.navigator) {
+              var desc = Object.getOwnPropertyDescriptor(tNavProto, prop);
+              if (
+                targetWin.navigator &&
+                !Object.prototype.hasOwnProperty.call(targetWin.navigator, prop) &&
+                desc &&
+                typeof desc.get === 'function' &&
+                String(desc.get).indexOf('[native code]') !== -1
+              ) {
+                try {
+                  if (tNavValuesMatch(desc.get.call(targetWin.navigator), val)) {
+                    return;
+                  }
+                } catch(e) { void 0; /* page-context stealth isolation */ }
+              }
+              if (targetWin.navigator && Object.prototype.hasOwnProperty.call(targetWin.navigator, prop)) {
                 try { delete targetWin.navigator[prop]; } catch(e) { void 0; /* page-context stealth isolation */ }
               }
-              var desc = Object.getOwnPropertyDescriptor(tNavProto, prop);
               var dummy = { get [prop]() { return val; } };
               var fallback = Object.getOwnPropertyDescriptor(dummy, prop).get;
               var targetGetter = (desc && desc.get && desc.get.name === 'get ' + prop) ? desc.get : fallback;
               var proxy = new Proxy(targetGetter, {
                 apply: function(target, thisArg, args) {
-                  if (!thisArg || !(thisArg instanceof targetWin.Navigator)) {
-                    if (desc && typeof desc.get === 'function') {
-                      try { return desc.get.apply(thisArg, args); } catch(e) { throw e; }
+                  if (desc && typeof desc.get === 'function') {
+                    try {
+                      desc.get.apply(thisArg, args);
+                    } catch (navErr) {
+                      throw stripExtStack(navErr);
                     }
+                  } else if (!thisArg || !(thisArg instanceof targetWin.Navigator)) {
+                    throw new TypeError("Failed to execute '" + prop + "' on 'Navigator': Illegal invocation");
+                  }
+                  if (!thisArg || !(thisArg instanceof targetWin.Navigator)) {
                     throw new TypeError("Failed to execute '" + prop + "' on 'Navigator': Illegal invocation");
                   }
                   return val;
@@ -77,10 +110,23 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
                 enumerable: desc ? desc.enumerable : true,
                 configurable: desc ? desc.configurable : true
               });
-              registerNative(proxy, 'get ' + prop);
+              registerNative(proxy, 'get ' + prop, targetGetter);
+              if (desc && typeof desc.get === 'function') registerNative(desc.get, 'get ' + prop);
             } catch(e) { void 0; /* page-context stealth isolation */ }
           }
-          spoofTargetNav('webdriver', false);
+          var origTWbDesc = Object.getOwnPropertyDescriptor(tNavProto, 'webdriver');
+          var tWbClean = Boolean(
+            targetWin.navigator &&
+            targetWin.navigator.webdriver === false &&
+            !Object.prototype.hasOwnProperty.call(targetWin.navigator, 'webdriver') &&
+            origTWbDesc &&
+            origTWbDesc.get &&
+            origTWbDesc.get.name === 'get webdriver' &&
+            String(origTWbDesc.get).indexOf('[native code]') !== -1
+          );
+          if (!tWbClean) {
+            spoofTargetNav('webdriver', false);
+          }
           spoofTargetNav('hardwareConcurrency', ${hardwareConcurrency});
           spoofTargetNav('deviceMemory', ${deviceMemory});
           spoofTargetNav('platform', ${JSON.stringify(platformStr)});
@@ -94,52 +140,120 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
               var tUaProto = (typeof targetWin.NavigatorUAData !== 'undefined' && targetWin.NavigatorUAData.prototype)
                 ? targetWin.NavigatorUAData.prototype
                 : null;
-              var tUaDataObj;
+              var tOrigBrandsDesc = tUaProto ? Object.getOwnPropertyDescriptor(tUaProto, 'brands') : null;
+              var tOrigMobileDesc = tUaProto ? Object.getOwnPropertyDescriptor(tUaProto, 'mobile') : null;
+              var tOrigPlatformDesc = tUaProto ? Object.getOwnPropertyDescriptor(tUaProto, 'platform') : null;
+              var tOrigGetHEV = tUaProto && typeof tUaProto.getHighEntropyValues === 'function' ? tUaProto.getHighEntropyValues : null;
+              var tOrigToJSON = tUaProto && typeof tUaProto.toJSON === 'function' ? tUaProto.toJSON : null;
+
               var dummyT = {
-                get brands() {
-                  if (typeof targetWin.NavigatorUAData !== 'undefined' && (!this || !(this instanceof targetWin.NavigatorUAData))) {
-                    throw new TypeError("Failed to read the 'brands' property from 'NavigatorUAData': Illegal invocation");
-                  }
+                get brands() { return defaultBrands; },
+                get mobile() { return chMobile; },
+                get platform() { return chPlatform; }
+              };
+              var fallbackTBrands = Object.getOwnPropertyDescriptor(dummyT, 'brands').get;
+              var fallbackTMobile = Object.getOwnPropertyDescriptor(dummyT, 'mobile').get;
+              var fallbackTPlatform = Object.getOwnPropertyDescriptor(dummyT, 'platform').get;
+              var checkTUaThis = function(thisArg, origFn, kind, label) {
+                if (typeof origFn === 'function') {
+                  origFn.call(thisArg);
+                  return;
+                }
+                if (typeof targetWin.NavigatorUAData !== 'undefined' && (!thisArg || !(thisArg instanceof targetWin.NavigatorUAData))) {
+                  throw new TypeError("Failed to " + kind + " '" + label + "' on 'NavigatorUAData': Illegal invocation");
+                }
+              };
+              var baseTBrands = (tOrigBrandsDesc && typeof tOrigBrandsDesc.get === 'function') ? tOrigBrandsDesc.get : fallbackTBrands;
+              var getTBrands = new Proxy(baseTBrands, {
+                apply: function(target, thisArg, args) {
+                  checkTUaThis(thisArg, tOrigBrandsDesc && tOrigBrandsDesc.get, 'read the', 'brands');
                   return defaultBrands;
-                },
-                get mobile() {
-                  if (typeof targetWin.NavigatorUAData !== 'undefined' && (!this || !(this instanceof targetWin.NavigatorUAData))) {
-                    throw new TypeError("Failed to read the 'mobile' property from 'NavigatorUAData': Illegal invocation");
-                  }
+                }
+              });
+              var baseTMobile = (tOrigMobileDesc && typeof tOrigMobileDesc.get === 'function') ? tOrigMobileDesc.get : fallbackTMobile;
+              var getTMobile = new Proxy(baseTMobile, {
+                apply: function(target, thisArg, args) {
+                  checkTUaThis(thisArg, tOrigMobileDesc && tOrigMobileDesc.get, 'read the', 'mobile');
                   return chMobile;
-                },
-                get platform() {
-                  if (typeof targetWin.NavigatorUAData !== 'undefined' && (!this || !(this instanceof targetWin.NavigatorUAData))) {
-                    throw new TypeError("Failed to read the 'platform' property from 'NavigatorUAData': Illegal invocation");
-                  }
+                }
+              });
+              var baseTPlatform = (tOrigPlatformDesc && typeof tOrigPlatformDesc.get === 'function') ? tOrigPlatformDesc.get : fallbackTPlatform;
+              var getTPlatform = new Proxy(baseTPlatform, {
+                apply: function(target, thisArg, args) {
+                  checkTUaThis(thisArg, tOrigPlatformDesc && tOrigPlatformDesc.get, 'read the', 'platform');
                   return chPlatform;
                 }
-              };
-              var getTBrands = Object.getOwnPropertyDescriptor(dummyT, 'brands').get;
-              var getTMobile = Object.getOwnPropertyDescriptor(dummyT, 'mobile').get;
-              var getTPlatform = Object.getOwnPropertyDescriptor(dummyT, 'platform').get;
-              var getTHighEntropy = function getHighEntropyValues(hints) {
-                if (typeof targetWin.NavigatorUAData !== 'undefined' && (!this || !(this instanceof targetWin.NavigatorUAData))) {
-                  return Promise.reject(new TypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation"));
+              });
+              var fallbackTHev = function getHighEntropyValues() {};
+              var getTHighEntropy = new Proxy(tOrigGetHEV || fallbackTHev, {
+                apply: function(target, thisArg, args) {
+                  var hints = args[0];
+                  try {
+                    if (tOrigGetHEV) {
+                      var nativeCheck = tOrigGetHEV.apply(thisArg, [hints]);
+                      if (nativeCheck && typeof nativeCheck.catch === 'function') nativeCheck.catch(function() {});
+                    } else if (typeof targetWin.NavigatorUAData !== 'undefined' && (!thisArg || !(thisArg instanceof targetWin.NavigatorUAData))) {
+                      throw new TypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation");
+                    }
+                  } catch (hevErr) {
+                    return Promise.reject(hevErr);
+                  }
+                  var res = { brands: defaultBrands, mobile: chMobile, platform: chPlatform };
+                  if (!Array.isArray(hints)) return Promise.resolve(res);
+                  for (var hi = 0; hi < hints.length; hi++) {
+                    if (hints[hi] === 'architecture') res.architecture = chArch;
+                    if (hints[hi] === 'bitness') res.bitness = chBitness;
+                    if (hints[hi] === 'model') res.model = chModel;
+                    if (hints[hi] === 'platformVersion') res.platformVersion = chPlatformVersion;
+                    if (hints[hi] === 'uaFullVersion') res.uaFullVersion = chromeFullVer;
+                    if (hints[hi] === 'fullVersionList') res.fullVersionList = defaultFullVersionList;
+                    if (hints[hi] === 'formFactors') res.formFactors = [isMobileDevice ? 'Mobile' : 'Desktop'];
+                    if (hints[hi] === 'wow64') res.wow64 = false;
+                  }
+                  return Promise.resolve(res);
                 }
-                var res = { brands: defaultBrands, mobile: chMobile, platform: chPlatform };
-                if (!Array.isArray(hints)) return Promise.resolve(res);
-                for (var hi = 0; hi < hints.length; hi++) {
-                  if (hints[hi] === 'architecture') res.architecture = chArch;
-                  if (hints[hi] === 'bitness') res.bitness = chBitness;
-                  if (hints[hi] === 'model') res.model = chModel;
-                  if (hints[hi] === 'platformVersion') res.platformVersion = chPlatformVersion;
-                  if (hints[hi] === 'uaFullVersion') res.uaFullVersion = chromeFullVer;
-                  if (hints[hi] === 'fullVersionList') res.fullVersionList = defaultFullVersionList;
+              });
+              var fallbackTToJSON = function toJSON() {};
+              var tToJSON = new Proxy(tOrigToJSON || fallbackTToJSON, {
+                apply: function(target, thisArg, args) {
+                  checkTUaThis(thisArg, tOrigToJSON, 'execute', 'toJSON');
+                  return { brands: defaultBrands, mobile: chMobile, platform: chPlatform };
                 }
-                return Promise.resolve(res);
-              };
-              var tToJSON = function toJSON() {
-                if (typeof targetWin.NavigatorUAData !== 'undefined' && (!this || !(this instanceof targetWin.NavigatorUAData))) {
-                  throw new TypeError("Failed to execute 'toJSON' on 'NavigatorUAData': Illegal invocation");
+              });
+
+              var tUaDesc = Object.getOwnPropertyDescriptor(tNavProto, 'userAgentData');
+              var tUaDataObj = null;
+              if (tUaDesc && typeof tUaDesc.get === 'function' && targetWin.navigator) {
+                try { tUaDataObj = tUaDesc.get.call(targetWin.navigator); } catch(e) { tUaDataObj = null; }
+              }
+              var tUadMatches = false;
+              try {
+                if (
+                  tUaDesc &&
+                  typeof tUaDesc.get === 'function' &&
+                  String(tUaDesc.get).indexOf('[native code]') !== -1 &&
+                  tUaDataObj &&
+                  targetWin.navigator &&
+                  !Object.prototype.hasOwnProperty.call(targetWin.navigator, 'userAgentData') &&
+                  tUaDataObj.mobile === chMobile &&
+                  tUaDataObj.platform === chPlatform &&
+                  Array.isArray(tUaDataObj.brands) &&
+                  tUaDataObj.brands.length === defaultBrands.length
+                ) {
+                  tUadMatches = true;
+                  for (var tbi = 0; tbi < defaultBrands.length; tbi++) {
+                    if (
+                      !tUaDataObj.brands[tbi] ||
+                      tUaDataObj.brands[tbi].brand !== defaultBrands[tbi].brand ||
+                      String(tUaDataObj.brands[tbi].version) !== String(defaultBrands[tbi].version)
+                    ) {
+                      tUadMatches = false;
+                      break;
+                    }
+                  }
                 }
-                return { brands: defaultBrands, mobile: chMobile, platform: chPlatform };
-              };
+              } catch(e) { tUadMatches = false; }
+              if (!tUadMatches) {
               if (tUaProto) {
                 Object.defineProperties(tUaProto, {
                   brands: { get: getTBrands, enumerable: true, configurable: true },
@@ -151,8 +265,8 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
                 if (typeof Symbol !== 'undefined' && Symbol.toStringTag) {
                   try { Object.defineProperty(tUaProto, Symbol.toStringTag, { value: 'NavigatorUAData', configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }
                 }
-                tUaDataObj = Object.create(tUaProto);
-              } else {
+                if (!tUaDataObj) tUaDataObj = Object.create(tUaProto);
+              } else if (!tUaDataObj) {
                 tUaDataObj = {};
                 Object.defineProperties(tUaDataObj, {
                   brands: { get: getTBrands, enumerable: true, configurable: true },
@@ -165,21 +279,32 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
                   try { Object.defineProperty(tUaDataObj, Symbol.toStringTag, { value: 'NavigatorUAData', configurable: true }); } catch(e) { void 0; /* page-context stealth isolation */ }
                 }
               }
-              registerNative(getTBrands, 'get brands');
-              registerNative(getTMobile, 'get mobile');
-              registerNative(getTPlatform, 'get platform');
-              registerNative(getTHighEntropy, 'getHighEntropyValues');
-              registerNative(tToJSON, 'toJSON');
-              var tUaDesc = Object.getOwnPropertyDescriptor(tNavProto, 'userAgentData');
+              registerNative(getTBrands, 'get brands', baseTBrands);
+              registerNative(getTMobile, 'get mobile', baseTMobile);
+              registerNative(getTPlatform, 'get platform', baseTPlatform);
+              registerNative(getTHighEntropy, 'getHighEntropyValues', tOrigGetHEV);
+              registerNative(tToJSON, 'toJSON', tOrigToJSON);
+              if (tOrigBrandsDesc && tOrigBrandsDesc.get) registerNative(tOrigBrandsDesc.get, 'get brands');
+              if (tOrigMobileDesc && tOrigMobileDesc.get) registerNative(tOrigMobileDesc.get, 'get mobile');
+              if (tOrigPlatformDesc && tOrigPlatformDesc.get) registerNative(tOrigPlatformDesc.get, 'get platform');
+              if (tOrigGetHEV) registerNative(tOrigGetHEV, 'getHighEntropyValues');
+              if (tOrigToJSON) registerNative(tOrigToJSON, 'toJSON');
+
               var dummyNavUa = { get userAgentData() { return tUaDataObj; } };
               var fallbackNavUa = Object.getOwnPropertyDescriptor(dummyNavUa, 'userAgentData').get;
               var targetNavUa = (tUaDesc && tUaDesc.get && tUaDesc.get.name === 'get userAgentData') ? tUaDesc.get : fallbackNavUa;
               var proxyNavUa = new Proxy(targetNavUa, {
                 apply: function(target, thisArg, args) {
-                  if (!thisArg || !(thisArg instanceof targetWin.Navigator)) {
-                    if (tUaDesc && typeof tUaDesc.get === 'function') {
-                      try { return tUaDesc.get.apply(thisArg, args); } catch(e) { throw e; }
+                  if (tUaDesc && typeof tUaDesc.get === 'function') {
+                    try {
+                      tUaDesc.get.apply(thisArg, args);
+                    } catch (uaErr) {
+                      throw stripExtStack(uaErr);
                     }
+                  } else if (!thisArg || !(thisArg instanceof targetWin.Navigator)) {
+                    throw new TypeError("Failed to execute 'userAgentData' on 'Navigator': Illegal invocation");
+                  }
+                  if (!thisArg || !(thisArg instanceof targetWin.Navigator)) {
                     throw new TypeError("Failed to execute 'userAgentData' on 'Navigator': Illegal invocation");
                   }
                   return tUaDataObj;
@@ -190,14 +315,15 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
                 enumerable: tUaDesc ? tUaDesc.enumerable : true,
                 configurable: tUaDesc ? tUaDesc.configurable : true
               });
-              registerNative(proxyNavUa, 'get userAgentData');
+              registerNative(proxyNavUa, 'get userAgentData', targetNavUa);
               if (tUaDesc && typeof tUaDesc.get === 'function') registerNative(tUaDesc.get, 'get userAgentData');
+              }
             } catch(e) { void 0; /* page-context stealth isolation */ }
           }
         }
 
         // 3. Canvas Noise in targetWin
-        if (${canvasMode !== 'off'}) {
+        if (${canvasMode !== 'off' && canvasMode !== 'real'}) {
           try {
             if (targetWin.HTMLCanvasElement && targetWin.HTMLCanvasElement.prototype) {
               var tOrigToDataURL = targetWin.HTMLCanvasElement.prototype.toDataURL;
@@ -282,7 +408,7 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
         }
 
         // 4. WebGL in targetWin
-        if (${webglMode !== 'off'}) {
+        if (${webglMode !== 'off' && webglMode !== 'real'} && (${gpuVendor || gpuRenderer ? 'true' : 'false'})) {
           try {
             function spoofTargetWebGL(glProto) {
               if (!glProto || !glProto.getParameter) return;
@@ -326,7 +452,58 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
           applyEnvironmentDeviceHooks(targetWin);
 
         // 5. Date, Timezone & Intl in targetWin
-        if (!mahiTzApplied && targetTz && targetWin.Date && targetWin.Date.prototype) {
+        if (!mahiTzApplied && targetTz) {
+          var tNativeTzMatched = isTzAlreadyNative(targetTz);
+          var tCurrentNativeTz = '';
+          try {
+            if (targetWin.Intl && targetWin.Intl.DateTimeFormat) {
+              tCurrentNativeTz = new targetWin.Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+            }
+          } catch(e) { tCurrentNativeTz = ''; }
+          if (tNativeTzMatched && tCurrentNativeTz && tCurrentNativeTz !== targetTz && targetWin.Intl && targetWin.Intl.DateTimeFormat) {
+            try {
+              var tAliasMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+              var tOrigAliasDTF = targetWin.Intl.DateTimeFormat;
+              var tProxyAliasDTF = new Proxy(tOrigAliasDTF, {
+                apply: function(target, thisArg, args) {
+                  var opts = args[1];
+                  var inst = Reflect.apply(target, thisArg, args);
+                  if (tAliasMap && inst && typeof inst === 'object') tAliasMap.set(inst, Boolean(opts && opts.timeZone));
+                  return inst;
+                },
+                construct: function(target, args, newTarget) {
+                  var opts = args[1];
+                  var inst = Reflect.construct(target, args, newTarget === tProxyAliasDTF ? target : newTarget);
+                  if (tAliasMap && inst && typeof inst === 'object') tAliasMap.set(inst, Boolean(opts && opts.timeZone));
+                  return inst;
+                }
+              });
+              try {
+                Object.defineProperty(tOrigAliasDTF.prototype, 'constructor', { value: tProxyAliasDTF, writable: true, enumerable: false, configurable: true });
+              } catch(e) { void 0; /* page-context stealth isolation */ }
+              registerNative(tProxyAliasDTF, 'DateTimeFormat', tOrigAliasDTF);
+              registerNative(tOrigAliasDTF, 'DateTimeFormat', tOrigAliasDTF);
+              targetWin.Intl.DateTimeFormat = tProxyAliasDTF;
+              var tOrigAliasRes = tOrigAliasDTF.prototype.resolvedOptions;
+              var tProxyAliasRes = new Proxy(tOrigAliasRes, {
+                apply: function(target, thisArg, args) {
+                  var res;
+                  try {
+                    res = target.apply(thisArg, args);
+                  } catch (dtfErr) {
+                    throw stripExtStack(dtfErr);
+                  }
+                  if (res && (!tAliasMap || !tAliasMap.get(thisArg)) && res.timeZone === tCurrentNativeTz) {
+                    res.timeZone = targetTz;
+                  }
+                  return res;
+                }
+              });
+              tOrigAliasDTF.prototype.resolvedOptions = tProxyAliasRes;
+              registerNative(tProxyAliasRes, 'resolvedOptions', tOrigAliasRes);
+              registerNative(tOrigAliasRes, 'resolvedOptions');
+            } catch(e) { void 0; /* page-context stealth isolation */ }
+          } else if (!tNativeTzMatched && targetWin.Date && targetWin.Date.prototype) {
           try {
             var origDateTz = targetWin.Date.prototype.getTimezoneOffset;
             var proxyDateTz = new Proxy(origDateTz, {
@@ -340,18 +517,16 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
             targetWin.Date.prototype.getTimezoneOffset = proxyDateTz;
             registerNative(proxyDateTz, 'getTimezoneOffset');
           } catch(e) { void 0; /* page-context stealth isolation */ }
+          }
         }
 
         // 5b. AudioBuffer & AudioWorklet jitter propagation in targetWin
-        if (${audioMode !== 'off'} && targetWin.AudioBuffer && targetWin.AudioBuffer.prototype) {
+        if (${audioMode !== 'off' && audioMode !== 'real'} && targetWin.AudioBuffer && targetWin.AudioBuffer.prototype) {
           try {
             var tPerturbedBufs = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
             var tAudioRng = createMulberry32(pSeed ^ 0x41554449);
-            var tAudioOffsets = [];
-            for (var tai = 0; tai < 64; tai++) {
-              var tao = (tAudioRng() - 0.5) * 2e-6;
-              tAudioOffsets.push(tao === 0 ? 1e-7 : tao);
-            }
+            var tAudioSign = tAudioRng() < 0.5 ? -1 : 1;
+            var tAudioGainEps = tAudioSign * (2e-7 + Math.floor(tAudioRng() * 8) * 1e-7);
             var tOrigGetChannelData = targetWin.AudioBuffer.prototype.getChannelData;
             if (tOrigGetChannelData) {
               var tProxyGetChannelData = new Proxy(tOrigGetChannelData, {
@@ -359,11 +534,20 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
                   var buf = target.apply(thisArg, args);
                   if (tPerturbedBufs && !tPerturbedBufs.has(buf)) {
                     tPerturbedBufs.add(buf);
-                    var silent = true;
-                    for (var si = 0; si < buf.length; si++) { if (buf[si] !== 0) { silent = false; break; } }
-                    if (!silent) {
-                      for (var i = 0, step = 0; i < buf.length; i += 100, step++) {
-                        buf[i] += tAudioOffsets[step & 63];
+                    if (buf && buf.length > 0) {
+                      var minV = buf[0];
+                      var maxV = buf[0];
+                      for (var si = 1; si < buf.length; si++) {
+                        var sv = buf[si];
+                        if (sv < minV) minV = sv;
+                        else if (sv > maxV) maxV = sv;
+                        if ((maxV - minV) >= 1e-7) break;
+                      }
+                      if ((maxV - minV) >= 1e-7) {
+                        var gain = 1 + tAudioGainEps;
+                        for (var i = 0; i < buf.length; i++) {
+                          buf[i] = buf[i] * gain;
+                        }
                       }
                     }
                   }
@@ -371,7 +555,7 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
                 }
               });
               targetWin.AudioBuffer.prototype.getChannelData = tProxyGetChannelData;
-              registerNative(tProxyGetChannelData, 'getChannelData');
+              registerNative(tProxyGetChannelData, 'getChannelData', tOrigGetChannelData);
               registerNative(tOrigGetChannelData, 'getChannelData');
             }
           } catch(e) { void 0; /* page-context stealth isolation */ }
@@ -409,10 +593,11 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
       } catch(e) { void 0; /* page-context stealth isolation */ }
     };
 
+    var origGetCW = null;
     if (typeof HTMLIFrameElement !== 'undefined' && HTMLIFrameElement.prototype) {
       var origContentWindowDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow');
       if (origContentWindowDesc && origContentWindowDesc.get) {
-        var origGetCW = origContentWindowDesc.get;
+        origGetCW = origContentWindowDesc.get;
         var proxyGetCW = new Proxy(origGetCW, {
           apply: function(target, thisArg, args) {
             var win = target.apply(thisArg, args);
@@ -425,7 +610,8 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
           enumerable: origContentWindowDesc.enumerable,
           configurable: origContentWindowDesc.configurable
         });
-        registerNative(proxyGetCW, 'get contentWindow');
+        registerNative(proxyGetCW, 'get contentWindow', origGetCW);
+        registerNative(origGetCW, 'get contentWindow');
       }
 
       var origContentDocDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentDocument');
@@ -443,8 +629,132 @@ export function buildStealthIframeRealmSection(ctx: StealthScriptContext): strin
           enumerable: origContentDocDesc.enumerable,
           configurable: origContentDocDesc.configurable
         });
-        registerNative(proxyGetCD, 'get contentDocument');
+        registerNative(proxyGetCD, 'get contentDocument', origGetCD);
+        registerNative(origGetCD, 'get contentDocument');
       }
+    }
+
+    function patchSubtreeIframes(node) {
+      if (!node || typeof node !== 'object') return;
+      try {
+        if (node.tagName === 'IFRAME') {
+          var cw = origGetCW ? origGetCW.call(node) : node.contentWindow;
+          if (cw) patchRealm(cw, 1);
+        }
+        if (typeof node.querySelectorAll === 'function') {
+          var iframes = node.querySelectorAll('iframe');
+          for (var iIdx = 0; iIdx < iframes.length; iIdx++) {
+            try {
+              var subCw = origGetCW ? origGetCW.call(iframes[iIdx]) : iframes[iIdx].contentWindow;
+              if (subCw) patchRealm(subCw, 1);
+            } catch(e) { void 0; /* page-context stealth isolation */ }
+          }
+        }
+      } catch(e) { void 0; /* page-context stealth isolation */ }
+    }
+
+    // Hook synchronous DOM insertion methods so window[0] / frames[0] immediately after appendChild() is pre-patched
+    if (typeof Node !== 'undefined' && Node.prototype) {
+      var nodeMethods = ['appendChild', 'insertBefore', 'replaceChild'];
+      for (var nmi = 0; nmi < nodeMethods.length; nmi++) {
+        (function(methodName) {
+          var origFn = Node.prototype[methodName];
+          if (typeof origFn === 'function') {
+            var proxyFn = new Proxy(origFn, {
+              apply: function(target, thisArg, args) {
+                var result = target.apply(thisArg, args);
+                try { patchSubtreeIframes(args[0]); } catch(e) { void 0; /* page-context stealth isolation */ }
+                return result;
+              }
+            });
+            Node.prototype[methodName] = proxyFn;
+            registerNative(proxyFn, methodName, origFn);
+            registerNative(origFn, methodName);
+          }
+        })(nodeMethods[nmi]);
+      }
+    }
+
+    if (typeof Element !== 'undefined' && Element.prototype) {
+      var elemMethods = ['append', 'prepend', 'after', 'before'];
+      for (var emi = 0; emi < elemMethods.length; emi++) {
+        (function(methodName) {
+          var origFn = Element.prototype[methodName];
+          if (typeof origFn === 'function') {
+            var proxyFn = new Proxy(origFn, {
+              apply: function(target, thisArg, args) {
+                var result = target.apply(thisArg, args);
+                try {
+                  for (var ai = 0; ai < args.length; ai++) {
+                    patchSubtreeIframes(args[ai]);
+                  }
+                } catch(e) { void 0; /* page-context stealth isolation */ }
+                return result;
+              }
+            });
+            Element.prototype[methodName] = proxyFn;
+            registerNative(proxyFn, methodName, origFn);
+            registerNative(origFn, methodName);
+          }
+        })(elemMethods[emi]);
+      }
+
+      if (typeof Element.prototype.insertAdjacentHTML === 'function') {
+        var origAdjHtml = Element.prototype.insertAdjacentHTML;
+        var proxyAdjHtml = new Proxy(origAdjHtml, {
+          apply: function(target, thisArg, args) {
+            var result = target.apply(thisArg, args);
+            try {
+              patchSubtreeIframes(thisArg);
+              if (thisArg && thisArg.parentNode) patchSubtreeIframes(thisArg.parentNode);
+            } catch(e) { void 0; /* page-context stealth isolation */ }
+            return result;
+          }
+        });
+        Element.prototype.insertAdjacentHTML = proxyAdjHtml;
+        registerNative(proxyAdjHtml, 'insertAdjacentHTML', origAdjHtml);
+        registerNative(origAdjHtml, 'insertAdjacentHTML');
+      }
+
+      var innerHtmlDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+      if (innerHtmlDesc && typeof innerHtmlDesc.set === 'function') {
+        var origSetInnerHtml = innerHtmlDesc.set;
+        var proxySetInnerHtml = new Proxy(origSetInnerHtml, {
+          apply: function(target, thisArg, args) {
+            var result = target.apply(thisArg, args);
+            try { patchSubtreeIframes(thisArg); } catch(e) { void 0; /* page-context stealth isolation */ }
+            return result;
+          }
+        });
+        Object.defineProperty(Element.prototype, 'innerHTML', {
+          get: innerHtmlDesc.get,
+          set: proxySetInnerHtml,
+          enumerable: innerHtmlDesc.enumerable,
+          configurable: innerHtmlDesc.configurable
+        });
+        registerNative(proxySetInnerHtml, 'set innerHTML', origSetInnerHtml);
+        registerNative(origSetInnerHtml, 'set innerHTML');
+      }
+    }
+
+    // Async MutationObserver defense-in-depth for parser-inserted iframes
+    if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+      try {
+        var iframeObserver = new MutationObserver(function(mutations) {
+          for (var mi = 0; mi < mutations.length; mi++) {
+            var added = mutations[mi].addedNodes;
+            if (added) {
+              for (var ni = 0; ni < added.length; ni++) {
+                patchSubtreeIframes(added[ni]);
+              }
+            }
+          }
+        });
+        var observeRoot = document.documentElement || document;
+        if (observeRoot) {
+          iframeObserver.observe(observeRoot, { childList: true, subtree: true });
+        }
+      } catch(e) { void 0; /* page-context stealth isolation */ }
     }
 
     if (typeof window !== 'undefined' && (!patchedFramesRealms || !patchedFramesRealms.has(window))) {

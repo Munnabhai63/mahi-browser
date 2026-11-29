@@ -1,5 +1,5 @@
 import type { ProfileSettings, AppSettings, StatisticalProfileOptions } from '../types/index.js';
-import { MANAGED_ENGINE_VERSION } from '../../engine-config.js';
+import { CHROMIUM_PRODUCTION_VERSION } from '../../engine-config.js';
 import {
   validateAndNormalizeFingerprintCoherence,
   getDeterministicGreaseTriplet,
@@ -8,42 +8,43 @@ import {
 
 export type { StatisticalProfileOptions };
 
-const majorVersion = MANAGED_ENGINE_VERSION.split('.')[0] || '138';
+const majorVersion = CHROMIUM_PRODUCTION_VERSION.split('.')[0] || '138';
+const reducedUaVersion = `${majorVersion}.0.0.0`;
 
 export const DEFAULT_USER_AGENTS = [
   {
     label: `Chrome ${majorVersion} on Windows 11 (64-bit)`,
-    value: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`,
+    value: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVersion} Safari/537.36`,
     platform: 'Win32',
     os: 'Windows 11',
   },
   {
     label: `Chrome ${majorVersion} on macOS Sequoia`,
-    value: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`,
+    value: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVersion} Safari/537.36`,
     platform: 'MacIntel',
     os: 'macOS',
   },
   {
     label: `Edge ${majorVersion} on Windows 11 (64-bit)`,
-    value: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`,
+    value: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVersion} Safari/537.36 Edg/${reducedUaVersion}`,
     platform: 'Win32',
     os: 'Windows 11',
   },
   {
     label: `Chrome ${majorVersion} on Linux x86_64`,
-    value: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`,
+    value: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVersion} Safari/537.36`,
     platform: 'Linux x86_64',
     os: 'Linux',
   },
   {
     label: `Chrome ${majorVersion} on Android 14 (Google Pixel 8)`,
-    value: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Mobile Safari/537.36`,
+    value: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVersion} Mobile Safari/537.36`,
     platform: 'Linux armv8l',
     os: 'Android 14',
   },
   {
     label: `Chrome ${majorVersion} on Android 13 (Samsung Galaxy S23)`,
-    value: `Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Mobile Safari/537.36`,
+    value: `Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVersion} Mobile Safari/537.36`,
     platform: 'Linux armv8l',
     os: 'Android 13',
   },
@@ -73,6 +74,7 @@ export const SCREEN_RESOLUTIONS = [
 ];
 
 export const TIMEZONES = [
+  { value: 'auto', label: 'Auto (Match Active IP Timezone)' },
   { value: 'America/New_York', label: 'America/New_York (EST/EDT, UTC-5/4)' },
   { value: 'America/Chicago', label: 'America/Chicago (CST/CDT, UTC-6/5)' },
   { value: 'America/Los_Angeles', label: 'America/Los_Angeles (PST/PDT, UTC-8/7)' },
@@ -207,7 +209,7 @@ export function getDefaultProfileSettings(_os?: 'windows' | 'mac' | 'linux' | st
     settingsVersion: 0,
     browser: {
       engine: 'chrome',
-      version: MANAGED_ENGINE_VERSION,
+      version: CHROMIUM_PRODUCTION_VERSION,
       userAgent: DEFAULT_USER_AGENTS[0].value,
       startupUrl: 'about:blank',
       homepage: 'about:blank',
@@ -348,7 +350,8 @@ export function generateConsistentEnvironmentSettings(options: StatisticalProfil
   const targetLanguagesList = regionData.languagesList;
 
   let userAgent = '';
-  const chromeMajor = MANAGED_ENGINE_VERSION.split('.')[0] || '138';
+  const chromeMajor = CHROMIUM_PRODUCTION_VERSION.split('.')[0] || '138';
+  const consistentUaVer = `${chromeMajor}.0.0.0`;
   if (engine === 'camoufox') {
     if (isMobile) {
       userAgent = 'Mozilla/5.0 (Android 14; Mobile; rv:135.0) Gecko/135.0 Firefox/135.0';
@@ -361,23 +364,23 @@ export function generateConsistentEnvironmentSettings(options: StatisticalProfil
     }
   } else if (engine === 'edge') {
     if (isMobile) {
-      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Mobile Safari/537.36 EdgA/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Mobile Safari/537.36 EdgA/${consistentUaVer}`;
     } else if (isMac) {
-      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Safari/537.36 Edg/${consistentUaVer}`;
     } else if (isLinux) {
-      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Safari/537.36 Edg/${consistentUaVer}`;
     } else {
-      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Safari/537.36 Edg/${consistentUaVer}`;
     }
   } else {
     if (isMobile) {
-      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Mobile Safari/537.36`;
+      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Mobile Safari/537.36`;
     } else if (isMac) {
-      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`;
+      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Safari/537.36`;
     } else if (isLinux) {
-      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`;
+      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Safari/537.36`;
     } else {
-      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`;
+      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${consistentUaVer} Safari/537.36`;
     }
   }
 
@@ -446,7 +449,7 @@ export function generateConsistentEnvironmentSettings(options: StatisticalProfil
   }
 
   const hardwareConcurrency = isMobile ? 8 : (isMac ? (isMacM1 ? 8 : 4) : ([8, 12, 16] as const)[Math.floor(rng() * 3)]);
-  const deviceMemory = isMobile ? 8 : ([4, 8, 16] as const)[Math.floor(rng() * 3)];
+  const deviceMemory = isMobile ? 8 : ([4, 8] as const)[Math.floor(rng() * 2)];
   const maxTouchPoints = isMobile ? 5 : 0;
   const platformStr = isMobile ? 'Linux armv8l' : (isMac ? 'MacIntel' : (isLinux ? 'Linux x86_64' : 'Win32'));
   const architecture = isMobile ? 'arm' : (isMacM1 ? 'arm64' : 'x86_64');
@@ -475,14 +478,20 @@ export function generateConsistentEnvironmentSettings(options: StatisticalProfil
       architecture: isMobile ? 'arm' : (isMacM1 ? 'arm' : 'x86'),
       model: isMobile ? 'Pixel 8' : '',
       bitness: '64',
-      fullVersionList: brands.map((b) => ({ brand: b.brand, version: `${b.version}.0.0.0` })),
+      fullVersionList: brands.map((b) => ({
+        brand: b.brand,
+        version:
+          b.brand === 'Chromium' || b.brand === 'Google Chrome' || b.brand === 'Microsoft Edge'
+            ? CHROMIUM_PRODUCTION_VERSION
+            : `${b.version}.0.0.0`,
+      })),
     };
   }
 
   const rawSettings: ProfileSettings = {
     browser: {
       engine,
-      version: engine === 'camoufox' ? '135.0' : MANAGED_ENGINE_VERSION,
+      version: engine === 'camoufox' ? '135.0' : CHROMIUM_PRODUCTION_VERSION,
       userAgent,
       startupUrl: 'about:blank',
       homepage: 'about:blank',

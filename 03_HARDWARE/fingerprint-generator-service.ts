@@ -1,7 +1,7 @@
 import { FingerprintGenerator } from 'fingerprint-generator';
 import { HeaderGenerator } from 'header-generator';
 import type { ProfileSettings, StatisticalProfileOptions } from '../10_CONFIG/shared/types/profile.js';
-import { MANAGED_ENGINE_VERSION } from '../10_CONFIG/engine-config.js';
+import { CHROMIUM_PRODUCTION_VERSION } from '../10_CONFIG/engine-config.js';
 import {
   validateAndNormalizeFingerprintCoherence,
   getDeterministicGreaseTriplet,
@@ -214,7 +214,8 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
 
   // 4. Synthesize Coherent User-Agent
   let userAgent = '';
-  const chromeMajor = MANAGED_ENGINE_VERSION.split('.')[0] || '138';
+  const chromeMajor = CHROMIUM_PRODUCTION_VERSION.split('.')[0] || '138';
+  const reducedUaVer = `${chromeMajor}.0.0.0`;
   if (engine === 'camoufox') {
     if (isMobile) {
       userAgent = 'Mozilla/5.0 (Android 14; Mobile; rv:135.0) Gecko/135.0 Firefox/135.0';
@@ -227,24 +228,24 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
     }
   } else if (engine === 'edge') {
     if (isMobile) {
-      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Mobile Safari/537.36 EdgA/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Mobile Safari/537.36 EdgA/${reducedUaVer}`;
     } else if (isMac) {
-      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Safari/537.36 Edg/${reducedUaVer}`;
     } else if (isLinux) {
-      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Safari/537.36 Edg/${reducedUaVer}`;
     } else {
-      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36 Edg/${MANAGED_ENGINE_VERSION}`;
+      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Safari/537.36 Edg/${reducedUaVer}`;
     }
   } else {
     // Chrome or Chromium
     if (isMobile) {
-      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Mobile Safari/537.36`;
+      userAgent = `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Mobile Safari/537.36`;
     } else if (isMac) {
-      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`;
+      userAgent = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Safari/537.36`;
     } else if (isLinux) {
-      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`;
+      userAgent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Safari/537.36`;
     } else {
-      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${MANAGED_ENGINE_VERSION} Safari/537.36`;
+      userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${reducedUaVer} Safari/537.36`;
     }
   }
 
@@ -326,7 +327,7 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
 
   // 7. Hardware Capacity & Touch Points
   let hardwareConcurrency = isMobile ? 8 : (isMac ? (isMacM1 ? 8 : 4) : ([8, 12, 16] as const)[Math.floor(rng() * 3)]);
-  let deviceMemory: number = isMobile ? 8 : ([4, 8, 16] as const)[Math.floor(rng() * 3)];
+  let deviceMemory: number = isMobile ? 8 : ([4, 8] as const)[Math.floor(rng() * 2)];
   if (options.seed === undefined && bayesianFp?.navigator?.hardwareConcurrency) {
     hardwareConcurrency = bayesianFp.navigator.hardwareConcurrency;
   }
@@ -386,13 +387,13 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
       let fullVersionList: BrandVersionEntry[] = rawFullVersionList.map((b) => {
         const brandName = normalizeBrandName(b.brand);
         if (brandName === 'Chromium' || brandName === targetPrimaryBrand) {
-          return { brand: brandName, version: MANAGED_ENGINE_VERSION };
+          return { brand: brandName, version: CHROMIUM_PRODUCTION_VERSION };
         }
         return { brand: brandName, version: b.version };
       });
 
       if (!fullVersionList.some((fv) => fv.brand === targetPrimaryBrand)) {
-        fullVersionList.push({ brand: targetPrimaryBrand, version: MANAGED_ENGINE_VERSION });
+        fullVersionList.push({ brand: targetPrimaryBrand, version: CHROMIUM_PRODUCTION_VERSION });
       }
       const seenFv = new Set<string>();
       fullVersionList = fullVersionList.filter((b) => {
@@ -435,7 +436,7 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
         fullVersionList: brands.map((b) => ({
           brand: b.brand,
           version: (b.brand === 'Chromium' || b.brand === 'Google Chrome' || b.brand === 'Microsoft Edge')
-            ? MANAGED_ENGINE_VERSION
+            ? CHROMIUM_PRODUCTION_VERSION
             : `${b.version}.0.0.0`,
         })),
       };
@@ -445,7 +446,7 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
   const rawSettings: ProfileSettings = {
     browser: {
       engine,
-      version: engine === 'camoufox' ? '135.0' : MANAGED_ENGINE_VERSION,
+      version: engine === 'camoufox' ? '135.0' : CHROMIUM_PRODUCTION_VERSION,
       userAgent,
       startupUrl: 'about:blank',
       homepage: 'about:blank',

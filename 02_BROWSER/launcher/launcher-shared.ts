@@ -1,5 +1,7 @@
+import os from 'node:os';
 import type { ChildProcess } from 'node:child_process';
 import type { ProfileSettings } from '../../10_CONFIG/shared/types/profile.js';
+import { CHROMIUM_PRODUCTION_VERSION } from '../../10_CONFIG/engine-config.js';
 import type { ProxyTunnelHandle } from '../proxy-tunnel.js';
 import { createLogger } from '../../07_BACKEND/utils/logger.js';
 
@@ -63,6 +65,7 @@ export interface StealthScriptContext {
   effectiveBrands: Array<{ brand: string; version: string }>;
   effectiveFullVersionList: Array<{ brand: string; version: string }>;
   allowedFonts: string[];
+  hasExplicitFonts: boolean;
   glLimits: WebglLimitsConfig;
   osVoiceProfile: 'android' | 'macos' | 'linux' | 'windows';
   targetScreenWidth: number;
@@ -85,11 +88,41 @@ export interface StealthScriptContext {
   audioMode: string;
   webglMode: string;
   clientRectsMode: string;
+  realHardwareMode?: boolean;
   gpuSpoofOn: boolean;
   gpuVendor: string;
   gpuRenderer: string;
   webrtcOpt: 'disable_non_proxied_udp' | 'default_public_interface_only' | 'allow_all';
   showProfileBadge: boolean;
+}
+
+/**
+ * Returns true when Canvas, WebGL, Audio, and ClientRects are all explicitly set to `'real'`
+ * ("Native Hardware / Pixelscan-Safe (Zero JS Masking)"), so main-world JS prototype hooks are skipped.
+ */
+export function isRealHardwareStealthContext(ctx: Pick<StealthScriptContext, 'canvasMode' | 'audioMode' | 'webglMode' | 'clientRectsMode' | 'realHardwareMode'>): boolean {
+  return Boolean(
+    ctx.realHardwareMode ||
+      (ctx.canvasMode === 'real' &&
+        ctx.audioMode === 'real' &&
+        ctx.webglMode === 'real' &&
+        ctx.clientRectsMode === 'real')
+  );
+}
+
+/**
+ * Returns true when a profile settings object selects Native Hardware (`'real'`) mode across
+ * Canvas, WebGL, Audio, and ClientRects.
+ */
+export function isRealHardwareFingerprintMode(settings?: LauncherProfileSettings | null): boolean {
+  const fp = settings?.fingerprint;
+  return Boolean(
+    fp &&
+      fp.canvas === 'real' &&
+      fp.webgl === 'real' &&
+      fp.audio === 'real' &&
+      fp.clientRects === 'real'
+  );
 }
 
 export function debugLog(msg: string): void {
@@ -189,4 +222,114 @@ export function applyStrictWebrtcArgs(
   }
   pushUniqueFlag(args, `--force-webrtc-ip-handling-policy=${policy}`);
   pushUniqueFlag(args, '--enforce-webrtc-ip-permission-check');
+}
+
+/**
+ * Extracts the Chromium major milestone string (e.g. '138') from a quad version.
+ */
+export function extractChromeMajorVersion(version?: string | null): string {
+  if (typeof version === 'string') {
+    const match = version.trim().match(/^(\d+)/);
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+  return CHROMIUM_PRODUCTION_VERSION.split('.')[0] || '138';
+}
+
+/**
+ * Computes Chromium's native `Sec-CH-UA-Platform-Version` value for the current Windows host
+ * so User-Agent Client Hints match real Windows 10/11 telemetry (e.g. 19.0.0 on Win11 24H2+).
+ */
+export function resolveDynamicWindowsPlatformVersion(): string {
+  if (process.platform === 'win32') {
+    const parts = os.release().split('.');
+    const major = Number(parts[0] || 0);
+    const build = Number(parts[2] || 0);
+    if (major > 10 || (major === 10 && build >= 26100)) {
+      return '19.0.0';
+    }
+    if (major === 10 && build >= 22000) {
+      return '15.0.0';
+    }
+    if (major === 10 && build >= 20000) {
+      return '13.0.0';
+    }
+    if (major === 10) {
+      return '10.0.0';
+    }
+  }
+  return '15.0.0';
+}
+
+const CHROMIUM_HINT_BRANDS = new Set(['Chromium', 'Google Chrome', 'Microsoft Edge']);
+
+/**
+ * Synchronizes a profile's Chromium User-Agent, `browser.version`, and `clientHints`
+ * to match the actual launched Chromium binary version (using reduced `<major>.0.0.0` in UA
+ * strings and exact `<major>.<minor>.<build>.<patch>` in high-entropy Client Hints).
+ */
+export function synchronizeBrowserSettingsToBinaryVersion(
+  settings: LauncherProfileSettings | null | undefined,
+  binaryVersion?: string | null
+): boolean {
+  if (!settings || settings.browser?.engine === 'camoufox') {
+    return false;
+  }
+
+  const validBinary =
+    typeof binaryVersion === 'string' && /^\d+\.\d+\.\d+\.\d+$/.test(binaryVersion.trim())
+      ? binaryVersion.trim()
+      : CHROMIUM_PRODUCTION_VERSION;
+  const major = extractChromeMajorVersion(validBinary);
+  const reducedUaVersion = `${major}.0.0.0`;
+
+  let changed = false;
+  if (!settings.browser) {
+    (settings as { browser?: Partial<ProfileSettings['browser']> }).browser = {
+      version: validBinary,
+    };
+    changed = true;
+  }
+  const browser = settings.browser;
+  if (browser && browser.version !== validBinary) {
+    browser.version = validBinary;
+    changed = true;
+  }
+
+  if (browser && typeof browser.userAgent === 'string' && browser.userAgent.trim().length > 0) {
+    let nextUa = browser.userAgent;
+    if (/Chrome\/[0-9]+(?:\.[0-9]+)*/i.test(nextUa)) {
+      nextUa = nextUa.replace(/Chrome\/[0-9]+(?:\.[0-9]+)*/gi, `Chrome/${reducedUaVersion}`);
+    }
+    if (/Edg\/[0-9]+(?:\.[0-9]+)*/i.test(nextUa)) {
+      nextUa = nextUa.replace(/Edg\/[0-9]+(?:\.[0-9]+)*/gi, `Edg/${reducedUaVersion}`);
+    }
+    if (nextUa !== browser.userAgent) {
+      browser.userAgent = nextUa;
+      changed = true;
+    }
+  }
+
+  const clientHints = settings.fingerprint?.clientHints;
+  if (clientHints && typeof clientHints === 'object') {
+    if (Array.isArray(clientHints.brands)) {
+      for (const entry of clientHints.brands) {
+        if (entry && CHROMIUM_HINT_BRANDS.has(entry.brand) && entry.version !== major) {
+          entry.version = major;
+          changed = true;
+        }
+      }
+    }
+    if (Array.isArray(clientHints.fullVersionList)) {
+      for (const entry of clientHints.fullVersionList) {
+        if (entry && CHROMIUM_HINT_BRANDS.has(entry.brand) && entry.version !== validBinary) {
+          entry.version = validBinary;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return changed;
 }

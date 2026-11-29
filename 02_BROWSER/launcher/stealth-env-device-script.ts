@@ -12,6 +12,7 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
     effectiveBrands,
     effectiveFullVersionList,
     allowedFonts,
+    hasExplicitFonts,
     glLimits,
     osVoiceProfile,
     isMobile,
@@ -54,11 +55,12 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
   // Closure-scoped native registry for Function.prototype.toString spoofing (never leaks to window)
   var hookedProxies = typeof Map !== 'undefined' ? new Map() : null;
   var hookedProxiesList = hookedProxies ? null : [];
-  function registerNative(fn, name) {
+  function registerNative(fn, name, origFn) {
     if (typeof fn === 'function') {
-      var n = name || fn.name || '';
-      try { Object.defineProperty(fn, 'name', { value: n, configurable: true }); } catch (e) { void 0; /* page-context stealth isolation */ }
-      try { Object.defineProperty(fn, 'length', { value: fn.length, configurable: true }); } catch (e) { void 0; /* page-context stealth isolation */ }
+      var n = name !== undefined && name !== null ? String(name) : (fn.name || '');
+      try { Object.defineProperty(fn, 'name', { value: n, writable: false, enumerable: false, configurable: true }); } catch (e) { void 0; /* page-context stealth isolation */ }
+      var targetLen = (origFn && typeof origFn.length === 'number') ? origFn.length : fn.length;
+      try { Object.defineProperty(fn, 'length', { value: targetLen, writable: false, enumerable: false, configurable: true }); } catch (e) { void 0; /* page-context stealth isolation */ }
       if (hookedProxies) {
         hookedProxies.set(fn, n);
       } else if (hookedProxiesList) {
@@ -78,6 +80,23 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
     return void 0;
   }
 
+  function stripExtStack(err) {
+    try {
+      if (err && typeof err.stack === 'string' && (err.stack.indexOf('chrome-extension://') !== -1 || err.stack.indexOf('stealth-core.js') !== -1)) {
+        var lines = err.stack.split('\\n');
+        var clean = [];
+        for (var si = 0; si < lines.length; si++) {
+          var line = lines[si];
+          if (line.indexOf('chrome-extension://') === -1 && line.indexOf('stealth-core.js') === -1) {
+            clean.push(line);
+          }
+        }
+        err.stack = clean.join('\\n');
+      }
+    } catch (se) { void 0; /* page-context stealth isolation */ }
+    return err;
+  }
+
   // Universal Function.prototype.toString Masking
   try {
     var origToString = Function.prototype.toString;
@@ -90,7 +109,11 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
         if (foundName !== undefined) {
           return 'function ' + foundName + '() { [native code] }';
         }
-        return target.apply(thisArg, argumentsList);
+        try {
+          return target.apply(thisArg, argumentsList);
+        } catch (err) {
+          throw stripExtStack(err);
+        }
       }
     });
     Function.prototype.toString = proxyToString;
@@ -120,14 +143,38 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
     for (var y = 0; y < sh; y++) {
       var gy = startY + y;
       for (var x = 0; x < sw; x++) {
+        var dataIdx = (y * sw + x) * 4;
+        var a = data[dataIdx + 3];
+        if (a !== 255) continue;
+        // Skip flat solid interior fills (Pixelscan solid-rect uniformity guard): only perturb edge/gradient transitions
+        var r = data[dataIdx];
+        var g = data[dataIdx + 1];
+        var b = data[dataIdx + 2];
+        var isEdge = false;
+        if (x > 0) {
+          var lIdx = dataIdx - 4;
+          if (data[lIdx] !== r || data[lIdx + 1] !== g || data[lIdx + 2] !== b || data[lIdx + 3] !== a) isEdge = true;
+        }
+        if (!isEdge && x + 1 < sw) {
+          var rIdx = dataIdx + 4;
+          if (data[rIdx] !== r || data[rIdx + 1] !== g || data[rIdx + 2] !== b || data[rIdx + 3] !== a) isEdge = true;
+        }
+        if (!isEdge && y > 0) {
+          var uIdx = dataIdx - sw * 4;
+          if (data[uIdx] !== r || data[uIdx + 1] !== g || data[uIdx + 2] !== b || data[uIdx + 3] !== a) isEdge = true;
+        }
+        if (!isEdge && y + 1 < sh) {
+          var dIdx = dataIdx + sw * 4;
+          if (data[dIdx] !== r || data[dIdx + 1] !== g || data[dIdx + 2] !== b || data[dIdx + 3] !== a) isEdge = true;
+        }
+        if (!isEdge) continue;
+
         var gx = startX + x;
         var _h = Math.imul((gx + canvasSaltA) | 0, 0x85ebca6b) ^
                  Math.imul((gy + canvasSaltB) | 0, 0xc2b2ae35) ^ pSeed;
         _h ^= _h >>> 15; _h = Math.imul(_h, 0x2545f491);
         _h ^= _h >>> 13;
         if ((_h & 63) === 0) {
-          var dataIdx = (y * sw + x) * 4;
-          if (data[dataIdx + 3] === 0) continue;
           var chIdx = canvasChTable[(_h >>> 6) & 63];
           data[dataIdx + chIdx] ^= 1;
         }
@@ -161,6 +208,7 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
   var defaultBrands = ${JSON.stringify(effectiveBrands)};
   var defaultFullVersionList = ${JSON.stringify(effectiveFullVersionList)};
   var allowedFontsList = ${JSON.stringify(allowedFonts)};
+  var shouldMaskFonts = ${hasExplicitFonts || isMobile || ctx.isMac || ctx.isLinux ? 'true' : 'false'};
   var glLimitsCfg = ${JSON.stringify(glLimits)};
   var osVoiceMode = ${JSON.stringify(osVoiceProfile)};
   var isMobileDevice = ${isMobile ? 'true' : 'false'};
@@ -176,6 +224,20 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
   var chBitness = "64";
   var targetTz = ${JSON.stringify(targetTimezone)};
   var mahiTzApplied = false;
+
+  function isTzAlreadyNative(tz) {
+    if (!tz) return true;
+    try {
+      if (typeof Intl === 'undefined' || !Intl.DateTimeFormat) return false;
+      var currentTz = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (currentTz === tz) return true;
+      var canonCurrent = new Intl.DateTimeFormat('en-US', { timeZone: currentTz }).resolvedOptions().timeZone;
+      var canonTarget = new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone;
+      return Boolean(canonTarget && canonCurrent === canonTarget);
+    } catch (e) {
+      return false;
+    }
+  }
 
   var universalFontSet = {
     'arial': true,
@@ -254,7 +316,7 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
   }
 
   function applyFontMasking(targetWin) {
-    if (!targetWin) return;
+    if (!targetWin || !shouldMaskFonts) return;
     try {
       var fontProto = targetWin.FontFaceSet && targetWin.FontFaceSet.prototype;
       if (fontProto && fontProto.check) {
@@ -345,46 +407,142 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
     if (!targetWin) return;
     var availH = Math.max(240, sHeight - (availOffsetY || 0));
     var cDepth = sColorDepth || 24;
-    var orientationObj = { angle: 0, type: orientType || (sWidth >= sHeight ? 'landscape-primary' : 'portrait-primary'), onchange: null };
+    var targetOrientType = orientType || (sWidth >= sHeight ? 'landscape-primary' : 'portrait-primary');
+    var orientationObj = { angle: 0, type: targetOrientType, onchange: null };
     try {
-      var dprGetter = function() { return sDpr; };
-      Object.defineProperty(targetWin, 'devicePixelRatio', {
-        get: dprGetter,
-        configurable: true,
-        enumerable: true
-      });
-      registerNative(dprGetter, 'get devicePixelRatio');
+      var origDprDesc = Object.getOwnPropertyDescriptor(targetWin, 'devicePixelRatio');
+      var curDpr = Number(targetWin.devicePixelRatio);
+      var needsDprPatch = isNaN(curDpr) || Math.abs(curDpr - sDpr) > 0.001 || !origDprDesc || !origDprDesc.get || String(origDprDesc.get).indexOf('[native code]') === -1;
+      if (needsDprPatch && !(isFinite(curDpr) && Math.abs(curDpr - sDpr) <= 0.001 && origDprDesc && origDprDesc.get && String(origDprDesc.get).indexOf('[native code]') !== -1)) {
+        var dummyDpr = { get devicePixelRatio() { return sDpr; } };
+        var fallbackDpr = Object.getOwnPropertyDescriptor(dummyDpr, 'devicePixelRatio').get;
+        var baseDprFn = (origDprDesc && typeof origDprDesc.get === 'function') ? origDprDesc.get : fallbackDpr;
+        var dprGetter = new Proxy(baseDprFn, {
+          apply: function(target, thisArg, args) {
+            if (origDprDesc && typeof origDprDesc.get === 'function' && thisArg && thisArg !== targetWin) {
+              origDprDesc.get.apply(thisArg, args);
+            }
+            return sDpr;
+          }
+        });
+        Object.defineProperty(targetWin, 'devicePixelRatio', {
+          get: dprGetter,
+          configurable: true,
+          enumerable: origDprDesc ? origDprDesc.enumerable : true
+        });
+        registerNative(dprGetter, 'get devicePixelRatio', baseDprFn);
+      }
     } catch(e) { void 0; /* page-context stealth isolation */ }
 
     try {
       var scr = targetWin.screen;
       var scrProto = targetWin.Screen && targetWin.Screen.prototype;
+      var isNativeScreenInst = Boolean(scr && targetWin.Screen && (scr instanceof targetWin.Screen));
       var defScreenProp = function(prop, val) {
-        var getter = function() { return val; };
-        var applied = false;
+        var protoDesc = scrProto ? Object.getOwnPropertyDescriptor(scrProto, prop) : null;
+        var hasOwnOnScr = Boolean(scr && Object.prototype.hasOwnProperty.call(scr, prop));
+        var protoGetterIsNative = Boolean(protoDesc && typeof protoDesc.get === 'function' && String(protoDesc.get).indexOf('[native code]') !== -1);
+        if (scr && !hasOwnOnScr && protoGetterIsNative && scr[prop] === val) {
+          return;
+        }
+        var dummyScr = { get [prop]() { return val; } };
+        var fallbackScr = Object.getOwnPropertyDescriptor(dummyScr, prop).get;
+        var baseScrFn = (protoDesc && typeof protoDesc.get === 'function') ? protoDesc.get : fallbackScr;
+        var getter = new Proxy(baseScrFn, {
+          apply: function(target, thisArg, args) {
+            if (protoDesc && typeof protoDesc.get === 'function') {
+              protoDesc.get.apply(thisArg, args);
+            }
+            return val;
+          }
+        });
+        var appliedOnProto = false;
         if (scrProto) {
           try {
-            Object.defineProperty(scrProto, prop, { get: getter, configurable: true, enumerable: true });
-            applied = true;
+            Object.defineProperty(scrProto, prop, {
+              get: getter,
+              configurable: protoDesc ? protoDesc.configurable : true,
+              enumerable: protoDesc ? protoDesc.enumerable : true
+            });
+            appliedOnProto = true;
           } catch(e) { void 0; /* page-context stealth isolation */ }
         }
-        if (scr) {
+        // Only fall back to defining on scr instance if Screen.prototype doesn't back it (e.g., plain VM mock) or an own property already shadowed it.
+        if (scr && (!appliedOnProto || !isNativeScreenInst || hasOwnOnScr)) {
           try {
             Object.defineProperty(scr, prop, { get: getter, configurable: true, enumerable: true });
-            applied = true;
           } catch(e) { void 0; /* page-context stealth isolation */ }
         }
-        if (applied) registerNative(getter, 'get ' + prop);
+        if (appliedOnProto || scr) registerNative(getter, 'get ' + prop, baseScrFn);
       };
       defScreenProp('width', sWidth);
       defScreenProp('height', sHeight);
       defScreenProp('availWidth', sWidth);
-      defScreenProp('availHeight', availH);
+      var origAvailHDesc = scrProto ? Object.getOwnPropertyDescriptor(scrProto, 'availHeight') : null;
+      var hasNativeMatchingAvailH = Boolean(
+        !isMobileDevice &&
+        scr &&
+        !Object.prototype.hasOwnProperty.call(scr, 'availHeight') &&
+        origAvailHDesc &&
+        typeof origAvailHDesc.get === 'function' &&
+        String(origAvailHDesc.get).indexOf('[native code]') !== -1 &&
+        scr.width === sWidth &&
+        scr.height === sHeight &&
+        typeof scr.availHeight === 'number' &&
+        scr.availHeight >= Math.max(240, sHeight - 120) &&
+        scr.availHeight <= sHeight
+      );
+      if (!hasNativeMatchingAvailH) {
+        defScreenProp('availHeight', availH);
+      }
       defScreenProp('availTop', 0);
       defScreenProp('availLeft', 0);
       defScreenProp('colorDepth', cDepth);
       defScreenProp('pixelDepth', cDepth);
-      defScreenProp('orientation', orientationObj);
+
+      var hasNativeOrient = Boolean(
+        scr &&
+        scr.orientation &&
+        typeof targetWin.ScreenOrientation !== 'undefined' &&
+        (scr.orientation instanceof targetWin.ScreenOrientation)
+      );
+      if (hasNativeOrient) {
+        if (scr.orientation.type !== targetOrientType && targetWin.ScreenOrientation.prototype) {
+          var soProto = targetWin.ScreenOrientation.prototype;
+          var origSoTypeDesc = Object.getOwnPropertyDescriptor(soProto, 'type');
+          if (origSoTypeDesc && typeof origSoTypeDesc.get === 'function') {
+            var proxySoType = new Proxy(origSoTypeDesc.get, {
+              apply: function(target, thisArg, args) {
+                target.apply(thisArg, args);
+                return targetOrientType;
+              }
+            });
+            Object.defineProperty(soProto, 'type', {
+              get: proxySoType,
+              configurable: origSoTypeDesc.configurable,
+              enumerable: origSoTypeDesc.enumerable
+            });
+            registerNative(proxySoType, 'get type', origSoTypeDesc.get);
+          }
+          var origSoAngleDesc = Object.getOwnPropertyDescriptor(soProto, 'angle');
+          if (origSoAngleDesc && typeof origSoAngleDesc.get === 'function') {
+            var proxySoAngle = new Proxy(origSoAngleDesc.get, {
+              apply: function(target, thisArg, args) {
+                target.apply(thisArg, args);
+                return 0;
+              }
+            });
+            Object.defineProperty(soProto, 'angle', {
+              get: proxySoAngle,
+              configurable: origSoAngleDesc.configurable,
+              enumerable: origSoAngleDesc.enumerable
+            });
+            registerNative(proxySoAngle, 'get angle', origSoAngleDesc.get);
+          }
+        }
+      } else {
+        defScreenProp('orientation', orientationObj);
+      }
     } catch(e) { void 0; /* page-context stealth isolation */ }
   }
 
@@ -403,9 +561,23 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
     // 1. Plugins & MimeTypes & pdfViewerEnabled
     try {
       var tNavProto = targetWin.Navigator && targetWin.Navigator.prototype;
-      if (tNavProto) {
+      var curNav = targetWin.navigator;
+      var hasNativeDesktopPlugins = Boolean(
+        !isMobileDevice &&
+        curNav &&
+        curNav.plugins &&
+        curNav.plugins.length > 0 &&
+        typeof targetWin.Plugin !== 'undefined' &&
+        (curNav.plugins[0] instanceof targetWin.Plugin) &&
+        !Object.prototype.hasOwnProperty.call(curNav, 'plugins') &&
+        curNav.mimeTypes &&
+        curNav.mimeTypes.length > 0
+      );
+      if (tNavProto && !hasNativeDesktopPlugins) {
         var fakePlugins = [];
         var fakeMimes = [];
+        var PluginProto = targetWin.Plugin && targetWin.Plugin.prototype ? targetWin.Plugin.prototype : null;
+        var MimeProto = targetWin.MimeType && targetWin.MimeType.prototype ? targetWin.MimeType.prototype : null;
         if (!isMobileDevice) {
           var pdfPluginNames = [
             'PDF Viewer',
@@ -418,32 +590,40 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
             { type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format' },
             { type: 'text/pdf', suffixes: 'pdf', description: 'Portable Document Format' }
           ];
+          var pluginItemFn = function item(idx) { return this[idx] || null; };
+          var pluginNamedItemFn = function namedItem(n) { return this[n] || null; };
+          registerNative(pluginItemFn, 'item');
+          registerNative(pluginNamedItemFn, 'namedItem');
           for (var pi = 0; pi < pdfPluginNames.length; pi++) {
             var pName = pdfPluginNames[pi];
-            var pluginObj = {
-              name: pName,
-              filename: 'internal-pdf-viewer',
-              description: 'Portable Document Format',
-              length: sharedMimes.length
-            };
+            var pluginObj = PluginProto ? Object.create(PluginProto) : {};
+            Object.defineProperties(pluginObj, {
+              name: { value: pName, enumerable: false, configurable: true },
+              filename: { value: 'internal-pdf-viewer', enumerable: false, configurable: true },
+              description: { value: 'Portable Document Format', enumerable: false, configurable: true },
+              length: { value: sharedMimes.length, enumerable: false, configurable: true },
+              item: { value: pluginItemFn, enumerable: false, configurable: true },
+              namedItem: { value: pluginNamedItemFn, enumerable: false, configurable: true },
+            });
             for (var mi = 0; mi < sharedMimes.length; mi++) {
-              var mClone = {
-                type: sharedMimes[mi].type,
-                suffixes: sharedMimes[mi].suffixes,
-                description: sharedMimes[mi].description,
-                enabledPlugin: pluginObj
-              };
-              pluginObj[mi] = mClone;
-              pluginObj[mClone.type] = mClone;
+              var mClone = MimeProto ? Object.create(MimeProto) : {};
+              Object.defineProperties(mClone, {
+                type: { value: sharedMimes[mi].type, enumerable: false, configurable: true },
+                suffixes: { value: sharedMimes[mi].suffixes, enumerable: false, configurable: true },
+                description: { value: sharedMimes[mi].description, enumerable: false, configurable: true },
+                enabledPlugin: { value: pluginObj, enumerable: false, configurable: true },
+              });
+              Object.defineProperty(pluginObj, mi, { value: mClone, enumerable: true, configurable: true });
+              Object.defineProperty(pluginObj, sharedMimes[mi].type, { value: mClone, enumerable: false, configurable: true });
               if (pi === 0) fakeMimes.push(mClone);
             }
-            pluginObj.item = function(idx) { return this[idx] || null; };
-            pluginObj.namedItem = function(n) { return this[n] || null; };
             if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-              pluginObj[Symbol.iterator] = function() {
+              var pluginIterFn = function() {
                 var idx = 0, self = this;
                 return { next: function() { return idx < self.length ? { value: self[idx++], done: false } : { done: true }; } };
               };
+              Object.defineProperty(pluginObj, Symbol.iterator, { value: pluginIterFn, enumerable: false, configurable: true });
+              registerNative(pluginIterFn, '[Symbol.iterator]');
             }
             fakePlugins.push(pluginObj);
           }
@@ -455,29 +635,58 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
             Object.defineProperty(arrObj, 'length', { value: items.length, enumerable: false, configurable: true });
           } catch(e) { arrObj.length = items.length; }
           for (var i = 0; i < items.length; i++) {
-            arrObj[i] = items[i];
+            Object.defineProperty(arrObj, i, { value: items[i], enumerable: true, configurable: true });
             if (items[i] && items[i][keyField]) {
-              arrObj[items[i][keyField]] = items[i];
+              Object.defineProperty(arrObj, items[i][keyField], { value: items[i], enumerable: false, configurable: true });
             }
           }
-          arrObj.item = function(idx) { return items[idx] || null; };
-          arrObj.namedItem = function(n) { return arrObj[n] || null; };
-          arrObj.refresh = function() {};
+          var arrItemFn = function item(idx) { return items[idx] || null; };
+          var arrNamedFn = function namedItem(n) { return arrObj[n] || null; };
+          var arrRefreshFn = function refresh() {};
+          registerNative(arrItemFn, 'item');
+          registerNative(arrNamedFn, 'namedItem');
+          registerNative(arrRefreshFn, 'refresh');
+          Object.defineProperties(arrObj, {
+            item: { value: arrItemFn, enumerable: false, configurable: true },
+            namedItem: { value: arrNamedFn, enumerable: false, configurable: true },
+            refresh: { value: arrRefreshFn, enumerable: false, configurable: true },
+          });
           if (typeof Symbol !== 'undefined' && Symbol.iterator) {
-            arrObj[Symbol.iterator] = function() {
+            var arrIterFn = function() {
               var idx = 0;
               return { next: function() { return idx < items.length ? { value: items[idx++], done: false } : { done: true }; } };
             };
+            Object.defineProperty(arrObj, Symbol.iterator, { value: arrIterFn, enumerable: false, configurable: true });
+            registerNative(arrIterFn, '[Symbol.iterator]');
           }
           return arrObj;
         };
 
         var pluginsVal = createArrayLikeObj(fakePlugins, 'name', targetWin.PluginArray && targetWin.PluginArray.prototype);
         var mimeTypesVal = createArrayLikeObj(fakeMimes, 'type', targetWin.MimeTypeArray && targetWin.MimeTypeArray.prototype);
-        var getPlugins = function() { return pluginsVal; };
-        var getMimes = function() { return mimeTypesVal; };
+        var origPlgDesc = Object.getOwnPropertyDescriptor(tNavProto, 'plugins');
+        var origMimeDesc = Object.getOwnPropertyDescriptor(tNavProto, 'mimeTypes');
+        var origPdfDesc = Object.getOwnPropertyDescriptor(tNavProto, 'pdfViewerEnabled');
+        var dummyPlg = { get plugins() { return pluginsVal; }, get mimeTypes() { return mimeTypesVal; }, get pdfViewerEnabled() { return !isMobileDevice; } };
+        var getPlugins = new Proxy((origPlgDesc && origPlgDesc.get) || Object.getOwnPropertyDescriptor(dummyPlg, 'plugins').get, {
+          apply: function(target, thisArg, args) {
+            if (origPlgDesc && typeof origPlgDesc.get === 'function') origPlgDesc.get.apply(thisArg, args);
+            return pluginsVal;
+          }
+        });
+        var getMimes = new Proxy((origMimeDesc && origMimeDesc.get) || Object.getOwnPropertyDescriptor(dummyPlg, 'mimeTypes').get, {
+          apply: function(target, thisArg, args) {
+            if (origMimeDesc && typeof origMimeDesc.get === 'function') origMimeDesc.get.apply(thisArg, args);
+            return mimeTypesVal;
+          }
+        });
         var pdfEnabled = !isMobileDevice;
-        var getPdfEnabled = function() { return pdfEnabled; };
+        var getPdfEnabled = new Proxy((origPdfDesc && origPdfDesc.get) || Object.getOwnPropertyDescriptor(dummyPlg, 'pdfViewerEnabled').get, {
+          apply: function(target, thisArg, args) {
+            if (origPdfDesc && typeof origPdfDesc.get === 'function') origPdfDesc.get.apply(thisArg, args);
+            return pdfEnabled;
+          }
+        });
 
         if (targetWin.navigator) {
           try { delete targetWin.navigator.plugins; } catch(e) { void 0; /* page-context stealth isolation */ }
@@ -494,11 +703,15 @@ export function buildStealthEnvDeviceSection(ctx: StealthScriptContext): string 
 
         // 2. navigator.getGamepads() -> [null, null, null, null]
         var origGetGamepads = tNavProto.getGamepads;
-        var proxyGetGamepads = function getGamepads() {
-          return [null, null, null, null];
-        };
+        var baseGamepadsFn = typeof origGetGamepads === 'function' ? origGetGamepads : function getGamepads() { return [null, null, null, null]; };
+        var proxyGetGamepads = new Proxy(baseGamepadsFn, {
+          apply: function(target, thisArg, args) {
+            if (typeof origGetGamepads === 'function') origGetGamepads.apply(thisArg, args);
+            return [null, null, null, null];
+          }
+        });
         tNavProto.getGamepads = proxyGetGamepads;
-        registerNative(proxyGetGamepads, 'getGamepads');
+        registerNative(proxyGetGamepads, 'getGamepads', baseGamepadsFn);
         if (origGetGamepads) registerNative(origGetGamepads, 'getGamepads');
       }
     } catch(e) { void 0; /* page-context stealth isolation */ }

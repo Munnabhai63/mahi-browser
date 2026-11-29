@@ -22,39 +22,45 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
     if (typeof Navigator !== 'undefined' && Navigator.prototype) {
       var proto = Navigator.prototype;
       var origWbDesc = Object.getOwnPropertyDescriptor(proto, 'webdriver');
-      var getterObj = {
-        get webdriver() { return false; }
-      };
-      var fallbackGetter = Object.getOwnPropertyDescriptor(getterObj, 'webdriver').get;
-      var targetGetter = (origWbDesc && origWbDesc.get && origWbDesc.get.name === 'get webdriver')
-        ? origWbDesc.get
-        : fallbackGetter;
-      var proxyWebdriver = new Proxy(targetGetter, {
-        apply: function(target, thisArg, argumentsList) {
-          if (!thisArg || !(thisArg instanceof Navigator)) {
+      var nativeWbClean = Boolean(
+        typeof navigator !== 'undefined' &&
+        navigator.webdriver === false &&
+        !Object.prototype.hasOwnProperty.call(navigator, 'webdriver') &&
+        origWbDesc &&
+        origWbDesc.get &&
+        origWbDesc.get.name === 'get webdriver' &&
+        String(origWbDesc.get).indexOf('[native code]') !== -1
+      );
+      if (!nativeWbClean) {
+        var getterObj = {
+          get webdriver() { return false; }
+        };
+        var fallbackGetter = Object.getOwnPropertyDescriptor(getterObj, 'webdriver').get;
+        var targetGetter = (origWbDesc && origWbDesc.get && origWbDesc.get.name === 'get webdriver')
+          ? origWbDesc.get
+          : fallbackGetter;
+        var proxyWebdriver = new Proxy(targetGetter, {
+          apply: function(target, thisArg, argumentsList) {
             if (origWbDesc && typeof origWbDesc.get === 'function') {
-              try {
-                return origWbDesc.get.apply(thisArg, argumentsList);
-              } catch(e) {
-                throw e;
-              }
+              origWbDesc.get.apply(thisArg, argumentsList);
+            } else if (!thisArg || !(thisArg instanceof Navigator)) {
+              throw new TypeError("Failed to execute 'webdriver' on 'Navigator': Illegal invocation");
             }
-            throw new TypeError("Failed to execute 'webdriver' on 'Navigator': Illegal invocation");
+            return false;
           }
-          return false;
+        });
+        Object.defineProperty(proto, 'webdriver', {
+          get: proxyWebdriver,
+          enumerable: true,
+          configurable: true
+        });
+        registerNative(proxyWebdriver, 'get webdriver', targetGetter);
+        if (origWbDesc && typeof origWbDesc.get === 'function') {
+          registerNative(origWbDesc.get, 'get webdriver');
         }
-      });
-      Object.defineProperty(proto, 'webdriver', {
-        get: proxyWebdriver,
-        enumerable: true,
-        configurable: true
-      });
-      registerNative(proxyWebdriver, 'get webdriver');
-      if (origWbDesc && typeof origWbDesc.get === 'function') {
-        registerNative(origWbDesc.get, 'get webdriver');
       }
     }
-    if (typeof navigator !== 'undefined') {
+    if (typeof navigator !== 'undefined' && Object.prototype.hasOwnProperty.call(navigator, 'webdriver')) {
       try { delete navigator.webdriver; } catch(e) { void 0; /* page-context stealth isolation */ }
     }
   } catch(e) { void 0; /* page-context stealth isolation */ }
@@ -70,25 +76,24 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
     }
   } catch(e) { void 0; /* page-context stealth isolation */ }
 
-  // Chrome Runtime Mocking (for Chromium-family engines)
+  // Chrome Object Minimal Baseline Parity (never fabricate fake window.chrome.runtime on regular origins)
   if (!${isCamoufox}) {
     try {
       if (!window.chrome) { window.chrome = {}; }
-      if (!window.chrome.runtime) {
-        window.chrome.runtime = {
-          connect: function() {},
-          sendMessage: function() {},
-          id: undefined
-        };
-      }
       if (!window.chrome.app) {
+        var appGetDetails = function getDetails() { return null; };
+        var appGetIsInstalled = function getIsInstalled() { return false; };
+        var appRunningState = function runningState() { return 'cannot_run'; };
+        registerNative(appGetDetails, 'getDetails');
+        registerNative(appGetIsInstalled, 'getIsInstalled');
+        registerNative(appRunningState, 'runningState');
         window.chrome.app = {
           isInstalled: false,
           InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
           RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
-          getDetails: function() { return null; },
-          getIsInstalled: function() { return false; },
-          runningState: function() { return 'cannot_run'; }
+          getDetails: appGetDetails,
+          getIsInstalled: appGetIsInstalled,
+          runningState: appRunningState
         };
       }
     } catch(e) { void 0; /* page-context stealth isolation */ }
@@ -98,24 +103,50 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
   // 2. Hardware Navigator Overrides & Locale/Languages
   // -------------------------------------------------------------
   try {
+    function navValuesMatch(actual, expected) {
+      if (Array.isArray(expected) && Array.isArray(actual)) {
+        if (actual.length !== expected.length) return false;
+        for (var li = 0; li < expected.length; li++) {
+          if (actual[li] !== expected[li]) return false;
+        }
+        return true;
+      }
+      return actual === expected;
+    }
+
     function spoofNavigator(prop, value) {
-      if (typeof navigator !== 'undefined') {
+      var desc = Object.getOwnPropertyDescriptor(Navigator.prototype, prop);
+      if (
+        typeof navigator !== 'undefined' &&
+        !Object.prototype.hasOwnProperty.call(navigator, prop) &&
+        desc &&
+        typeof desc.get === 'function' &&
+        String(desc.get).indexOf('[native code]') !== -1
+      ) {
+        try {
+          if (navValuesMatch(desc.get.call(navigator), value)) {
+            return;
+          }
+        } catch(e) { void 0; /* page-context stealth isolation */ }
+      }
+      if (typeof navigator !== 'undefined' && Object.prototype.hasOwnProperty.call(navigator, prop)) {
         try { delete navigator[prop]; } catch(e) { void 0; /* page-context stealth isolation */ }
       }
-      var desc = Object.getOwnPropertyDescriptor(Navigator.prototype, prop);
       var dummy = { get [prop]() { return value; } };
       var fallbackGetter = Object.getOwnPropertyDescriptor(dummy, prop).get;
       var targetGetter = (desc && desc.get && desc.get.name === 'get ' + prop) ? desc.get : fallbackGetter;
       var proxy = new Proxy(targetGetter, {
         apply: function(target, thisArg, argumentsList) {
-          if (!thisArg || !(thisArg instanceof Navigator)) {
-            if (desc && typeof desc.get === 'function') {
-              try {
-                return desc.get.apply(thisArg, argumentsList);
-              } catch(e) {
-                throw e;
-              }
+          if (desc && typeof desc.get === 'function') {
+            try {
+              desc.get.apply(thisArg, argumentsList);
+            } catch (navErr) {
+              throw stripExtStack(navErr);
             }
+          } else if (!thisArg || !(thisArg instanceof Navigator)) {
+            throw new TypeError("Failed to execute '" + prop + "' on 'Navigator': Illegal invocation");
+          }
+          if (!thisArg || !(thisArg instanceof Navigator)) {
             throw new TypeError("Failed to execute '" + prop + "' on 'Navigator': Illegal invocation");
           }
           return value;
@@ -126,7 +157,7 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
         enumerable: desc ? desc.enumerable : true,
         configurable: desc ? desc.configurable : true
       });
-      registerNative(proxy, 'get ' + prop);
+      registerNative(proxy, 'get ' + prop, targetGetter);
       if (desc && typeof desc.get === 'function') registerNative(desc.get, 'get ' + prop);
     }
 
@@ -144,6 +175,71 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
     // Guarded with !mahiTzApplied and registerNative for descriptor integrity.
     // -------------------------------------------------------------
     if (targetTz && !mahiTzApplied) {
+      var nativeTzMatched = isTzAlreadyNative(targetTz);
+      var currentNativeTz = '';
+      try {
+        if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+          currentNativeTz = new Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+        }
+      } catch(e) { currentNativeTz = ''; }
+
+      if (nativeTzMatched && currentNativeTz && currentNativeTz !== targetTz && typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+        try {
+          // Offset & DST already match natively via CDP/OS; normalize only canonical alias string (e.g. Asia/Calcutta -> Asia/Kolkata)
+          var aliasExplicitMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+          var origAliasDTF = Intl.DateTimeFormat;
+          var proxyAliasDTF = new Proxy(origAliasDTF, {
+            apply: function(target, thisArg, args) {
+              var options = args[1];
+              var hasExplicitTz = Boolean(options && options.timeZone);
+              var inst = Reflect.apply(target, thisArg, args);
+              if (aliasExplicitMap && inst && typeof inst === 'object') {
+                aliasExplicitMap.set(inst, hasExplicitTz);
+              }
+              return inst;
+            },
+            construct: function(target, args, newTarget) {
+              var options = args[1];
+              var hasExplicitTz = Boolean(options && options.timeZone);
+              var inst = Reflect.construct(target, args, newTarget === proxyAliasDTF ? target : newTarget);
+              if (aliasExplicitMap && inst && typeof inst === 'object') {
+                aliasExplicitMap.set(inst, hasExplicitTz);
+              }
+              return inst;
+            }
+          });
+          try {
+            Object.defineProperty(origAliasDTF.prototype, 'constructor', {
+              value: proxyAliasDTF,
+              writable: true,
+              enumerable: false,
+              configurable: true
+            });
+          } catch(e) { void 0; /* page-context stealth isolation */ }
+          registerNative(proxyAliasDTF, 'DateTimeFormat', origAliasDTF);
+          registerNative(origAliasDTF, 'DateTimeFormat', origAliasDTF);
+          Intl.DateTimeFormat = proxyAliasDTF;
+
+          var origAliasResolved = origAliasDTF.prototype.resolvedOptions;
+          var proxyAliasResolved = new Proxy(origAliasResolved, {
+            apply: function(target, thisArg, args) {
+              var res;
+              try {
+                res = target.apply(thisArg, args);
+              } catch (dtfErr) {
+                throw stripExtStack(dtfErr);
+              }
+              if (res && (!aliasExplicitMap || !aliasExplicitMap.get(thisArg)) && res.timeZone === currentNativeTz) {
+                res.timeZone = targetTz;
+              }
+              return res;
+            }
+          });
+          origAliasDTF.prototype.resolvedOptions = proxyAliasResolved;
+          registerNative(proxyAliasResolved, 'resolvedOptions', origAliasResolved);
+          registerNative(origAliasResolved, 'resolvedOptions');
+        } catch(e) { void 0; /* page-context stealth isolation */ }
+      } else if (!nativeTzMatched) {
       try {
         var getTzOffset = function(date, tz) {
           try {
@@ -180,41 +276,57 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
 
         var explicitTzMap = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
         var origDTF = Intl.DateTimeFormat;
-        var ProxyDTF = function DateTimeFormat() {
-          var locales = arguments[0];
-          var options = arguments[1];
-          var hasExplicitTz = options && options.timeZone;
-          var opts = Object.assign({}, options);
-          if (!opts.timeZone) {
-            opts.timeZone = targetTz;
+        var ProxyDTF = new Proxy(origDTF, {
+          apply: function(target, thisArg, args) {
+            var locales = args[0];
+            var options = args[1];
+            var hasExplicitTz = options && options.timeZone;
+            var opts = Object.assign({}, options);
+            if (!opts.timeZone) {
+              opts.timeZone = targetTz;
+            }
+            var inst = Reflect.apply(target, thisArg, [locales, opts]);
+            if (explicitTzMap && inst && typeof inst === 'object') {
+              explicitTzMap.set(inst, !!hasExplicitTz);
+            }
+            return inst;
+          },
+          construct: function(target, args, newTarget) {
+            var locales = args[0];
+            var options = args[1];
+            var hasExplicitTz = options && options.timeZone;
+            var opts = Object.assign({}, options);
+            if (!opts.timeZone) {
+              opts.timeZone = targetTz;
+            }
+            var inst = Reflect.construct(target, [locales, opts], newTarget === ProxyDTF ? target : newTarget);
+            if (explicitTzMap && inst && typeof inst === 'object') {
+              explicitTzMap.set(inst, !!hasExplicitTz);
+            }
+            return inst;
           }
-          var inst;
-          if (!(this instanceof ProxyDTF)) {
-            inst = origDTF(locales, opts);
-          } else {
-            inst = new origDTF(locales, opts);
-          }
-          if (explicitTzMap && inst && typeof inst === 'object') {
-            explicitTzMap.set(inst, !!hasExplicitTz);
-          }
-          return inst;
-        };
+        });
         try {
-          Object.defineProperty(ProxyDTF, 'length', { value: 0, configurable: true });
+          Object.defineProperty(origDTF.prototype, 'constructor', {
+            value: ProxyDTF,
+            writable: true,
+            enumerable: false,
+            configurable: true
+          });
         } catch(e) { void 0; /* page-context stealth isolation */ }
-        ProxyDTF.prototype = origDTF.prototype;
-        ProxyDTF.prototype.constructor = ProxyDTF;
-        if (origDTF.supportedLocalesOf) {
-          ProxyDTF.supportedLocalesOf = origDTF.supportedLocalesOf;
-        }
-        registerNative(ProxyDTF, 'DateTimeFormat');
-        registerNative(origDTF, 'DateTimeFormat');
+        registerNative(ProxyDTF, 'DateTimeFormat', origDTF);
+        registerNative(origDTF, 'DateTimeFormat', origDTF);
         Intl.DateTimeFormat = ProxyDTF;
 
         var origResolved = origDTF.prototype.resolvedOptions;
         var proxyResolved = new Proxy(origResolved, {
           apply: function(target, thisArg, args) {
-            var res = target.apply(thisArg, args);
+            var res;
+            try {
+              res = target.apply(thisArg, args);
+            } catch (dtfErr) {
+              throw stripExtStack(dtfErr);
+            }
             if (res && (!explicitTzMap || !explicitTzMap.get(thisArg))) {
               res.timeZone = targetTz;
             }
@@ -323,6 +435,7 @@ export function buildStealthNavigatorTzSection(ctx: StealthScriptContext): strin
         hookDateLocale('toLocaleDateString');
         hookDateLocale('toLocaleTimeString');
       } catch(e) { void 0; /* page-context stealth isolation */ }
+      }
     }
 `;
 }

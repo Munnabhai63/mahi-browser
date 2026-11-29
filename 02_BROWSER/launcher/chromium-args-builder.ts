@@ -295,6 +295,7 @@ export function markCleanExit(storageDir: string, _profileName?: string): void {
 export interface SanitizedLaunchArgsOptions {
   storageDir: string;
   debugPort?: number;
+  useRemoteDebuggingPipe?: boolean;
   loadExtensionsArg?: string;
   settings?: LauncherProfileSettings | null;
   mode?: 'normal' | 'automation';
@@ -315,6 +316,7 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
   const {
     storageDir,
     debugPort,
+    useRemoteDebuggingPipe = false,
     loadExtensionsArg,
     settings,
     mode = 'normal',
@@ -329,6 +331,8 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
   if (shouldExposeCdp) {
     args.push(`--remote-debugging-port=${debugPort}`);
     args.push('--remote-debugging-address=127.0.0.1');
+  } else if (useRemoteDebuggingPipe) {
+    args.push('--remote-debugging-pipe');
   }
 
   if (loadExtensionsArg) {
@@ -406,8 +410,8 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
     args.push(`--lang=${settings.locale.language}`);
   }
 
-  // Native Timezone Override (--tz)
-  if (settings?.locale?.timezone) {
+  // Native Timezone Override (--tz) — never pass literal 'auto'
+  if (settings?.locale?.timezone && String(settings.locale.timezone).trim().toLowerCase() !== 'auto') {
     args.push(`--tz=${settings.locale.timezone}`);
   }
 
