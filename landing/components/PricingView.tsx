@@ -290,6 +290,12 @@ export default function PricingView() {
     }
   }, []);
 
+  const redirectToSignupCheckout = useCallback((plan: PlanTier, targetCurrency: 'INR' | 'USD') => {
+    const cycle = getPlanBillingCycle(plan.id);
+    const nextPricingPath = `/pricing?plan=${encodeURIComponent(plan.id)}&currency=${targetCurrency}&autoCheckout=1`;
+    window.location.href = `/signup?plan=${encodeURIComponent(plan.id)}&billingCycle=${encodeURIComponent(cycle)}&currency=${targetCurrency}&redirect=${encodeURIComponent(nextPricingPath)}`;
+  }, []);
+
   const startOnlineCheckout = useCallback(async (
     plan: PlanTier,
     targetCurrency: 'INR' | 'USD',
@@ -300,14 +306,9 @@ export default function PricingView() {
     }
 
     const cycle = getPlanBillingCycle(plan.id);
-    const nextPricingPath = `/pricing?plan=${encodeURIComponent(plan.id)}&currency=${targetCurrency}&autoCheckout=1`;
 
     if (authChecked && !hasAuthToken) {
-      if (targetCurrency === 'USD') {
-        window.location.href = `/signup?plan=${encodeURIComponent(plan.id)}&currency=USD&redirect=${encodeURIComponent(nextPricingPath)}`;
-      } else {
-        window.location.href = `/login?redirect=${encodeURIComponent(nextPricingPath)}&plan=${encodeURIComponent(plan.id)}&currency=INR`;
-      }
+      redirectToSignupCheckout(plan, targetCurrency);
       return { redirected: true };
     }
 
@@ -332,11 +333,7 @@ export default function PricingView() {
 
       if (resp.status === 401) {
         setHasAuthToken(false);
-        if (targetCurrency === 'USD') {
-          window.location.href = `/signup?plan=${encodeURIComponent(plan.id)}&currency=USD&redirect=${encodeURIComponent(nextPricingPath)}`;
-        } else {
-          window.location.href = `/login?redirect=${encodeURIComponent(nextPricingPath)}&plan=${encodeURIComponent(plan.id)}&currency=INR`;
-        }
+        redirectToSignupCheckout(plan, targetCurrency);
         return { redirected: true };
       }
 
@@ -356,7 +353,7 @@ export default function PricingView() {
     } finally {
       setActiveCheckoutPlanId(null);
     }
-  }, [authChecked, hasAuthToken]);
+  }, [authChecked, hasAuthToken, redirectToSignupCheckout]);
 
   // Auto-resume checkout after returning from /login or /signup
   useEffect(() => {
@@ -427,6 +424,11 @@ export default function PricingView() {
     setCheckoutNotice(null);
 
     if (currency === 'INR') {
+      if (authChecked && !hasAuthToken) {
+        redirectToSignupCheckout(plan, 'INR');
+        return;
+      }
+
       if (isYoupiEnabled) {
         const result = await startOnlineCheckout(plan, 'INR', 'youpi_pg');
         if (result.redirected) return;

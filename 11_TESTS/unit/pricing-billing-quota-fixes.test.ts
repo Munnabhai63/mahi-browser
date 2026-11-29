@@ -22,7 +22,7 @@ import { processManager } from '../../02_BROWSER/process-manager.js';
 import { createProxy } from '../../02_BROWSER/services/proxy-service.js';
 import { assertCanCreateProxy, getProxyLimitsInfo } from '../../08_SECURITY/freemium-guard.js';
 import { getUserSyncUsage, createUploadSession } from '../../07_BACKEND/services/cloud-profile-service.js';
-import { sanitizeSafeRedirect } from '../../landing/lib/redirect.js';
+import { sanitizeSafeRedirect, extractSafeRedirectParam } from '../../landing/lib/redirect.js';
 
 function createPaidSubscriptionForUser(params: {
   userId: string;
@@ -382,6 +382,18 @@ describe('Pricing, Billing, Redirect & Runtime Quota Remediation Suite', () => {
       expect(sanitizeSafeRedirect('//evil.example/pricing')).toBeNull();
       expect(sanitizeSafeRedirect('javascript:alert(1)')).toBeNull();
       expect(sanitizeSafeRedirect('/unknown-internal-route')).toBeNull();
+    });
+
+    it('extracts and validates both redirect and returnUrl query parameters', () => {
+      expect(extractSafeRedirectParam(new URLSearchParams('returnUrl=/download'))).toBe('/download');
+      expect(
+        extractSafeRedirectParam(
+          new URLSearchParams(`redirect=${encodeURIComponent('/pricing?plan=starter&currency=INR&autoCheckout=1')}`)
+        )
+      ).toBe('/pricing?plan=starter&currency=INR&autoCheckout=1');
+      expect(extractSafeRedirectParam(new URLSearchParams('returnUrl=//evil.example/phish'))).toBeNull();
+      expect(extractSafeRedirectParam(new URLSearchParams('redirect=https://evil.example/drain'))).toBeNull();
+      expect(extractSafeRedirectParam(new URLSearchParams('redirect=&returnUrl=/download'))).toBe('/download');
     });
 
     it('keeps paid signup intent on free tier until payment succeeds', () => {

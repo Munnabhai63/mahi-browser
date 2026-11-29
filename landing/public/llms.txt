@@ -11,10 +11,10 @@ MAHI Browser is a professional privacy, multi-accounting, and anti-detect automa
 - **Local-First Architecture:** Air-gapped offline local SQLite storage with end-to-end encrypted multi-device cloud synchronization and distributed Redis profile locks.
 
 ## Plans & Pricing
-- **Free Air-Gapped:** 15 local offline profiles, essential canvas/WebGL noise, community support. (₹0)
-- **Starter Plan:** 25 cloud profiles, 2 team seats, standard proxy manager, 1-click proxy health checker. (₹599/month)
-- **Growth Plan:** 100 cloud profiles, 5 team seats, advanced dual-engine routing, bulk profile importer. (₹999/month)
-- **Ultimate Enterprise:** 1,000,000 profiles, unlimited team seats, priority Indian WhatsApp support, dedicated cloud nodes. (₹1,499/month)
+- **Free Plan:** 15 local offline profiles, Chromium 138 + Camoufox support, essential Canvas/WebGL noise, community support. (₹0 / $0)
+- **Starter Plan (1 Month):** 25 local offline profiles, 1 active device seat, 25 custom proxy slots, 3 concurrent browser windows, standard email support. (₹599 for 1 Month / $9 for 1 Month)
+- **Growth Plan (6 Months):** 100 local offline profiles, 1 active device seat, unlimited custom proxies (BYOP), 25 encrypted cloud backup profiles, Visual RPA Studio & Cookie Warmer, 10 concurrent windows. (₹999 for 6 Months — ₹166/mo / $15 for 6 Months — $2.50/mo)
+- **Ultimate Plan (1 Year):** Unlimited local offline profiles, 2 active device workspaces, unlimited custom proxies, encrypted cloud backup & workspace sync, Playwright/Puppeteer Remote API access, 25 concurrent windows, 24/7 priority WhatsApp support. (₹1,499 for 1 Year — ₹125/mo / $24 for 1 Year — $2.00/mo)
 
 ## Key Documentation & URLs
 - Homepage: https://mahibrowser.com

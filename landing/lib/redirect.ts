@@ -64,3 +64,18 @@ export function sanitizeSafeRedirect(raw?: string | null): string | null {
     return null;
   }
 }
+
+/**
+ * Extracts and validates either `redirect` or `returnUrl` from URL query params.
+ */
+export function extractSafeRedirectParam(params: Pick<URLSearchParams, 'get'>): string | null {
+  const rawRedirect = params.get('redirect');
+  if (rawRedirect && rawRedirect.trim().length > 0) {
+    return sanitizeSafeRedirect(rawRedirect);
+  }
+  const rawReturnUrl = params.get('returnUrl');
+  if (rawReturnUrl && rawReturnUrl.trim().length > 0) {
+    return sanitizeSafeRedirect(rawReturnUrl);
+  }
+  return null;
+}

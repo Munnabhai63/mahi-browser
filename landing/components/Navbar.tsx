@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { BRAND } from '../lib/brand';
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -75,7 +76,7 @@ export default function Navbar() {
                     : 'bg-zinc-800/80 text-zinc-400 border-zinc-700/50'
                 }`}
               >
-                v2.0
+                v{BRAND.version}
               </span>
             </div>
           </Link>

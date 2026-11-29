@@ -5,13 +5,23 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { BRAND } from '../../lib/brand';
-import { sanitizeSafeRedirect } from '../../lib/redirect';
+import { extractSafeRedirectParam } from '../../lib/redirect';
 
-function getBillingCycleForPlan(planId: string): 'MONTHLY' | 'SEMI_ANNUAL' | 'ANNUAL' {
+type CheckoutBillingCycle = 'MONTHLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+
+function getBillingCycleForPlan(planId: string): CheckoutBillingCycle {
   const norm = planId.toLowerCase();
   if (norm === 'starter' || norm === 'mahi_starter' || norm === 'plan_1month') return 'MONTHLY';
   if (norm === 'growth' || norm === 'mahi_growth' || norm === 'plan_6months') return 'SEMI_ANNUAL';
   return 'ANNUAL';
+}
+
+function normalizeUrlBillingCycle(raw?: string | null): CheckoutBillingCycle | null {
+  const upper = (raw || '').trim().toUpperCase();
+  if (upper === 'MONTHLY' || upper === 'SEMI_ANNUAL' || upper === 'ANNUAL') {
+    return upper;
+  }
+  return null;
 }
 
 export default function SignupPage() {
@@ -19,6 +29,7 @@ export default function SignupPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [planId, setPlanId] = useState('free');
+  const [billingCycleOverride, setBillingCycleOverride] = useState<CheckoutBillingCycle | null>(null);
   const [currency, setCurrency] = useState<'INR' | 'USD' | null>(null);
   const [redirectPath, setRedirectPath] = useState<string | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
@@ -30,14 +41,78 @@ export default function SignupPage() {
       const params = new URLSearchParams(window.location.search);
       const p = params.get('plan');
       const cur = (params.get('currency') || '').toUpperCase();
-      const safeRedir = sanitizeSafeRedirect(params.get('redirect'));
+      const cycleParam = normalizeUrlBillingCycle(params.get('billingCycle'));
+      const safeRedir = extractSafeRedirectParam(params);
       if (p) setPlanId(p);
+      if (cycleParam) setBillingCycleOverride(cycleParam);
       if (cur === 'USD' || cur === 'INR') setCurrency(cur);
       if (safeRedir) setRedirectPath(safeRedir);
     }
   }, []);
 
-  const isUsdPaidFlow = currency === 'USD' && planId !== 'free';
+  const isPaidPlan = planId !== 'free';
+  const isUsdPaidFlow = currency === 'USD' && isPaidPlan;
+  const isInrPaidFlow = currency === 'INR' && isPaidPlan;
+  const isPaidCheckoutFlow = isUsdPaidFlow || isInrPaidFlow;
+  const effectiveCycle = billingCycleOverride ?? getBillingCycleForPlan(planId);
+  const checkoutCurrency: 'INR' | 'USD' = currency === 'USD' ? 'USD' : 'INR';
+  const fallbackPricingCheckoutUrl = `/pricing?plan=${encodeURIComponent(planId)}&currency=${checkoutCurrency}&autoCheckout=1`;
+
+  const launchOnlineCheckoutAfterSignup = async (
+    targetCurrency: 'INR' | 'USD',
+    preferredProviders: ReadonlyArray<'youpi_pg' | 'chainpayments' | 'stripe'>,
+    cycle: CheckoutBillingCycle
+  ): Promise<void> => {
+    let selectedProvider: 'youpi_pg' | 'chainpayments' | 'stripe' | null = null;
+    try {
+      const gwResp = await fetch(`${BRAND.apiUrl}/api/v1/billing/gateways`, {
+        credentials: 'include',
+      });
+      if (gwResp.ok) {
+        const gwData = await gwResp.json();
+        const gws = Array.isArray(gwData?.gateways)
+          ? (gwData.gateways as Array<{ id?: string; enabled?: boolean }>)
+          : [];
+        for (const candidate of preferredProviders) {
+          if (gws.find((g) => g.id === candidate)?.enabled) {
+            selectedProvider = candidate;
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      console.debug('[signup] gateway capability probe failed', err);
+    }
+
+    if (selectedProvider) {
+      try {
+        const checkoutResp = await fetch(`${BRAND.apiUrl}/api/v1/billing/checkout`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            planId,
+            billingCycle: cycle,
+            provider: selectedProvider,
+            currency: targetCurrency,
+            successUrl: `${BRAND.website}/pricing?status=success&provider=${selectedProvider}&plan=${encodeURIComponent(planId)}&currency=${targetCurrency}`,
+            cancelUrl: `${BRAND.website}/pricing?plan=${encodeURIComponent(planId)}&currency=${targetCurrency}`,
+          }),
+        });
+        const checkoutData = await checkoutResp.json().catch(() => ({}));
+        if (checkoutResp.ok && checkoutData?.checkoutUrl) {
+          window.location.href = checkoutData.checkoutUrl;
+          return;
+        }
+      } catch (err) {
+        console.debug('[signup] billing checkout session start failed, falling back to /pricing modal', err);
+      }
+    }
+
+    window.location.href = `/pricing?plan=${encodeURIComponent(planId)}&currency=${targetCurrency}&autoCheckout=1`;
+  };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,7 +126,7 @@ export default function SignupPage() {
     setIsLoading(true);
 
     try {
-      const cycle = getBillingCycleForPlan(planId);
+      const cycle = effectiveCycle;
       const resp = await fetch(`${BRAND.apiUrl}/api/v1/auth/register`, {
         method: 'POST',
         credentials: 'include',
@@ -63,7 +138,7 @@ export default function SignupPage() {
           planId,
           requestedPlan: planId,
           billingCycle: cycle.toLowerCase(),
-          intent: isUsdPaidFlow ? 'paid' : (planId !== 'free' ? 'trial' : 'free'),
+          intent: isPaidCheckoutFlow ? 'paid' : (isPaidPlan ? 'trial' : 'free'),
           acceptedTerms: true,
           termsVersion: BRAND.legal.lastUpdated,
         }),
@@ -79,50 +154,12 @@ export default function SignupPage() {
         }
 
         if (isUsdPaidFlow) {
-          let usdProvider: 'chainpayments' | 'stripe' | null = null;
-          try {
-            const gwResp = await fetch(`${BRAND.apiUrl}/api/v1/billing/gateways`, {
-              credentials: 'include',
-            });
-            if (gwResp.ok) {
-              const gwData = await gwResp.json();
-              const gws = Array.isArray(gwData?.gateways)
-                ? (gwData.gateways as Array<{ id?: string; enabled?: boolean }>)
-                : [];
-              if (gws.find((g) => g.id === 'chainpayments')?.enabled) {
-                usdProvider = 'chainpayments';
-              } else if (gws.find((g) => g.id === 'stripe')?.enabled) {
-                usdProvider = 'stripe';
-              }
-            }
-          } catch (err) {
-            console.debug('[signup] gateway capability probe failed', err);
-          }
+          await launchOnlineCheckoutAfterSignup('USD', ['chainpayments', 'stripe'], cycle);
+          return;
+        }
 
-          if (usdProvider) {
-            const checkoutResp = await fetch(`${BRAND.apiUrl}/api/v1/billing/checkout`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                planId,
-                billingCycle: cycle,
-                provider: usdProvider,
-                currency: 'USD',
-                successUrl: `${BRAND.website}/pricing?status=success&provider=${usdProvider}&plan=${encodeURIComponent(planId)}&currency=USD`,
-                cancelUrl: `${BRAND.website}/pricing?plan=${encodeURIComponent(planId)}&currency=USD`,
-              }),
-            });
-            const checkoutData = await checkoutResp.json().catch(() => ({}));
-            if (checkoutResp.ok && checkoutData?.checkoutUrl) {
-              window.location.href = checkoutData.checkoutUrl;
-              return;
-            }
-          }
-
-          window.location.href = `/pricing?plan=${encodeURIComponent(planId)}&currency=USD&autoCheckout=1`;
+        if (isInrPaidFlow) {
+          await launchOnlineCheckoutAfterSignup('INR', ['youpi_pg'], cycle);
           return;
         }
 
@@ -154,18 +191,18 @@ export default function SignupPage() {
       return;
     }
     const query = new URLSearchParams();
-    const targetReturn = isUsdPaidFlow
-      ? `${BRAND.website}/pricing?plan=${encodeURIComponent(planId)}&currency=USD&autoCheckout=1`
+    const targetReturn = isPaidCheckoutFlow
+      ? `${BRAND.website}${fallbackPricingCheckoutUrl}`
       : redirectPath
         ? (redirectPath.startsWith('https://') ? redirectPath : `${BRAND.website}${redirectPath}`)
         : `${BRAND.website}/download`;
     query.set('returnUrl', targetReturn);
     query.set('acceptedTerms', 'true');
     query.set('termsVersion', BRAND.legal.lastUpdated);
-    if (planId && planId !== 'free') {
+    if (isPaidPlan) {
       query.set('plan', planId);
-      query.set('billing', getBillingCycleForPlan(planId).toLowerCase());
-      if (isUsdPaidFlow) {
+      query.set('billing', effectiveCycle.toLowerCase());
+      if (isPaidCheckoutFlow) {
         query.set('intent', 'paid');
       }
     }
@@ -173,12 +210,12 @@ export default function SignupPage() {
   };
 
   const loginQuery = new URLSearchParams();
-  if (planId && planId !== 'free') loginQuery.set('plan', planId);
+  if (isPaidPlan) loginQuery.set('plan', planId);
   if (currency) loginQuery.set('currency', currency);
   if (redirectPath) {
     loginQuery.set('redirect', redirectPath);
-  } else if (isUsdPaidFlow) {
-    loginQuery.set('redirect', `/pricing?plan=${encodeURIComponent(planId)}&currency=USD&autoCheckout=1`);
+  } else if (isPaidCheckoutFlow) {
+    loginQuery.set('redirect', fallbackPricingCheckoutUrl);
   }
   const loginHref = loginQuery.toString() ? `/login?${loginQuery.toString()}` : '/login';
 
@@ -229,7 +266,7 @@ export default function SignupPage() {
 
           {/* Subtitle */}
           <p className="text-white/60 text-[13px] leading-relaxed max-w-xs mx-auto">
-            Includes 15 offline SQLite profiles and 7-day Pro trial with air-gapped cloud sync.
+            Includes 15 free local profiles and 7-day Pro trial with encrypted cloud sync.
           </p>
         </div>
 
@@ -294,7 +331,7 @@ export default function SignupPage() {
               <div className="font-mono text-[10px] uppercase text-[#969290]">Selected Tier</div>
               <div className="text-white font-medium capitalize mt-0.5">
                 {planId === 'free'
-                  ? 'Free Plan (15 Offline Profiles)'
+                  ? 'Free Plan (15 Local Profiles)'
                   : isUsdPaidFlow
                     ? `${planId} Plan (USD Checkout)`
                     : currency === 'INR'

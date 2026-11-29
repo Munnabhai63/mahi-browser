@@ -3,6 +3,12 @@
 import React from 'react';
 import Link from 'next/link';
 import { BRAND } from '../lib/brand';
+import { PRICING_PLANS } from './pricing/pricing-data';
+
+const starterPlan = PRICING_PLANS.find((p) => p.id === 'starter') ?? PRICING_PLANS[0];
+const ultimatePlan = PRICING_PLANS.find((p) => p.id === 'ultimate') ?? PRICING_PLANS[2];
+const ultimateMonthlyInr = Math.round(ultimatePlan.priceINR / 12);
+const ultimateMonthlyUsd = Math.round(ultimatePlan.priceUSD / 12);
 
 interface ComparisonFeature {
   feature: string;
@@ -88,7 +94,10 @@ const COMPARISON_DATA: ComparisonFeature[] = [
   {
     category: 'Pricing & Support',
     feature: 'Starting Price',
-    mahi: { value: 'Free Starter (15 Profiles) / From ₹299 ($4)/mo', highlight: true },
+    mahi: {
+      value: `Free Plan (15 Local Profiles) · From ₹${starterPlan.priceINR.toLocaleString('en-IN')} ($${starterPlan.priceUSD}) 1M · ₹${ultimateMonthlyInr}/mo ($${ultimateMonthlyUsd}/mo) on 1Y`,
+      highlight: true,
+    },
     gologin: { value: '$24 / month (No Free Tier)' },
     adspower: { value: '$9 / month' },
     multilogin: { value: '€99 / month (~$108)' },

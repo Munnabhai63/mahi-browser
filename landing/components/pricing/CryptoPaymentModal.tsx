@@ -202,13 +202,21 @@ export function CryptoPaymentModal({
           <form onSubmit={handleCryptoSubmit} className="space-y-3">
             {!hasAuthToken && (
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
-                <span>Sign in first so we can activate this payment on your account.</span>
-                <a
-                  href={`/login?redirect=${encodeURIComponent(`/pricing?plan=${plan.id}&currency=USD&openCrypto=1`)}&plan=${encodeURIComponent(plan.id)}&currency=USD`}
-                  className="shrink-0 underline font-semibold text-white hover:text-amber-100"
-                >
-                  Sign In
-                </a>
+                <span>Sign in or create an account to attach this payment.</span>
+                <div className="flex items-center gap-3 shrink-0">
+                  <a
+                    href={`/signup?plan=${encodeURIComponent(plan.id)}&billingCycle=${encodeURIComponent(plan.cycle)}&currency=USD&redirect=${encodeURIComponent(`/pricing?plan=${plan.id}&currency=USD&autoCheckout=1`)}`}
+                    className="underline font-semibold text-white hover:text-amber-100"
+                  >
+                    Sign Up
+                  </a>
+                  <a
+                    href={`/login?redirect=${encodeURIComponent(`/pricing?plan=${plan.id}&currency=USD&openCrypto=1`)}&plan=${encodeURIComponent(plan.id)}&currency=USD`}
+                    className="underline font-medium text-amber-100 hover:text-white"
+                  >
+                    Sign In
+                  </a>
+                </div>
               </div>
             )}
             {txError && (

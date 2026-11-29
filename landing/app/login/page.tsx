@@ -5,7 +5,7 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { BRAND } from '../../lib/brand';
-import { sanitizeSafeRedirect } from '../../lib/redirect';
+import { extractSafeRedirectParam } from '../../lib/redirect';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -19,7 +19,7 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
-      const safe = sanitizeSafeRedirect(params.get('redirect'));
+      const safe = extractSafeRedirectParam(params);
       const plan = params.get('plan');
       const currency = params.get('currency');
       setRedirectPath(safe);
@@ -171,7 +171,7 @@ export default function LoginPage() {
               <label htmlFor="login-password" className="block text-[11px] font-mono uppercase tracking-[0.05em] text-[#969290]">
                 Password
               </label>
-              <Link href="/book-demo" className="text-[12px] text-zinc-400 hover:text-white transition-colors">
+              <Link href="/forgot-password" className="text-[12px] text-zinc-400 hover:text-white transition-colors">
                 Forgot password?
               </Link>
             </div>

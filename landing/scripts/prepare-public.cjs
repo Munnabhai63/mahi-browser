@@ -21,3 +21,15 @@ if (!fs.existsSync(targetAssets)) {
     console.log(`[prepare-public] Copied ${assetsDir} -> ${targetAssets}`);
   }
 }
+
+// Keep static export index.html synchronized with single-source theme.html for nginx/static hosts
+const themeHtmlPath = path.join(publicDir, 'theme.html');
+const indexHtmlPath = path.join(publicDir, 'index.html');
+if (fs.existsSync(themeHtmlPath)) {
+  const themeContent = fs.readFileSync(themeHtmlPath);
+  const currentIndex = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath) : null;
+  if (!currentIndex || !themeContent.equals(currentIndex)) {
+    fs.writeFileSync(indexHtmlPath, themeContent);
+    console.log('[prepare-public] Synchronized public/theme.html -> public/index.html');
+  }
+}
