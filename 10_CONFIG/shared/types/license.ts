@@ -3,6 +3,7 @@ export type LicenseDurationType =
   | '7_DAYS'
   | '30_DAYS'
   | '90_DAYS'
+  | '180_DAYS'
   | '1_YEAR'
   | 'LIFETIME'
   | 'CUSTOM';

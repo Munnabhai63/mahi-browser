@@ -227,7 +227,7 @@
             <span class="text-amber-600 font-mono">TIERS</span>
           </div>
           <div class="text-3xl font-extrabold text-slate-900 mt-2 font-mono">${Number(data.totalPlans || 0)}</div>
-          <div class="text-[11px] text-slate-400 mt-1">Free, Pro, Business, Enterprise</div>
+          <div class="text-[11px] text-slate-400 mt-1">Free Trial, Starter, Growth, Ultimate</div>
         </div>
       </div>
 
@@ -436,7 +436,57 @@
     copyToClipboard(val, el, label);
   }
 
-  function openGrantPremiumModal(userId, name, email) {
+  const DEFAULT_ADMIN_COMMERCIAL_PLANS = [
+    {
+      id: 'mahi_starter',
+      name: 'Starter',
+      tier: 'PRO',
+      termLabel: '1 Month',
+      defaultDurationType: '30_DAYS',
+      priceInr: 599,
+      priceUsd: 9,
+      limits: { maxProfiles: 25, maxDevices: 1, maxConcurrentRunning: 3 },
+      isFree: false,
+    },
+    {
+      id: 'mahi_growth',
+      name: 'Growth',
+      tier: 'PRO',
+      termLabel: '6 Months',
+      defaultDurationType: '180_DAYS',
+      priceInr: 999,
+      priceUsd: 15,
+      limits: { maxProfiles: 100, maxDevices: 1, maxConcurrentRunning: 10 },
+      isFree: false,
+    },
+    {
+      id: 'mahi_ultimate',
+      name: 'Ultimate',
+      tier: 'BUSINESS',
+      termLabel: '1 Year',
+      defaultDurationType: '1_YEAR',
+      priceInr: 1499,
+      priceUsd: 24,
+      limits: { maxProfiles: 1000000, maxDevices: 2, maxConcurrentRunning: 25 },
+      isFree: false,
+    },
+  ];
+
+  function formatModalPlanLabel(p) {
+    const id = p.id || p.planId;
+    const name = p.name || p.displayName || id;
+    const tier = p.tier || (id === 'mahi_ultimate' ? 'BUSINESS' : 'PRO');
+    const maxProfiles = p.limits?.maxProfiles ?? p.profileLimit ?? 0;
+    const profileText = maxProfiles >= 1000000 ? 'Unlimited Profiles' : `${maxProfiles} Profiles`;
+    const devices = p.limits?.maxDevices ?? p.seatLimit ?? 1;
+    const deviceText = `${devices} Device${devices === 1 ? '' : 's'}`;
+    const priceInr = p.priceInr ?? p.priceAnnual ?? 0;
+    const priceUsd = p.priceUsd ?? (id === 'mahi_starter' ? 9 : id === 'mahi_growth' ? 15 : 24);
+    const term = p.termLabel || (id === 'mahi_starter' ? '1 Month' : id === 'mahi_growth' ? '6 Months' : '1 Year');
+    return `${name} (${tier}) — ₹${Number(priceInr).toLocaleString('en-IN')} / $${priceUsd} · ${term} · ${profileText}, ${deviceText}`;
+  }
+
+  async function openGrantPremiumModal(userId, name, email) {
     document.getElementById('grant-premium-modal')?.remove();
     const modal = document.createElement('div');
     modal.id = 'grant-premium-modal';
@@ -479,21 +529,19 @@
 
         <div id="grant-modal-form" class="space-y-4">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1.5">Choose Commercial Plan</label>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">Choose Commercial Plan (Synced with Landing Page)</label>
             <select id="modal-grant-plan" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-purple-500 font-medium">
-              <option value="plan_pro" selected>Professional (50 Profiles + Unlimited)</option>
-              <option value="plan_starter">Starter (10 Profiles)</option>
-              <option value="plan_enterprise">Enterprise (Unlimited Profiles + Full API)</option>
-              <option value="plan_agency">Agency Fleet (Multi-Seat + Qunkong)</option>
+              ${DEFAULT_ADMIN_COMMERCIAL_PLANS.map((p) => `<option value="${escapeHtml(p.id)}"${p.id === 'mahi_growth' ? ' selected' : ''}>${escapeHtml(formatModalPlanLabel(p))}</option>`).join('')}
             </select>
           </div>
 
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">Duration</label>
             <select id="modal-grant-duration" class="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-purple-500 font-medium">
-              <option value="30_DAYS" selected>30 Days (1 Month)</option>
+              <option value="30_DAYS">1 Month (30 Days — Starter)</option>
+              <option value="180_DAYS" selected>6 Months (180 Days — Growth)</option>
+              <option value="1_YEAR">1 Year (365 Days — Ultimate)</option>
               <option value="90_DAYS">90 Days (Quarterly)</option>
-              <option value="1_YEAR">1 Year (Annual)</option>
               <option value="LIFETIME">Lifetime License</option>
             </select>
           </div>
@@ -506,6 +554,11 @@
             <p class="text-[11px] text-purple-700">Enter the 6-digit code from your phone's Authenticator app:</p>
             <input type="text" id="modal-totp-code" maxlength="6" inputmode="numeric" placeholder="123456"
               class="w-full text-center font-mono text-xl tracking-[0.3em] py-2 bg-white border border-purple-300 rounded-xl focus:outline-purple-600 text-slate-900">
+          </div>
+
+          <div id="modal-totp-unconfigured-box" class="hidden p-3 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-800 space-y-1">
+            <div class="font-bold">⚠️ Owner Authenticator Setup Required</div>
+            <p class="text-[11px]">No TOTP secret is configured yet on this server. Open <a href="/super-admin" class="underline font-bold">Super Admin Suite →</a> to generate and activate your Authenticator key.</p>
           </div>
 
           <div id="modal-grant-error" class="hidden p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl"></div>
@@ -531,12 +584,12 @@
             <div class="w-10 h-10 mx-auto rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xl font-bold mb-1">
               ✓
             </div>
-            <h4 class="text-sm font-extrabold text-emerald-900">Account Upgraded to PRO!</h4>
-            <p class="text-[11px] text-emerald-700">Account has been upgraded directly in the cloud. 100 Profiles unlocked.</p>
+            <h4 id="modal-grant-result-title" class="text-sm font-extrabold text-emerald-900">Account Upgraded Successfully!</h4>
+            <p id="modal-grant-result-desc" class="text-[11px] text-emerald-700">Entitlements synced in the cloud.</p>
           </div>
           <div class="p-3 bg-white rounded-xl border border-emerald-200/80 text-center space-y-1">
             <p class="text-xs font-bold text-emerald-800">Direct Cloud Activation Active</p>
-            <p class="text-[11px] text-slate-500">No manual license key is needed. The user's Mahi Browser will automatically reflect PRO status on next sync or restart.</p>
+            <p id="modal-grant-key-note" class="text-[11px] text-slate-500">The user's Mahi Browser will automatically reflect the new plan on next sync or restart.</p>
           </div>
           <div class="text-center pt-2">
             <button type="button" data-action="close-grant-and-refresh" class="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition">
@@ -547,11 +600,43 @@
       </div>
     `;
     document.body.appendChild(modal);
+
+    const planSelect = document.getElementById('modal-grant-plan');
+    const durationSelect = document.getElementById('modal-grant-duration');
+    if (planSelect && durationSelect) {
+      planSelect.addEventListener('change', () => {
+        if (durationSelect.value === 'LIFETIME') return;
+        const val = planSelect.value;
+        if (val === 'mahi_starter') durationSelect.value = '30_DAYS';
+        else if (val === 'mahi_growth') durationSelect.value = '180_DAYS';
+        else if (val === 'mahi_ultimate') durationSelect.value = '1_YEAR';
+      });
+    }
+
+    const [plansRes, sessRes] = await Promise.all([
+      apiFetch('/api/v1/admin/plans?paidOnly=true'),
+      apiFetch('/api/v1/admin/owner/session'),
+    ]);
+
+    if (plansRes.success && Array.isArray(plansRes.data) && plansRes.data.length > 0 && planSelect) {
+      const prev = planSelect.value || 'mahi_growth';
+      planSelect.innerHTML = plansRes.data
+        .map((p) => `<option value="${escapeHtml(p.id)}"${p.id === prev ? ' selected' : ''}>${escapeHtml(formatModalPlanLabel(p))}</option>`)
+        .join('');
+    }
+
+    if (sessRes.success) {
+      if (!sessRes.configured) {
+        document.getElementById('modal-totp-unconfigured-box')?.classList.remove('hidden');
+      } else if (!sessRes.authenticated) {
+        document.getElementById('modal-totp-box')?.classList.remove('hidden');
+      }
+    }
   }
 
   async function executeModalGrant(userId) {
-    const planId = document.getElementById('modal-grant-plan')?.value || 'plan_pro';
-    const duration = document.getElementById('modal-grant-duration')?.value || '30_DAYS';
+    const planId = document.getElementById('modal-grant-plan')?.value || 'mahi_growth';
+    const durationType = document.getElementById('modal-grant-duration')?.value || '180_DAYS';
     const errorDiv = document.getElementById('modal-grant-error');
     const totpBox = document.getElementById('modal-totp-box');
     const totpCodeInput = document.getElementById('modal-totp-code');
@@ -565,7 +650,7 @@
     const totpCode = totpCodeInput ? totpCodeInput.value.trim() : '';
 
     if (totpBox instanceof HTMLElement && !totpBox.classList.contains('hidden')) {
-      if (totpCode.length !== 6) {
+      if (!/^\d{6}$/.test(totpCode)) {
         if (errorDiv) {
           errorDiv.classList.remove('hidden');
           errorDiv.textContent = 'Please enter a valid 6-digit Google Authenticator code.';
@@ -600,7 +685,7 @@
 
     const res = await apiFetch('/api/v1/admin/owner/grant', {
       method: 'POST',
-      body: JSON.stringify({ userId, planId, duration }),
+      body: JSON.stringify({ userId, planId, durationType }),
     });
 
     if (grantBtn) {
@@ -611,7 +696,28 @@
     if (res.success) {
       document.getElementById('grant-modal-form')?.classList.add('hidden');
       document.getElementById('modal-grant-result')?.classList.remove('hidden');
-      showToast('Account upgraded to PRO successfully!');
+      const titleEl = document.getElementById('modal-grant-result-title');
+      const descEl = document.getElementById('modal-grant-result-desc');
+      const noteEl = document.getElementById('modal-grant-key-note');
+      const grantedName = res.planName || planId;
+      const profText =
+        typeof res.profileLimit === 'number'
+          ? res.profileLimit >= 1000000
+            ? 'Unlimited Profiles unlocked.'
+            : `${res.profileLimit} Profiles unlocked.`
+          : 'Entitlements synced in the cloud.';
+      if (titleEl) titleEl.textContent = `Account Upgraded to ${grantedName}!`;
+      if (descEl) descEl.textContent = `Account upgraded directly in the cloud. ${profText}`;
+      if (noteEl && res.rawKey) {
+        noteEl.textContent = `License Key (One-Time): ${res.rawKey} — The user's Mahi Browser will also reflect ${grantedName} automatically on sync.`;
+      }
+      showToast(`Account upgraded to ${grantedName} successfully!`);
+    } else if (res.error?.toLowerCase().includes('not configured')) {
+      document.getElementById('modal-totp-unconfigured-box')?.classList.remove('hidden');
+      if (errorDiv) {
+        errorDiv.classList.remove('hidden');
+        errorDiv.textContent = 'Owner TOTP is not configured yet. Use Super Admin Suite → to generate your Authenticator setup key.';
+      }
     } else if (res.error?.toLowerCase().includes('owner session')) {
       if (totpBox) totpBox.classList.remove('hidden');
       if (errorDiv) {
@@ -1023,6 +1129,12 @@
     }
   }
 
+  function getTermMonthsForPlan(planId) {
+    if (planId === 'mahi_growth') return 6;
+    if (planId === 'mahi_ultimate') return 12;
+    return 1;
+  }
+
   function onMonthlyPriceChange(planId) {
     const monthlyInput = document.getElementById(`price-monthly-${planId}`);
     const annualInput = document.getElementById(`price-annual-${planId}`);
@@ -1030,18 +1142,21 @@
     if (!monthlyInput || !annualInput) return;
 
     const monthly = Math.max(0, Number.parseInt(monthlyInput.value || '0', 10));
-    const discount = Math.max(0, Math.min(100, pricingState.annualDiscountPercent));
-    const annual = Math.round(monthly * 12 * (1 - discount / 100));
+    const months = getTermMonthsForPlan(planId);
+    const termTotal =
+      months === 1
+        ? monthly
+        : Math.round(monthly * months);
 
-    annualInput.value = String(annual);
+    annualInput.value = String(termTotal);
     if (equivBadge) {
-      equivBadge.textContent = `₹${Math.round(annual / 12).toLocaleString('en-IN')}/mo`;
+      equivBadge.textContent = `₹${Math.round(termTotal / months).toLocaleString('en-IN')}/mo`;
     }
 
     pricingState.draftPrices[planId] = {
       planId,
       monthlyPricePaise: monthly * 100,
-      annualPricePaise: annual * 100,
+      annualPricePaise: termTotal * 100,
       currency: 'INR',
     };
   }
@@ -1052,15 +1167,20 @@
     const equivBadge = document.getElementById(`price-equiv-${planId}`);
     if (!annualInput) return;
 
-    const annual = Math.max(0, Number.parseInt(annualInput.value || '0', 10));
+    const termTotal = Math.max(0, Number.parseInt(annualInput.value || '0', 10));
+    const months = getTermMonthsForPlan(planId);
+    const monthlyEq = Math.round(termTotal / months);
+    if (monthlyInput) {
+      monthlyInput.value = String(monthlyEq);
+    }
     if (equivBadge) {
-      equivBadge.textContent = `₹${Math.round(annual / 12).toLocaleString('en-IN')}/mo`;
+      equivBadge.textContent = `₹${monthlyEq.toLocaleString('en-IN')}/mo`;
     }
 
     pricingState.draftPrices[planId] = {
       planId,
-      monthlyPricePaise: (monthlyInput ? Number.parseInt(monthlyInput.value || '0', 10) : Math.round(annual / 6)) * 100,
-      annualPricePaise: annual * 100,
+      monthlyPricePaise: monthlyEq * 100,
+      annualPricePaise: termTotal * 100,
       currency: 'INR',
     };
   }
@@ -1070,14 +1190,7 @@
     if (!discInput) return;
     const val = Math.max(0, Math.min(100, Number.parseInt(discInput.value || '50', 10)));
     pricingState.annualDiscountPercent = val;
-
-    const allPlans = [...(pricingState.catalog?.personal || []), ...(pricingState.catalog?.business || [])];
-    for (const p of allPlans) {
-      if (document.getElementById(`price-monthly-${p.planId}`)) {
-        onMonthlyPriceChange(p.planId);
-      }
-    }
-    showToast(`Annual discount updated to ${val}%. Recomputed annual prices.`);
+    showToast(`Annual discount policy reference updated to ${val}%.`);
   }
 
   function switchPricingTab(category) {
@@ -1269,81 +1382,98 @@
   }
 
   function renderPlanCard(p) {
-    const monthlyPaise = p.monthlyPricePaise || 0;
-    const annualPaise = p.annualPricePaise || 0;
-    const monthlyRupees = Math.round(monthlyPaise / 100);
-    const annualRupees = Math.round(annualPaise / 100);
-    const isPopular = p.isPopular;
-    const escapedPlanId = escapeHtml(p.planId);
+    const planId = p.planId || p.id;
+    const escapedPlanId = escapeHtml(planId);
+    const termInr = Number(p.priceInr ?? Math.round((p.annualPricePaise || 0) / 100));
+    const monthlyEqInr = Number(p.monthlyEquivalentInr ?? Math.round((p.monthlyPricePaise || 0) / 100));
+    const priceUsd = Number(p.priceUsd ?? 0);
+    const termLabel = p.termLabel || (planId === 'mahi_starter' ? '1 Month' : planId === 'mahi_growth' ? '6 Months' : '1 Year');
+    const tierCode = p.tier || (planId === 'mahi_ultimate' ? 'BUSINESS' : 'PRO');
+    const badgeLabel = p.badge || (p.isPopular ? 'Popular' : '');
+    const isPopular = Boolean(p.isPopular);
+    const maxProfiles = Number(p.profileLimit ?? p.limits?.maxProfiles ?? 0);
+    const profileLabel = maxProfiles >= 1000000 ? 'Unlimited' : String(maxProfiles);
+    const devices = Number(p.seatLimit ?? p.limits?.maxDevices ?? 1);
+    const concurrent = Number(p.concurrentLimit ?? p.limits?.maxConcurrentRunning ?? 3);
+    const proxyLimit = Number(p.proxySlotLimit ?? p.limits?.maxProxies ?? -1);
+    const proxyLabel = proxyLimit < 0 ? 'Unlimited' : `${proxyLimit} Slots`;
+    const cloudBackup = Number(p.cloudBackupLimit ?? p.limits?.maxCloudBackupProfiles ?? 0);
+    const cloudLabel = cloudBackup < 0 ? 'Included (Unlimited)' : cloudBackup === 0 ? 'None (0)' : `${cloudBackup} Profiles`;
+    const hasApiSync = Boolean(p.limits?.apiAccess || p.capabilities?.['api.remote']);
 
     return `
       <div class="bg-white rounded-3xl border ${isPopular ? 'border-emerald-400 ring-2 ring-emerald-400/20 shadow-md' : 'border-slate-200 shadow-xs'} p-5 flex flex-col justify-between space-y-4">
         <div>
-          <div class="flex items-center justify-between">
+          <div class="flex items-start justify-between gap-2">
             <div>
-              <h4 class="font-extrabold text-slate-900 text-sm tracking-tight">${escapeHtml(p.displayName)}</h4>
-              <span class="text-[10px] font-mono text-slate-400">${escapedPlanId}</span>
+              <div class="flex items-center space-x-2">
+                <h4 class="font-extrabold text-slate-900 text-base tracking-tight">${escapeHtml(p.name || p.displayName)}</h4>
+                <span class="px-2 py-0.5 rounded text-[9px] font-black bg-slate-100 text-slate-700 border border-slate-200 font-mono">${escapeHtml(tierCode)}</span>
+              </div>
+              <span class="text-[10px] font-mono text-slate-400">${escapedPlanId} · ${escapeHtml(termLabel)}</span>
             </div>
-            ${isPopular ? '<span class="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500 text-white uppercase tracking-wider">POPULAR</span>' : ''}
+            ${badgeLabel ? `<span class="px-2.5 py-0.5 rounded-full text-[9px] font-black ${isPopular ? 'bg-emerald-500 text-white' : 'bg-purple-100 text-purple-800 border border-purple-200'} uppercase tracking-wider">${escapeHtml(badgeLabel)}</span>` : ''}
           </div>
 
           <div class="mt-4 p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-2.5">
             <div>
               <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                <span>Monthly Price</span>
-                <span class="font-mono text-slate-400">₹ INR</span>
+                <span>${escapeHtml(termLabel)} Price (${escapeHtml(p.billingCycle || '')})</span>
+                <span class="font-mono text-slate-500">₹${termInr.toLocaleString('en-IN')} / $${priceUsd}</span>
               </div>
               <div class="relative">
                 <span class="absolute left-3 top-2 text-xs font-bold text-slate-400">₹</span>
-                <input id="price-monthly-${escapedPlanId}" data-price-type="monthly" data-plan-id="${escapedPlanId}" type="number" step="1" value="${monthlyRupees}" class="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-black font-mono text-slate-900 focus:outline-none focus:border-emerald-500">
+                <input id="price-annual-${escapedPlanId}" data-price-type="annual" data-plan-id="${escapedPlanId}" type="number" step="1" value="${termInr}" class="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-black font-mono text-slate-900 focus:outline-none focus:border-emerald-500">
               </div>
             </div>
 
             <div>
               <div class="flex items-center justify-between text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                <span>Annual Price (Billed Yearly)</span>
-                <span id="price-equiv-${escapedPlanId}" class="font-mono text-emerald-700 text-[10px] font-bold">₹${Math.round(annualRupees / 12).toLocaleString('en-IN')}/mo</span>
+                <span>Effective Monthly Rate</span>
+                <span id="price-equiv-${escapedPlanId}" class="font-mono text-emerald-700 text-[10px] font-bold">₹${monthlyEqInr.toLocaleString('en-IN')}/mo${p.savingsLabel ? ` (${escapeHtml(p.savingsLabel)})` : ''}</span>
               </div>
               <div class="relative">
                 <span class="absolute left-3 top-2 text-xs font-bold text-slate-400">₹</span>
-                <input id="price-annual-${escapedPlanId}" data-price-type="annual" data-plan-id="${escapedPlanId}" type="number" step="1" value="${annualRupees}" class="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-black font-mono text-slate-900 focus:outline-none focus:border-emerald-500">
+                <input id="price-monthly-${escapedPlanId}" data-price-type="monthly" data-plan-id="${escapedPlanId}" type="number" step="1" value="${monthlyEqInr}" class="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-sm font-black font-mono text-slate-900 focus:outline-none focus:border-emerald-500">
               </div>
-              <p class="text-[9px] text-slate-400 mt-1">Auto-scales at 50% discount. Override permitted.</p>
+              <p class="text-[9px] text-slate-400 mt-1">Landing Page parity: ₹${termInr.toLocaleString('en-IN')} INR / $${priceUsd} USD.</p>
             </div>
           </div>
 
           <div class="mt-4">
-            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Fixed Entitlements:</span>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Synced Entitlements (Landing Page Parity):</span>
             <ul class="mt-2 space-y-1.5 text-xs text-slate-700 font-medium">
               <li class="flex items-center justify-between">
                 <span class="text-slate-500">Profiles Limit:</span>
-                <span class="font-black text-slate-900 font-mono">${Number(p.profileLimit || 0)}</span>
+                <span class="font-black text-slate-900 font-mono">${escapeHtml(profileLabel)}</span>
               </li>
-              ${p.seatLimit ? `
-                <li class="flex items-center justify-between">
-                  <span class="text-slate-500">Team Seats:</span>
-                  <span class="font-black text-slate-900 font-mono">${p.seatLimit === 999999 ? 'Unlimited' : Number(p.seatLimit)}</span>
-                </li>
-              ` : ''}
-              ${p.cloudMinutesMonthly ? `
-                <li class="flex items-center justify-between">
-                  <span class="text-slate-500">Cloud Android:</span>
-                  <span class="font-black text-slate-900 font-mono">${Number(p.cloudMinutesMonthly)} min/mo</span>
-                </li>
-              ` : ''}
-              ${p.proxyDataGbMonthly ? `
-                <li class="flex items-center justify-between">
-                  <span class="text-slate-500">Proxy Data:</span>
-                  <span class="font-black text-slate-900 font-mono">${Number(p.proxyDataGbMonthly)} GB/mo</span>
-                </li>
-              ` : ''}
+              <li class="flex items-center justify-between">
+                <span class="text-slate-500">Authorized Devices:</span>
+                <span class="font-black text-slate-900 font-mono">${devices} Device${devices === 1 ? '' : 's'}</span>
+              </li>
+              <li class="flex items-center justify-between">
+                <span class="text-slate-500">Concurrent Windows:</span>
+                <span class="font-black text-slate-900 font-mono">${concurrent} Windows</span>
+              </li>
+              <li class="flex items-center justify-between">
+                <span class="text-slate-500">Custom Proxies:</span>
+                <span class="font-black text-slate-900 font-mono">${escapeHtml(proxyLabel)}</span>
+              </li>
+              <li class="flex items-center justify-between">
+                <span class="text-slate-500">Cloud Backup Sync:</span>
+                <span class="font-black text-slate-900 font-mono">${escapeHtml(cloudLabel)}</span>
+              </li>
+              <li class="flex items-center justify-between">
+                <span class="text-slate-500">RPA, Warmer & API:</span>
+                <span class="font-black ${hasApiSync ? 'text-emerald-700' : 'text-slate-500'} font-mono">${hasApiSync ? 'Full Included' : 'Basic RPA'}</span>
+              </li>
             </ul>
           </div>
         </div>
 
         <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
-          <span>Capabilities: ${Object.keys(p.capabilities || {}).length}</span>
-          <span class="text-emerald-700 font-bold">Separated from price ✓</span>
+          <span>Landing: /pricing (${escapeHtml(p.landingSlug || planId)})</span>
+          <span class="text-emerald-700 font-bold">100% Synced ✓</span>
         </div>
       </div>
     `;
@@ -1352,7 +1482,7 @@
   async function renderPlans() {
     const container = document.getElementById('content-container');
     if (!container) return;
-    container.innerHTML = '<div class="text-slate-400 text-xs animate-pulse">Loading pricing catalog and version state...</div>';
+    container.innerHTML = '<div class="text-slate-400 text-xs animate-pulse">Loading synced commercial plans...</div>';
 
     const [catRes, actRes, verRes, syncRes, revRes] = await Promise.all([
       apiFetch('/api/v1/admin/pricing/catalog'),
@@ -1375,9 +1505,16 @@
     pricingState.annualDiscountPercent = actRes.data.annualDiscountPercent || 50;
     pricingState.subscriberPolicy = actRes.data.existingSubscriberPolicy || 'GRANDFATHER';
 
+    const paidPlans =
+      Array.isArray(catRes.data.paidPlans) && catRes.data.paidPlans.length > 0
+        ? catRes.data.paidPlans
+        : Array.isArray(catRes.data.plans) && catRes.data.plans.length > 0
+          ? catRes.data.plans
+          : [...(catRes.data.personal || []), ...(catRes.data.business || [])];
+    const freeTier = catRes.data.free || null;
+
     pricingState.draftPrices = {};
-    const allPlans = [...(catRes.data.personal || []), ...(catRes.data.business || [])];
-    for (const p of allPlans) {
+    for (const p of paidPlans) {
       pricingState.draftPrices[p.planId] = {
         planId: p.planId,
         monthlyPricePaise: p.monthlyPricePaise,
@@ -1387,8 +1524,6 @@
     }
 
     const activeVer = pricingState.activeVersion;
-    const personalPlans = catRes.data.personal || [];
-    const businessPlans = catRes.data.business || [];
 
     container.innerHTML = `
       <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-xs space-y-5">
@@ -1397,10 +1532,10 @@
             <div class="flex items-center space-x-2">
               <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-white shadow-xs">LIVE VERSION v${escapeHtml(activeVer.version)}</span>
               <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 font-mono">Policy: ${escapeHtml(activeVer.existingSubscriberPolicy)}</span>
-              <span class="text-xs text-slate-400">Published ${escapeHtml(new Date(activeVer.publishedAt).toLocaleDateString())} by ${escapeHtml(activeVer.publishedBy)}</span>
+              <span class="text-xs text-slate-400">Synced with Landing Page (/pricing) · ${paidPlans.length} Commercial Tiers</span>
             </div>
-            <h2 class="text-lg font-black text-slate-900 mt-1 tracking-tight">Admin Pricing & Plan Tiers Control Suite</h2>
-            <p class="text-xs text-slate-500">Edit monthly price once — annual price auto-computes with 50% discount. Entitlements are strictly preserved.</p>
+            <h2 class="text-lg font-black text-slate-900 mt-1 tracking-tight">Commercial Plans & Entitlement Limits</h2>
+            <p class="text-xs text-slate-500">Exact parity across Landing Page, Desktop App, Backend DB, and Owner Grant Console.</p>
           </div>
 
           <div class="flex items-center space-x-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200 text-xs">
@@ -1450,23 +1585,22 @@
         </div>
       </div>
 
-      <div class="flex items-center space-x-6 border-b border-slate-200 text-xs font-bold">
-        <button type="button" id="pricing-tab-personal" data-action="switch-pricing-tab" data-category="personal" class="pb-3 border-b-2 border-emerald-600 text-emerald-700 font-extrabold flex items-center space-x-2">
-          <span>Personal Plans (Individual Users)</span>
-          <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-mono">4</span>
-        </button>
-        <button type="button" id="pricing-tab-business" data-action="switch-pricing-tab" data-category="business" class="pb-3 border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center space-x-2">
-          <span>Business Plans (Teams & Organizations)</span>
-          <span class="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-600 font-mono">4</span>
-        </button>
-      </div>
+      ${freeTier ? `
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+          <div class="flex items-center space-x-3">
+            <span class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-800 font-black font-mono text-[10px]">FREE TIER BASELINE</span>
+            <div>
+              <span class="font-extrabold text-slate-900">${escapeHtml(freeTier.name || 'Free Trial')}</span>
+              <span class="text-slate-500 font-mono text-[11px] ml-1.5">(plan_free)</span>
+              <span class="text-slate-600 ml-2">₹0 / $0 · ${Number(freeTier.profileLimit || 15)} Air-Gapped Profiles · ${Number(freeTier.seatLimit || 1)} Device · ${Number(freeTier.concurrentLimit || 2)} Concurrent · ${Number(freeTier.proxySlotLimit || 15)} Proxy Slots</span>
+            </div>
+          </div>
+          <span class="text-[11px] text-emerald-700 font-bold">Default Signup & Download Tier ✓</span>
+        </div>
+      ` : ''}
 
-      <div id="pricing-grid-personal" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        ${personalPlans.map((p) => renderPlanCard(p)).join('')}
-      </div>
-
-      <div id="pricing-grid-business" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 hidden">
-        ${businessPlans.map((p) => renderPlanCard(p)).join('')}
+      <div id="pricing-grid-synced" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        ${paidPlans.map((p) => renderPlanCard(p)).join('')}
       </div>
 
       <div class="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-xs">
@@ -2235,8 +2369,17 @@
       });
     });
 
-    document.getElementById('admin-secret-input')?.addEventListener('keydown', (event) => {
+    let adminSecretTimer = null;
+    const secretEl = document.getElementById('admin-secret-input');
+    secretEl?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') refreshData();
+    });
+    secretEl?.addEventListener('input', () => {
+      if (adminSecretTimer) clearTimeout(adminSecretTimer);
+      adminSecretTimer = setTimeout(() => {
+        getAdminSecret();
+        refreshData();
+      }, 450);
     });
 
     document.getElementById('refresh-data-btn')?.addEventListener('click', refreshData);

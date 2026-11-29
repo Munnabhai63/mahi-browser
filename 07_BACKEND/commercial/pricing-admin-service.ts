@@ -37,6 +37,7 @@ import {
   getCanonicalPlansByCategory,
 } from './canonical-plan-catalog.js';
 import { logCommercialAudit } from './commercial-audit-service.js';
+import { getAdminSyncedPlans, type AdminSyncedPlan } from './commercial-plan-service.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('pricing-admin-service');
@@ -300,6 +301,117 @@ export function buildPlanCatalog(): PlanCatalogResponse {
   };
 }
 
+export interface AdminSyncedCatalogEntry extends PlanCatalogEntry {
+  landingSlug: AdminSyncedPlan['landingSlug'];
+  name: string;
+  tier: AdminSyncedPlan['tier'];
+  billingCycle: AdminSyncedPlan['billingCycle'];
+  termLabel: string;
+  billingLabelInr: string;
+  billingLabelUsd: string;
+  defaultDurationType: AdminSyncedPlan['defaultDurationType'];
+  durationDays: number;
+  priceInr: number;
+  priceUsd: number;
+  monthlyEquivalentInr: number;
+  monthlyEquivalentUsd: number;
+  concurrentLimit: number;
+  proxySlotLimit: number;
+  cloudBackupLimit: number;
+  savingsLabel: string | null;
+  badge: string | null;
+  isFree: boolean;
+  limits: AdminSyncedPlan['limits'];
+}
+
+export interface AdminPlanCatalogResponse {
+  catalogVersion: number;
+  annualDiscountPercent: number;
+  currency: string;
+  syncedSource: string;
+  plans: AdminSyncedCatalogEntry[];
+  paidPlans: AdminSyncedCatalogEntry[];
+  allPlans: AdminSyncedCatalogEntry[];
+  personal: AdminSyncedCatalogEntry[];
+  business: AdminSyncedCatalogEntry[];
+  free: AdminSyncedCatalogEntry;
+}
+
+/**
+ * Builds the Admin Portal commercial catalog synced 100% with the Landing Page
+ * (`landing/components/pricing/pricing-data.ts`) and live pricing versions.
+ */
+export function buildAdminPlanCatalog(): AdminPlanCatalogResponse {
+  const active = getActivePricingVersion();
+  const activeVersion = active?.version ?? 1;
+  const activeAnnualDiscount = active?.annualDiscountPercent ?? INITIAL_ANNUAL_DISCOUNT_PERCENT;
+  const allSynced = getAdminSyncedPlans({ includeFree: true });
+
+  const toEntry = (plan: AdminSyncedPlan, displayOrder: number): AdminSyncedCatalogEntry => {
+    const canonicalId = (plan.id === 'plan_free' ? 'free' : plan.id) as CanonicalPlanId;
+    const def = CANONICAL_PLAN_CATALOG[canonicalId] || CANONICAL_PLAN_CATALOG.mahi_starter;
+    const monthlyPaise = Math.round(plan.monthlyEquivalentInr * 100);
+    const annualPaise = Math.round(plan.priceInr * 100);
+    return {
+      planId: canonicalId,
+      displayName: plan.name,
+      category: plan.category,
+      monthlyPriceDisplay: formatPaiseToDisplay(monthlyPaise, 'INR'),
+      annualPriceDisplay: formatPaiseToDisplay(annualPaise, 'INR'),
+      monthlyPricePaise: monthlyPaise,
+      annualPricePaise: annualPaise,
+      currency: 'INR',
+      profileLimit: plan.limits.maxProfiles,
+      seatLimit: plan.limits.maxDevices,
+      cloudMinutesMonthly: def.cloudMinutesMonthly,
+      proxyDataGbMonthly: def.proxyDataGbMonthly,
+      features: plan.features,
+      capabilities: def.capabilities,
+      status: 'ACTIVE',
+      displayOrder,
+      isPopular: plan.isPopular,
+      catalogVersion: activeVersion,
+      landingSlug: plan.landingSlug,
+      name: plan.name,
+      tier: plan.tier,
+      billingCycle: plan.billingCycle,
+      termLabel: plan.termLabel,
+      billingLabelInr: plan.billingLabelInr,
+      billingLabelUsd: plan.billingLabelUsd,
+      defaultDurationType: plan.defaultDurationType,
+      durationDays: plan.durationDays,
+      priceInr: plan.priceInr,
+      priceUsd: plan.priceUsd,
+      monthlyEquivalentInr: plan.monthlyEquivalentInr,
+      monthlyEquivalentUsd: plan.monthlyEquivalentUsd,
+      concurrentLimit: plan.limits.maxConcurrentRunning,
+      proxySlotLimit: plan.limits.maxProxies ?? -1,
+      cloudBackupLimit: plan.limits.maxCloudBackupProfiles ?? 0,
+      savingsLabel: plan.savingsLabel,
+      badge: plan.badge,
+      isFree: plan.isFree,
+      limits: plan.limits,
+    };
+  };
+
+  const entries = allSynced.map((plan, idx) => toEntry(plan, idx));
+  const free = entries.find((e) => e.isFree) || toEntry(allSynced[0], 0);
+  const paidPlans = entries.filter((e) => !e.isFree);
+
+  return {
+    catalogVersion: activeVersion,
+    annualDiscountPercent: activeAnnualDiscount,
+    currency: 'INR',
+    syncedSource: 'landing/components/pricing/pricing-data.ts',
+    plans: paidPlans,
+    paidPlans,
+    allPlans: entries,
+    personal: paidPlans.filter((e) => e.category === 'PERSONAL'),
+    business: paidPlans.filter((e) => e.category === 'BUSINESS'),
+    free,
+  };
+}
+
 // ─── Admin Pricing Workflow ────────────────────────────────────────────────────
 
 /**
@@ -415,7 +527,12 @@ export function previewPricingChanges(version: number): AdminPricingPreview {
     if (oldMonthly !== newPrice.monthlyPricePaise || oldAnnual !== newPrice.annualPricePaise) {
       const monthlyChanged = oldMonthly !== newPrice.monthlyPricePaise;
       const annualChanged = oldAnnual !== newPrice.annualPricePaise;
-      const pctChange = oldMonthly > 0 ? Math.round(((newPrice.monthlyPricePaise - oldMonthly) / oldMonthly) * 100) : 0;
+      const pctChange =
+        annualChanged && !monthlyChanged && oldAnnual > 0
+          ? Math.round(((newPrice.annualPricePaise - oldAnnual) / oldAnnual) * 100)
+          : oldMonthly > 0
+            ? Math.round(((newPrice.monthlyPricePaise - oldMonthly) / oldMonthly) * 100)
+            : 0;
       changes.push({
         planId: newPrice.planId,
         displayName: plan.displayName,

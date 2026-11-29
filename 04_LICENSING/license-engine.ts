@@ -120,6 +120,8 @@ export function calculateExpiryDate(durationType: LicenseDurationType, startsAtI
       return new Date(start + 30 * 24 * 60 * 60 * 1000).toISOString();
     case '90_DAYS':
       return new Date(start + 90 * 24 * 60 * 60 * 1000).toISOString();
+    case '180_DAYS':
+      return new Date(start + 180 * 24 * 60 * 60 * 1000).toISOString();
     case '1_YEAR':
       return new Date(start + 365 * 24 * 60 * 60 * 1000).toISOString();
     case 'LIFETIME':

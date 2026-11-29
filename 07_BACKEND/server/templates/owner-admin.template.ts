@@ -38,38 +38,7 @@ export function getOwnerAdminTemplateHtml(): string {
     </div>
   </header>
 
-  <!-- Step 1: TOTP Login Screen (Bypassed for Testing) -->
-  <div id="totp-auth-panel" class="hidden flex-1 items-center justify-center p-6">
-    <div class="w-full max-w-md bg-slate-900/90 border border-slate-800 rounded-3xl p-8 shadow-2xl space-y-6">
-      <div class="text-center space-y-2">
-        <div class="w-16 h-16 mx-auto rounded-2xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-3xl">
-          👑
-        </div>
-        <h2 class="text-xl font-bold text-white tracking-tight">MAHI OWNER ZONE</h2>
-        <p class="text-xs text-slate-400">Enter the 6-digit verification code from your Google Authenticator app</p>
-      </div>
-
-      <div class="space-y-4">
-        <div>
-          <label for="totp-input" class="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2 text-center">Security Verification Code</label>
-          <input type="text" id="totp-input" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="••••••"
-            class="w-full text-center font-mono text-3xl tracking-[0.5em] py-3 bg-slate-950 border border-slate-700 focus:border-purple-500 rounded-2xl text-white outline-none transition shadow-inner">
-        </div>
-
-        <div id="auth-error-msg" class="hidden p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold text-center"></div>
-
-        <button type="button" id="verify-btn" class="w-full py-3 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-2xl text-sm font-bold shadow-lg shadow-purple-500/20 transition active:scale-95">
-          Verify Security Code
-        </button>
-
-        <div class="text-center">
-          <a href="/admin" class="text-xs text-slate-400 hover:text-slate-200 transition">← Return to General Admin</a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Step 2: Owner Console Grid (Directly Visible) -->
+  <!-- Step 2: Owner Console Grid with Integrated Step-Up Session Gate -->
   <main id="owner-console-panel" class="flex-1 overflow-y-auto p-6 max-w-7xl w-full mx-auto space-y-6 custom-scroll">
     <div class="flex items-center justify-between pb-4 border-b border-slate-800">
       <div>
@@ -79,11 +48,104 @@ export function getOwnerAdminTemplateHtml(): string {
         </h2>
         <p class="text-xs text-slate-400">Direct manual entitlements, plan management, and account enforcement</p>
       </div>
-      <div class="flex items-center space-x-2 text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-xl">
-        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-        <span>Owner Console Active</span>
+      <div id="owner-session-badge" class="flex items-center space-x-2 text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-500/20 px-3 py-1.5 rounded-xl">
+        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span>Checking Owner Session...</span>
       </div>
     </div>
+
+    <!-- Owner Step-Up Session & TOTP Verification Card (Always Accessible) -->
+    <section id="owner-session-card" class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="space-y-1">
+          <h3 class="text-sm font-bold text-white flex items-center space-x-2">
+            <span>🔐</span>
+            <span>Owner Step-Up Session (RFC 6238 TOTP)</span>
+          </h3>
+          <p id="owner-session-desc" class="text-xs text-slate-400">
+            Verify your 6-digit Authenticator code once to unlock Grant, Revoke, Plan, and Enforcement operations for 30 minutes.
+          </p>
+        </div>
+        <button type="button" id="refresh-owner-session-btn" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition self-start">
+          ↻ Refresh Status
+        </button>
+      </div>
+
+      <!-- State A: TOTP Configured & Session Locked -->
+      <div id="owner-totp-verify-box" class="hidden pt-3 border-t border-slate-800 space-y-3">
+        <div class="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+          <div class="flex-1">
+            <label for="totp-input" class="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+              6-Digit Authenticator Code
+            </label>
+            <input type="text" id="totp-input" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="123456"
+              class="w-full md:w-64 text-center font-mono text-xl tracking-[0.4em] py-2 px-4 bg-slate-950 border border-slate-700 focus:border-purple-500 rounded-xl text-white outline-none transition">
+          </div>
+          <button type="button" id="verify-btn" class="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white rounded-xl text-xs font-bold shadow-lg shadow-purple-500/20 transition self-end">
+            Verify & Unlock Session (30m)
+          </button>
+        </div>
+        <div id="auth-error-msg" class="hidden p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold"></div>
+      </div>
+
+      <!-- State B: Owner TOTP Secret Not Yet Configured -->
+      <div id="owner-totp-setup-box" class="hidden pt-3 border-t border-slate-800 space-y-3">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl">
+          <div class="text-xs text-amber-200">
+            <strong>TOTP Setup Needed:</strong> No <code>MAHI_OWNER_TOTP_SECRET</code> is configured on this server yet. Generate a Base32 setup key and confirm it with your Authenticator app.
+          </div>
+          <button type="button" id="begin-totp-setup-btn" class="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition whitespace-nowrap">
+            Generate Setup Key
+          </button>
+        </div>
+
+        <div id="totp-setup-details" class="hidden space-y-3 bg-slate-950 border border-slate-800 rounded-xl p-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label for="totp-setup-secret" class="block text-[11px] font-semibold text-slate-400 mb-1">1. Manual Setup Key (Base32 · SHA1 · 30s)</label>
+              <div class="flex items-center space-x-2">
+                <input type="text" id="totp-setup-secret" readonly class="flex-1 font-mono text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-emerald-300 select-all outline-none">
+                <button type="button" id="copy-setup-secret-btn" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold">Copy</button>
+              </div>
+            </div>
+            <div>
+              <label for="totp-setup-uri" class="block text-[11px] font-semibold text-slate-400 mb-1">2. otpauth:// URI (Authenticator Apps)</label>
+              <div class="flex items-center space-x-2">
+                <input type="text" id="totp-setup-uri" readonly class="flex-1 font-mono text-xs bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-300 select-all outline-none">
+                <button type="button" id="copy-setup-uri-btn" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-bold">Copy</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col md:flex-row items-stretch md:items-end gap-3">
+            <div class="flex-1">
+              <label for="totp-setup-confirm-code" class="block text-[11px] font-semibold text-slate-400 mb-1">3. Enter 6-Digit Code from Authenticator to Activate</label>
+              <input type="text" id="totp-setup-confirm-code" maxlength="6" inputmode="numeric" placeholder="123456"
+                class="w-full md:w-56 text-center font-mono text-lg tracking-[0.4em] py-2 px-3 bg-slate-900 border border-slate-700 focus:border-emerald-500 rounded-xl text-white outline-none">
+            </div>
+            <button type="button" id="confirm-totp-setup-btn" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition">
+              Confirm & Activate TOTP
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-400">
+            Save <code id="totp-setup-env" class="text-emerald-300 font-mono"></code> in server <code>.env</code> so this Authenticator key persists across container restarts.
+          </p>
+        </div>
+
+        <div id="totp-setup-msg" class="hidden p-3 rounded-xl text-xs font-semibold"></div>
+      </div>
+
+      <!-- State C: Session Unlocked & Active -->
+      <div id="owner-totp-active-box" class="hidden pt-3 border-t border-slate-800 flex items-center justify-between gap-3">
+        <div class="text-xs text-emerald-300 font-semibold flex items-center space-x-2">
+          <span>✓</span>
+          <span>Owner session active (30-minute RFC 6238 cookie). All privileged operations below are ready.</span>
+        </div>
+        <button type="button" id="lock-session-btn" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition">
+          Lock Session
+        </button>
+      </div>
+    </section>
 
     <!-- 4 Action Cards Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -121,9 +183,10 @@ export function getOwnerAdminTemplateHtml(): string {
           <div>
             <label for="grant-duration" class="block text-[11px] font-semibold text-slate-400 mb-1">Duration</label>
             <select id="grant-duration" class="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none">
-              <option value="30_DAYS">30 Days</option>
-              <option value="90_DAYS">90 Days</option>
-              <option value="1_YEAR">1 Year (365 Days)</option>
+              <option value="30_DAYS">1 Month (30 Days — Starter)</option>
+              <option value="180_DAYS" selected>6 Months (180 Days — Growth)</option>
+              <option value="1_YEAR">1 Year (365 Days — Ultimate)</option>
+              <option value="90_DAYS">90 Days (Quarterly)</option>
               <option value="LIFETIME">Lifetime Access</option>
               <option value="CUSTOM">Custom Date</option>
             </select>

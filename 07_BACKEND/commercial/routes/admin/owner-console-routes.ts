@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
+import type http from 'node:http';
 import type { PrismaClient } from '@prisma/client';
 import { sendJSON, parseBody } from '../router-shared.js';
 import { validateStrictBody } from '../../../utils/app-error.js';
 import {
   OwnerVerifySchema,
+  OwnerSetupSchema,
   OwnerGrantSchema,
   OwnerPlanMutationSchema,
   OwnerUserMutationSchema,
@@ -14,8 +16,12 @@ import type { LicenseDurationType } from '../../../../10_CONFIG/shared/types/lic
 import {
   isOwnerConfigured,
   verifyOwnerTotp,
+  beginOwnerTotpSetup,
+  confirmOwnerTotpSetup,
   createOwnerSessionAsync,
+  isOwnerSessionAsync,
   revokeOwnerSessionAsync,
+  OWNER_SESSION_TTL_MS,
   checkOwnerVerifyRateLimitAsync,
   recordFailedOwnerVerifyAttemptAsync,
   recordSuccessfulOwnerVerifyAttemptAsync,
@@ -112,10 +118,71 @@ async function deactivateUserDevicesPg(prisma: Partial<PrismaClient>, userId: st
   }
 }
 
+function buildOwnerSessionCookieHeader(req: http.IncomingMessage, sessionToken: string, maxAgeSeconds: number): string {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  const host = String(req.headers.host || '').toLowerCase();
+  const isEncryptedSocket = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+  const isLoopbackHttp =
+    !isEncryptedSocket &&
+    !proto.includes('https') &&
+    (host.startsWith('127.0.0.1') || host.startsWith('localhost'));
+  const securePart = !isLoopbackHttp ? '; Secure' : '';
+  return `owner_session=${sessionToken}; HttpOnly; SameSite=Strict${securePart}; Path=/; Max-Age=${maxAgeSeconds}`;
+}
+
 /** Handles TOTP-gated Owner console routes including kill switch, grants, plans, and bans. */
 export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<boolean> {
   const { req, res, pathname, method } = ctx;
   if (!pathname.startsWith('/api/v1/admin/owner/')) return false;
+
+  if (pathname === '/api/v1/admin/owner/session' && method === 'GET') {
+    const adminGate = await requireAdminAccess(req, res, undefined, { hideUnauthenticated: true });
+    if (!adminGate.ok) return true;
+    const configured = isOwnerConfigured();
+    const cookieToken = getOwnerSessionCookie(req);
+    const authenticated = configured && cookieToken ? await isOwnerSessionAsync(cookieToken) : false;
+    sendJSON(res, 200, {
+      success: true,
+      configured,
+      authenticated,
+      ttlSeconds: Math.floor(OWNER_SESSION_TTL_MS / 1000),
+    });
+    return true;
+  }
+
+  if (pathname === '/api/v1/admin/owner/setup' && method === 'POST') {
+    const rawBody = await parseBody(req);
+    const adminGate = await requireAdminAccess(req, res, rawBody, { hideUnauthenticated: true });
+    if (!adminGate.ok) return true;
+    const parsed = validateStrictBody(OwnerSetupSchema, rawBody, res);
+    if (!parsed.ok) return true;
+    if (isOwnerConfigured()) {
+      sendJSON(res, 409, { success: false, error: 'Owner TOTP is already configured on this server.' });
+      return true;
+    }
+    const body = parsed.data;
+    const rawCode = body?.code !== undefined && body?.code !== null ? String(body.code).trim() : '';
+    if (body?.step === 'confirm' || rawCode) {
+      const confirmed = confirmOwnerTotpSetup(rawCode);
+      if (!confirmed.ok) {
+        sendJSON(res, 400, { success: false, error: confirmed.error });
+        return true;
+      }
+      const sessionToken = await createOwnerSessionAsync();
+      res.setHeader('Set-Cookie', buildOwnerSessionCookieHeader(req, sessionToken, 1800));
+      sendJSON(res, 200, {
+        success: true,
+        configured: true,
+        authenticated: true,
+        envLine: confirmed.envLine,
+      });
+      return true;
+    }
+
+    const setup = beginOwnerTotpSetup();
+    sendJSON(res, 200, { success: true, configured: false, ...setup });
+    return true;
+  }
 
   if (
     (pathname === '/api/v1/admin/owner/verify' || pathname === '/api/v1/admin/owner/verify-totp') &&
@@ -145,7 +212,7 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
 
     await recordSuccessfulOwnerVerifyAttemptAsync(clientIp);
     const sessionToken = await createOwnerSessionAsync();
-    res.setHeader('Set-Cookie', `owner_session=${sessionToken}; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=1800`);
+    res.setHeader('Set-Cookie', buildOwnerSessionCookieHeader(req, sessionToken, 1800));
     sendJSON(res, 200, { success: true });
     return true;
   }
@@ -157,7 +224,7 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
     if (cookieToken) {
       await revokeOwnerSessionAsync(cookieToken);
     }
-    res.setHeader('Set-Cookie', 'owner_session=; HttpOnly; SameSite=Strict; Secure; Path=/; Max-Age=0');
+    res.setHeader('Set-Cookie', buildOwnerSessionCookieHeader(req, '', 0));
     res.writeHead(204);
     res.end();
     return true;
@@ -230,6 +297,14 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
     const now = new Date().toISOString();
     const expiresAt = calculateExpiryDate(durationType, now, body?.customExpiresAt);
     const maxDevices = targetPlan.limits?.maxDevices && targetPlan.limits.maxDevices > 0 ? targetPlan.limits.maxDevices : 1;
+    const grantBillingCycle =
+      durationType === '1_YEAR'
+        ? 'ANNUAL'
+        : durationType === '180_DAYS'
+          ? 'SEMI_ANNUAL'
+          : durationType === '90_DAYS'
+            ? 'QUARTERLY'
+            : 'MONTHLY';
     const customerName = (targetUser.name || targetUser.email || userId).trim();
     const notes = `Admin-granted | Plan: ${targetPlan.id}${body?.reason ? ` | Reason: ${body.reason}` : ''}`;
 
@@ -287,7 +362,7 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
               plan_id: targetPlan.id,
               license_id: licenseId,
               status: 'ACTIVE',
-              billing_cycle: durationType === '1_YEAR' ? 'ANNUAL' : 'MONTHLY',
+              billing_cycle: grantBillingCycle,
               starts_at: now,
               expires_at: expiresAt,
               payment_provider: 'OWNER_GRANT',
@@ -345,7 +420,7 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
             userId,
             targetPlan.id,
             licenseId,
-            durationType === '1_YEAR' ? 'ANNUAL' : 'MONTHLY',
+            grantBillingCycle,
             now,
             expiresAt,
             now
@@ -368,7 +443,16 @@ export async function handleOwnerConsoleRoutes(ctx: AdminRouteContext): Promise<
       ip: clientIp,
     });
 
-    sendJSON(res, 200, { success: true, licenseId, keyMasked, rawKey, planSyncFailed });
+    sendJSON(res, 200, {
+      success: true,
+      licenseId,
+      keyMasked,
+      rawKey,
+      planId: targetPlan.id,
+      planName: targetPlan.name,
+      profileLimit: targetPlan.limits?.maxProfiles ?? 0,
+      planSyncFailed,
+    });
     return true;
   }
 

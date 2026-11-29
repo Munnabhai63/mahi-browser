@@ -116,13 +116,25 @@ export function totpVerify(
 // Config & Verification Helpers
 // ---------------------------------------------------------------------------
 
+function getConfiguredOwnerSecret(): string | undefined {
+  const primary = process.env.MAHI_OWNER_TOTP_SECRET;
+  if (primary && typeof primary === 'string' && primary.trim().length > 0) {
+    return primary.trim();
+  }
+  const alias = process.env.OWNER_TOTP_SECRET;
+  if (alias && typeof alias === 'string' && alias.trim().length > 0) {
+    return alias.trim();
+  }
+  return undefined;
+}
+
 /**
- * Returns true if MAHI_OWNER_TOTP_SECRET is configured and valid Base32.
+ * Returns true if MAHI_OWNER_TOTP_SECRET (or OWNER_TOTP_SECRET) is configured and valid Base32.
  * Fails closed if absent, empty, or un-decodable.
  */
 export function isOwnerConfigured(): boolean {
-  const secret = process.env.MAHI_OWNER_TOTP_SECRET;
-  if (!secret || typeof secret !== 'string' || secret.trim().length < 16) {
+  const secret = getConfiguredOwnerSecret();
+  if (!secret || secret.length < 16) {
     return false;
   }
   try {
@@ -138,13 +150,88 @@ export function isOwnerConfigured(): boolean {
  * Fails closed if owner console is not configured.
  */
 export function verifyOwnerTotp(code: string, nowMs = Date.now()): boolean {
-  const secret = process.env.MAHI_OWNER_TOTP_SECRET;
+  const secret = getConfiguredOwnerSecret();
   if (!isOwnerConfigured() || !secret) return false;
   try {
     const secretBuf = base32Decode(secret);
     return totpVerify(secretBuf, code, 1, nowMs);
   } catch {
     return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Initial Enrollment Setup Flow (Strictly Blocked Once Secret Is Configured)
+// ---------------------------------------------------------------------------
+
+interface PendingOwnerSetup {
+  secret: string;
+  exp: number;
+}
+
+let pendingOwnerSetup: PendingOwnerSetup | null = null;
+const OWNER_SETUP_TTL_MS = 10 * 60 * 1000;
+
+function base32Encode(buf: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (let i = 0; i < buf.length; i++) {
+    value = (value << 8) | buf[i];
+    bits += 8;
+    while (bits >= 5) {
+      out += RFC4648_BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += RFC4648_BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return out;
+}
+
+/** Generates a fresh temporary TOTP enrollment secret when Owner TOTP is not yet configured. */
+export function beginOwnerTotpSetup(nowMs = Date.now()): {
+  secret: string;
+  otpauthUri: string;
+  issuer: string;
+  account: string;
+} {
+  if (isOwnerConfigured()) {
+    throw new Error('Owner TOTP is already configured.');
+  }
+  const secret = base32Encode(crypto.randomBytes(20));
+  pendingOwnerSetup = { secret, exp: nowMs + OWNER_SETUP_TTL_MS };
+  const issuer = 'MAHI Browser';
+  const account = 'Owner Console';
+  const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`;
+  const otpauthUri = `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+  return { secret, otpauthUri, issuer, account };
+}
+
+/** Confirms initial TOTP setup with a live 6-digit code and activates it for the running gateway. */
+export function confirmOwnerTotpSetup(
+  code: string,
+  nowMs = Date.now()
+): { ok: true; envLine: string } | { ok: false; error: string } {
+  if (isOwnerConfigured()) {
+    return { ok: false, error: 'Owner TOTP is already configured.' };
+  }
+  if (!pendingOwnerSetup || pendingOwnerSetup.exp <= nowMs) {
+    pendingOwnerSetup = null;
+    return { ok: false, error: 'Setup secret expired. Generate a new Authenticator setup key.' };
+  }
+  try {
+    const secretBuf = base32Decode(pendingOwnerSetup.secret);
+    if (!totpVerify(secretBuf, code, 1, nowMs)) {
+      return { ok: false, error: 'Invalid 6-digit verification code for the generated secret.' };
+    }
+    const activatedSecret = pendingOwnerSetup.secret;
+    process.env.MAHI_OWNER_TOTP_SECRET = activatedSecret;
+    pendingOwnerSetup = null;
+    return { ok: true, envLine: `MAHI_OWNER_TOTP_SECRET=${activatedSecret}` };
+  } catch {
+    return { ok: false, error: 'Failed verifying TOTP setup secret.' };
   }
 }
 
@@ -199,6 +286,7 @@ export function revokeOwnerSession(token: string | undefined | null): void {
 
 export function clearAllOwnerSessions(): void {
   ownerSessionMap.clear();
+  pendingOwnerSetup = null;
   clearLocalDistributedStateNamespace('owner_sess');
 }
 

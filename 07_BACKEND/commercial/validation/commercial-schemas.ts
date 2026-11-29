@@ -407,6 +407,12 @@ export const OwnerVerifySchema = z.strictObject({
   adminSecret: optionalTrimmedString,
 });
 
+export const OwnerSetupSchema = z.strictObject({
+  step: z.enum(['begin', 'confirm']).optional(),
+  code: z.union([z.string().max(32), z.number()]).optional(),
+  adminSecret: optionalTrimmedString,
+});
+
 export const OwnerGrantSchema = z.strictObject({
   userId: optionalTrimmedString,
   planId: optionalTrimmedString,

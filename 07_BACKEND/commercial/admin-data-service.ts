@@ -21,7 +21,13 @@ import type {
 import { getAllCommercialDevices } from './commercial-device-service.js';
 import { getUserById } from './commercial-auth-service.js';
 import { stripCentralUserPrefix } from '../../05_AUTH/user-model-unifier.js';
-import { getCommercialPlans } from './commercial-plan-service.js';
+import {
+  DEFAULT_COMMERCIAL_PLANS,
+  LANDING_SYNCED_PLAN_IDS,
+  getAdminSyncedPlans,
+  getCommercialPlans,
+  type AdminSyncedPlan,
+} from './commercial-plan-service.js';
 import { getCommercialAuditLogs } from './commercial-audit-service.js';
 import { getSoftwareVersions } from './commercial-version-service.js';
 import { paymentService } from './payment-service.js';
@@ -1229,17 +1235,56 @@ export async function adminTermsCompliance(): Promise<AdminTermsComplianceRespon
 }
 
 /**
- * 13. Commercial Plans List (Forward Compatible)
+ * 13. Commercial Plans List (Landing Page Synced Authority for Admin Portal)
  */
-export async function adminListPlans(includeInactive = true): Promise<{
-  items: Array<AdminPlanItem | CommercialPlan>;
+export async function adminListPlans(
+  includeInactive = true,
+  options?: { syncedOnly?: boolean; paidOnly?: boolean }
+): Promise<{
+  items: Array<AdminSyncedPlan | AdminPlanItem | CommercialPlan>;
   total: number;
   source: string;
 }> {
+  const syncedOnly = options?.syncedOnly ?? true;
+  const includeFree = !(options?.paidOnly ?? false);
   const prisma = isPostgresConfigured() ? getPrismaClient() : null;
 
   if (prisma) {
     try {
+      const now = new Date().toISOString();
+      const syncedSet = new Set<string>(LANDING_SYNCED_PLAN_IDS);
+      for (const p of DEFAULT_COMMERCIAL_PLANS) {
+        if (!syncedSet.has(p.id)) continue;
+        await prisma.commercial_plans.upsert({
+          where: { id: p.id },
+          update: {
+            name: p.name,
+            tier: p.tier,
+            price_monthly: p.priceMonthly,
+            price_annual: p.priceAnnual,
+            limits_json: JSON.stringify(p.limits),
+            is_active: p.isActive ? 1 : 0,
+            updated_at: now,
+          },
+          create: {
+            id: p.id,
+            name: p.name,
+            tier: p.tier,
+            price_monthly: p.priceMonthly,
+            price_annual: p.priceAnnual,
+            limits_json: JSON.stringify(p.limits),
+            is_active: p.isActive ? 1 : 0,
+            created_at: p.createdAt,
+            updated_at: now,
+          },
+        });
+      }
+
+      if (syncedOnly) {
+        const items = getAdminSyncedPlans({ includeFree });
+        return { items, total: items.length, source: 'postgres' };
+      }
+
       const rows = await prisma.commercial_plans.findMany({
         orderBy: { price_monthly: 'asc' },
       });
@@ -1277,6 +1322,11 @@ export async function adminListPlans(includeInactive = true): Promise<{
     } catch (err: unknown) {
       log.error('[AdminDataService] Postgres adminListPlans failed, falling back to SQLite:', errMsg(err));
     }
+  }
+
+  if (syncedOnly) {
+    const items = getAdminSyncedPlans({ includeFree });
+    return { items, total: items.length, source: 'sqlite' };
   }
 
   const items = getCommercialPlans(includeInactive);

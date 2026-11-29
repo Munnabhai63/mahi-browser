@@ -29,7 +29,7 @@ import {
   rollbackPricing,
   getAdminRevenueSummary,
   getProviderSyncStatus,
-  buildPlanCatalog,
+  buildAdminPlanCatalog,
 } from '../../pricing-admin-service.js';
 import { revokeLicense, extendLicense } from '../../../../04_LICENSING/license-engine.js';
 import { paymentService } from '../../payment-service.js';
@@ -45,7 +45,10 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
   if (pathname === '/api/v1/admin/plans' && method === 'GET') {
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
-    const { items: plans } = await adminListPlans(true);
+    const paidOnlyParam = (parsedUrl.searchParams.get('paidOnly') || '').toLowerCase();
+    const includeFreeParam = (parsedUrl.searchParams.get('includeFree') || '').toLowerCase();
+    const paidOnly = paidOnlyParam === 'true' || paidOnlyParam === '1' || includeFreeParam === 'false';
+    const { items: plans } = await adminListPlans(true, { syncedOnly: true, paidOnly });
     sendJSON(res, 200, { success: true, data: plans });
     return true;
   }
@@ -78,7 +81,7 @@ export async function handleAdminPaymentRoutes(ctx: AdminRouteContext): Promise<
     const adminGate = await requireAdminAccess(req, res);
     if (!adminGate.ok) return true;
     try {
-      const catalog = buildPlanCatalog();
+      const catalog = buildAdminPlanCatalog();
       sendJSON(res, 200, { success: true, data: catalog });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 500 });
