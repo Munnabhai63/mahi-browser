@@ -20,6 +20,7 @@ services:
       - PORT=8989
       - HOST=0.0.0.0
       - MAHI_USER_DATA_DIR=/var/lib/mahibrowser
+      - TRUST_PROXY=${TRUST_PROXY:-1}
     volumes:
       - mahibrowser_data:/var/lib/mahibrowser
       - /var/www/mahibrowser/releases:/app/releases:ro

@@ -83,62 +83,158 @@ function parseValidHeaderIp(headerVal: string | string[] | undefined): string[] 
     .filter((candidate) => candidate.length > 0 && net.isIP(candidate) !== 0);
 }
 
+function resolveFromTrustedIpSet(
+  req: http.IncomingMessage,
+  socketIp: string,
+  entries: string[]
+): string {
+  const trustedSet = new Set(
+    entries
+      .map((entry) => {
+        const clean = entry.trim().toLowerCase();
+        return clean === 'loopback' ? 'loopback' : normalizeIp(clean);
+      })
+      .filter(Boolean)
+  );
+  const peerIsTrusted =
+    trustedSet.has(socketIp) || (trustedSet.has('loopback') && isLoopbackIp(socketIp));
+  if (!peerIsTrusted) {
+    return socketIp;
+  }
+  const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
+  for (let i = forwardedChain.length - 1; i >= 0; i--) {
+    const candidate = forwardedChain[i];
+    const isTrustedHop =
+      trustedSet.has(candidate) || (trustedSet.has('loopback') && isLoopbackIp(candidate));
+    if (!isTrustedHop) {
+      return candidate;
+    }
+  }
+  const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
+  if (realIps.length > 0) {
+    return realIps[0];
+  }
+  return forwardedChain[0] || socketIp;
+}
+
+function resolveFromLoopbackProxy(req: http.IncomingMessage, socketIp: string): string {
+  if (!isLoopbackIp(socketIp)) {
+    return socketIp;
+  }
+  const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
+  for (let i = forwardedChain.length - 1; i >= 0; i--) {
+    if (!isLoopbackIp(forwardedChain[i])) {
+      return forwardedChain[i];
+    }
+  }
+  const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
+  if (realIps.length > 0 && !isLoopbackIp(realIps[0])) {
+    return realIps[0];
+  }
+  return socketIp;
+}
+
+function resolveFromHopCount(
+  req: http.IncomingMessage,
+  socketIp: string,
+  hops: number
+): string {
+  if (hops <= 0) {
+    return socketIp;
+  }
+  const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
+  if (forwardedChain.length > 0) {
+    // Walk from the right according to configured proxy hop depth so client-prepended
+    // XFF entries cannot spoof rate limits.
+    const idx = Math.max(0, forwardedChain.length - hops);
+    return forwardedChain[idx];
+  }
+  const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
+  if (realIps.length > 0) {
+    return realIps[0];
+  }
+  return socketIp;
+}
+
+export type TrustProxyFunction = (address: string, hop: number) => boolean;
+export type FastifyTrustProxyValue = boolean | string | string[] | TrustProxyFunction;
+export type ClientIpTrustProxyOption = FastifyTrustProxyValue | number;
+
+function resolveFromTrustFunction(
+  req: http.IncomingMessage,
+  socketIp: string,
+  fn: TrustProxyFunction
+): string {
+  if (!fn(socketIp, 0)) {
+    return socketIp;
+  }
+  const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
+  if (forwardedChain.length > 0) {
+    let hop = 1;
+    for (let i = forwardedChain.length - 1; i >= 0; i--) {
+      const candidate = forwardedChain[i];
+      if (!fn(candidate, hop)) {
+        return candidate;
+      }
+      hop += 1;
+    }
+    return forwardedChain[0];
+  }
+  const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
+  if (realIps.length > 0) {
+    return realIps[0];
+  }
+  return socketIp;
+}
+
 /**
  * Resolves the client IP safely.
  * Never trusts x-forwarded-for / x-real-ip unless TRUST_PROXY or TRUSTED_PROXY_IPS
- * explicitly marks the direct socket peer as a trusted reverse proxy.
+ * (or an explicit `trustProxyOverride`) marks the direct socket peer or hop depth as trusted.
  */
-export function resolveTrustedClientIp(req: http.IncomingMessage): string {
+export function resolveTrustedClientIp(
+  req: http.IncomingMessage,
+  trustProxyOverride?: ClientIpTrustProxyOption
+): string {
   const socketIp = normalizeIp(req.socket?.remoteAddress) || '127.0.0.1';
-  const trustedIpsEnv = (process.env.TRUSTED_PROXY_IPS || '').trim();
-  const trustProxyEnv = (process.env.TRUST_PROXY || '').trim().toLowerCase();
 
-  if (trustedIpsEnv) {
-    const trustedSet = new Set(
-      trustedIpsEnv
-        .split(',')
-        .map((entry) => {
-          const clean = entry.trim().toLowerCase();
-          return clean === 'loopback' ? 'loopback' : normalizeIp(clean);
-        })
-        .filter(Boolean)
-    );
-    const peerIsTrusted =
-      trustedSet.has(socketIp) || (trustedSet.has('loopback') && isLoopbackIp(socketIp));
-    if (!peerIsTrusted) {
+  if (trustProxyOverride !== undefined) {
+    if (trustProxyOverride === false || trustProxyOverride === 0) {
       return socketIp;
     }
-    const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
-    for (let i = forwardedChain.length - 1; i >= 0; i--) {
-      const candidate = forwardedChain[i];
-      const isTrustedHop =
-        trustedSet.has(candidate) || (trustedSet.has('loopback') && isLoopbackIp(candidate));
-      if (!isTrustedHop) {
-        return candidate;
-      }
+    if (trustProxyOverride === true) {
+      return resolveFromHopCount(req, socketIp, 1);
     }
-    const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
-    if (realIps.length > 0) {
-      return realIps[0];
+    if (typeof trustProxyOverride === 'number') {
+      return resolveFromHopCount(req, socketIp, trustProxyOverride);
     }
-    return forwardedChain[0] || socketIp;
+    if (typeof trustProxyOverride === 'function') {
+      return resolveFromTrustFunction(req, socketIp, trustProxyOverride);
+    }
+    if (Array.isArray(trustProxyOverride)) {
+      return resolveFromTrustedIpSet(req, socketIp, trustProxyOverride);
+    }
+    const cleanOverride = trustProxyOverride.trim().toLowerCase();
+    if (cleanOverride === 'loopback') {
+      return resolveFromLoopbackProxy(req, socketIp);
+    }
+    if (cleanOverride === 'true' || cleanOverride === '1') {
+      return resolveFromHopCount(req, socketIp, 1);
+    }
+    if (/^\d+$/.test(cleanOverride)) {
+      return resolveFromHopCount(req, socketIp, parseInt(cleanOverride, 10));
+    }
+    return resolveFromTrustedIpSet(req, socketIp, cleanOverride.split(','));
   }
 
+  const trustedIpsEnv = (process.env.TRUSTED_PROXY_IPS || '').trim();
+  if (trustedIpsEnv) {
+    return resolveFromTrustedIpSet(req, socketIp, trustedIpsEnv.split(','));
+  }
+
+  const trustProxyEnv = (process.env.TRUST_PROXY || '').trim().toLowerCase();
   if (trustProxyEnv === 'loopback') {
-    if (!isLoopbackIp(socketIp)) {
-      return socketIp;
-    }
-    const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
-    for (let i = forwardedChain.length - 1; i >= 0; i--) {
-      if (!isLoopbackIp(forwardedChain[i])) {
-        return forwardedChain[i];
-      }
-    }
-    const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
-    if (realIps.length > 0 && !isLoopbackIp(realIps[0])) {
-      return realIps[0];
-    }
-    return socketIp;
+    return resolveFromLoopbackProxy(req, socketIp);
   }
 
   const parsedHops =
@@ -148,21 +244,65 @@ export function resolveTrustedClientIp(req: http.IncomingMessage): string {
       ? parseInt(trustProxyEnv, 10)
       : 0;
 
-  if (parsedHops > 0) {
-    const forwardedChain = parseValidHeaderIp(req.headers?.['x-forwarded-for']);
-    if (forwardedChain.length > 0) {
-      // Walk from the right according to configured proxy hop depth so client-prepended
-      // XFF entries cannot spoof rate limits.
-      const idx = Math.max(0, forwardedChain.length - parsedHops);
-      return forwardedChain[idx];
+  return resolveFromHopCount(req, socketIp, parsedHops);
+}
+
+function makeHopTrustProxyFn(hops: number): FastifyTrustProxyValue {
+  return hops > 0 ? (_address: string, hop: number) => hop < hops : false;
+}
+
+/**
+ * Resolves Fastify v5 `trustProxy` configuration from `TRUSTED_PROXY_IPS`, `TRUST_PROXY`,
+ * or an explicit option override so `request.ip` and `resolveTrustedClientIp` match identically.
+ */
+export function resolveFastifyTrustProxy(
+  env: NodeJS.ProcessEnv = process.env,
+  override?: ClientIpTrustProxyOption
+): FastifyTrustProxyValue {
+  if (override !== undefined) {
+    if (typeof override === 'number') {
+      return makeHopTrustProxyFn(override);
     }
-    const realIps = parseValidHeaderIp(req.headers?.['x-real-ip']);
-    if (realIps.length > 0) {
-      return realIps[0];
+    if (override === true) {
+      return makeHopTrustProxyFn(1);
+    }
+    return override;
+  }
+
+  const trustedIpsEnv = (env.TRUSTED_PROXY_IPS || '').trim();
+  if (trustedIpsEnv) {
+    const entries = trustedIpsEnv
+      .split(',')
+      .map((entry) => {
+        const clean = entry.trim().toLowerCase();
+        if (!clean) return '';
+        return clean === 'loopback' ? 'loopback' : normalizeIp(clean);
+      })
+      .filter(Boolean);
+    if (entries.length > 0) {
+      return entries.length === 1 ? entries[0] : entries;
     }
   }
 
-  return socketIp;
+  const trustProxyEnv = (env.TRUST_PROXY || '').trim().toLowerCase();
+  if (!trustProxyEnv || trustProxyEnv === 'false' || trustProxyEnv === '0') {
+    return false;
+  }
+  if (trustProxyEnv === 'loopback') {
+    return 'loopback';
+  }
+  if (trustProxyEnv === 'true' || trustProxyEnv === '1') {
+    return makeHopTrustProxyFn(1);
+  }
+  if (/^\d+$/.test(trustProxyEnv)) {
+    return makeHopTrustProxyFn(parseInt(trustProxyEnv, 10));
+  }
+
+  const customEntries = trustProxyEnv
+    .split(',')
+    .map((entry) => normalizeIp(entry.trim()) || entry.trim())
+    .filter(Boolean);
+  return customEntries.length > 0 ? (customEntries.length === 1 ? customEntries[0] : customEntries) : false;
 }
 
 type BufferedIncomingMessage = http.IncomingMessage & {

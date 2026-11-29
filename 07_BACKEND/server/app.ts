@@ -9,7 +9,8 @@
 import http from 'node:http';
 import path from 'node:path';
 import { URL } from 'node:url';
-import { parseBoundedJson, getErrorStatusCode } from '../utils/http-security.js';
+import { parseBoundedJson, getErrorStatusCode, resolveTrustedClientIp } from '../utils/http-security.js';
+import { applyNodeGatewayRateLimitAsync } from './rate-limit-policy.js';
 import { sendSafeError } from '../utils/app-error.js';
 import { buildHtmlSecurityHeaders } from '../utils/security-headers.js';
 import { getProfiles, getProfileById, createProfile, updateProfile, deleteProfile, cloneProfile } from '../../02_BROWSER/services/profile-service.js';
@@ -485,7 +486,7 @@ export async function handleCentralV2Routes(
 ): Promise<boolean> {
   // Super Admin dynamic secret verification endpoint
   if (pathname === '/api/v2/super-admin/auth/verify' && method === 'POST') {
-    const clientIp = req.socket?.remoteAddress || '127.0.0.1';
+    const clientIp = resolveTrustedClientIp(req);
     if (!checkSuperAdminRateLimit(clientIp)) {
       sendJSON(res, 429, { success: false, error: 'Too many failed authentication attempts. Please try again later.' });
       return true;
@@ -841,6 +842,10 @@ export async function handleCentralApiRequest(req: http.IncomingMessage, res: ht
   const pathname = parsedUrl.pathname;
   const cleanPath = resolveCleanPath(pathname);
   const method = req.method?.toUpperCase() || 'GET';
+
+  if (await applyNodeGatewayRateLimitAsync(req, res, pathname, method)) {
+    return;
+  }
 
   try {
     if (await handleCommercialApiRoutes(req, res, pathname, method, parsedUrl)) {

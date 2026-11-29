@@ -11,7 +11,16 @@ import { isPostgresConfigured, checkPostgresHealth, disconnectPrisma } from '../
 import { isRedisConfigured, checkRedisHealth, disconnectRedis } from '../../08_SECURITY/redis-lock-service.js';
 import { getStorageProvider } from '../../08_SECURITY/storage-provider.js';
 import { applyFastifySecurityHeaders } from '../utils/security-headers.js';
-import { InvalidJsonError, isTrustedOrigin } from '../utils/http-security.js';
+import {
+  InvalidJsonError,
+  isTrustedOrigin,
+  resolveFastifyTrustProxy,
+  type ClientIpTrustProxyOption,
+} from '../utils/http-security.js';
+import {
+  createFastifyRateLimitHook,
+  type GatewayRateLimitOptions,
+} from './rate-limit-policy.js';
 import { toSafeErrorResponse } from '../utils/app-error.js';
 import { createLogger } from '../utils/logger.js';
 
@@ -42,6 +51,8 @@ export interface FastifyGatewayOptions {
   host?: string;
   logger?: boolean;
   bodyLimit?: number;
+  trustProxy?: ClientIpTrustProxyOption;
+  rateLimit?: GatewayRateLimitOptions;
 }
 
 let activeGatewayInstance: FastifyInstance | null = null;
@@ -178,8 +189,10 @@ const portalAndDownloadPlugin: FastifyPluginAsync = async (app) => {
 export async function createFastifyCloudGateway(
   options: FastifyGatewayOptions = {}
 ): Promise<FastifyInstance> {
+  const trustProxy = resolveFastifyTrustProxy(process.env, options.trustProxy);
   const app = fastify({
     logger: options.logger ?? false,
+    trustProxy,
     bodyLimit: options.bodyLimit ?? 250 * 1024 * 1024, // 250 MB for R2 profile session blobs
     routerOptions: {
       ignoreTrailingSlash: true,
@@ -210,9 +223,20 @@ export async function createFastifyCloudGateway(
       'X-Mahi-Signature',
       'X-Request-Id',
     ],
-    exposedHeaders: ['Content-Range', 'X-Total-Count', 'Content-Disposition'],
+    exposedHeaders: [
+      'Content-Range',
+      'X-Total-Count',
+      'Content-Disposition',
+      'X-RateLimit-Limit',
+      'X-RateLimit-Remaining',
+      'X-RateLimit-Reset',
+      'Retry-After',
+    ],
     credentials: true,
   });
+
+  // 1b. Gateway Edge Rate Limiting (Redis atomic counters with PG/SQLite/memory fallback; health/webhooks exempt)
+  app.addHook('onRequest', createFastifyRateLimitHook({ ...options.rateLimit, trustProxy }));
 
   // 2. Centralized Security Headers Hook (CSP, COOP, Permissions-Policy, X-Gateway-Engine)
   app.addHook('onSend', async (request, reply) => {
