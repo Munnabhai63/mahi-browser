@@ -714,10 +714,16 @@ export const useAccountStore = create<AccountState>()(
 
         const isBusiness = (
           plan === 'business' ||
+          plan === 'plan_business' ||
           plan === 'enterprise' ||
+          plan === 'plan_enterprise' ||
+          plan === 'enterprise_custom' ||
+          plan === 'mahi_ultimate' ||
+          plan === 'ultimate' ||
           plan.startsWith('business_') ||
           plan.startsWith('team_') ||
           plan === 'team' ||
+          planLimits?.tier === 'BUSINESS' ||
           entitlements?.plan?.tier === 'BUSINESS' ||
           entitlements?.plan?.tier === 'ENTERPRISE'
         );
@@ -728,7 +734,15 @@ export const useAccountStore = create<AccountState>()(
         }
 
         // Features requiring PRO tier (included in both PRO and BUSINESS)
-        const isProOrBusiness = isBusiness || isPro || plan === 'pro' || plan === 'trial' || plan.startsWith('pro_') || plan.startsWith('professional_') || plan === 'starter';
+        const isProOrBusiness =
+          isBusiness ||
+          isPro ||
+          plan === 'pro' ||
+          plan === 'trial' ||
+          plan.startsWith('pro_') ||
+          plan.startsWith('professional_') ||
+          plan.startsWith('mahi_') ||
+          plan === 'starter';
         return isProOrBusiness;
       },
 

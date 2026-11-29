@@ -1643,10 +1643,12 @@ export function isBusinessPlan(plan?: string | null): boolean {
   const p = plan.toLowerCase().trim();
   return (
     p === 'business' ||
+    p === 'plan_business' ||
     p.startsWith('business_') ||
     p === 'team' ||
     p.startsWith('team_') ||
     p === 'enterprise' ||
+    p === 'plan_enterprise' ||
     p === 'enterprise_custom' ||
     p === 'ultimate' ||
     p === 'plan_1year' ||

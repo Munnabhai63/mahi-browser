@@ -11,7 +11,6 @@
  * is non-free, ignoring stale SQLite entitlements.planId.
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -24,62 +23,29 @@ import {
   setCustomDatabasePath,
 } from '../../06_DATABASE/connection.js';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
+import { setPrismaClientForTest } from '../../06_DATABASE/prisma-client.js';
 import { handleCommercialAPIRequest } from '../../07_BACKEND/commercial/commercial-api-router.js';
 import { getUserById, registerUser, signToken } from '../../07_BACKEND/commercial/commercial-auth-service.js';
-import { clearEncryptedSession, saveEncryptedSession } from '../../08_SECURITY/account-service.js';
+import { reconcileUserPlanOnLogin } from '../../07_BACKEND/commercial/commercial-reconcile-service.js';
+import { clearEncryptedSession } from '../../08_SECURITY/account-service.js';
 import { resetHwidCacheForTesting } from '../../08_SECURITY/license-service.js';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
-function makeRequest(
-  method: string,
-  url: string,
-  headers: Record<string, string> = {},
-  bodyObj?: Record<string, unknown>,
-) {
-  const rawBody = bodyObj ? Buffer.from(JSON.stringify(bodyObj)) : Buffer.alloc(0);
-  const req = new http.IncomingMessage(null as never);
-  Object.assign(req, {
-    method,
-    url,
-    headers: {
-      'content-type': 'application/json',
-      'content-length': String(rawBody.length),
-      ...headers,
-    },
-    socket: { remoteAddress: '127.0.0.1' },
-  });
-  let resBody = '';
-  let statusCode = 200;
-  const res = new http.ServerResponse(req);
-  Object.assign(res, {
-    writeHead: (code: number) => { statusCode = code; return res; },
-    setHeader: () => res,
-    end: (chunk?: string | Buffer) => {
-      if (chunk) resBody += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-      return res;
-    },
-  });
-  process.nextTick(() => {
-    if (rawBody.length > 0) req.emit('data', rawBody);
-    req.emit('end');
-  });
-  return {
-    req,
-    res,
-    result: () => ({ statusCode, json: resBody ? (JSON.parse(resBody) as Record<string, unknown>) : null }),
-  };
-}
-
-async function callStatusRoute(
+async function callGatewayRoute(
   port: number,
+  urlPath: string,
   token: string,
-  hwid = 'hw_regression_test',
 ): Promise<{ statusCode: number; body: Record<string, unknown> | null }> {
   return new Promise((resolve) => {
     const req2 = http.request(
-      { hostname: '127.0.0.1', port, path: `/v1/account/status?hwid=${hwid}`, method: 'GET',
-        headers: { authorization: `Bearer ${token}` } },
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: urlPath,
+        method: 'GET',
+        headers: { authorization: `Bearer ${token}` },
+      },
       (res) => {
         let data = '';
         res.on('data', (chunk: Buffer) => { data += chunk.toString(); });
@@ -92,6 +58,14 @@ async function callStatusRoute(
     req2.on('error', (err) => resolve({ statusCode: 0, body: { error: String(err) } }));
     req2.end();
   });
+}
+
+async function callStatusRoute(
+  port: number,
+  token: string,
+  hwid = 'hw_regression_test',
+): Promise<{ statusCode: number; body: Record<string, unknown> | null }> {
+  return callGatewayRoute(port, `/v1/account/status?hwid=${hwid}`, token);
 }
 
 // ─── test suite ─────────────────────────────────────────────────────────────
@@ -144,6 +118,7 @@ describe('PG-authoritative plan — stale SQLite plan_free regression', () => {
   });
 
   afterEach(() => {
+    setPrismaClientForTest(null);
     clearEncryptedSession();
     vi.restoreAllMocks();
   });
@@ -287,9 +262,6 @@ describe('PG-authoritative plan — stale SQLite plan_free regression', () => {
   // ── Scenario 5: evaluateUserEntitlements does NOT destructively downgrade SQLite
   //               when PG is configured (isPostgresConfigured = true) ──────────
   it('does not overwrite SQLite plan_id to plan_free when PG is configured and trial is expired', async () => {
-    const { isPostgresConfigured } = await import('../../06_DATABASE/central-repository.js');
-    // Only run this scenario when PG is NOT configured (test env), to test the guard separately
-    // We mock isPostgresConfigured to return true
     vi.spyOn(await import('../../06_DATABASE/central-repository.js'), 'isPostgresConfigured').mockReturnValue(true);
 
     const reg = registerUser({
@@ -313,7 +285,222 @@ describe('PG-authoritative plan — stale SQLite plan_free regression', () => {
     // SQLite plan_id should remain 'plan_trial' (not reset to plan_free) since PG is authoritative
     const afterUser = getUserById(userId);
     expect(afterUser?.planId).not.toBe('plan_free');
+  });
 
-    vi.restoreAllMocks();
+  // ── Scenario 6: munaffyt production scenario — stale expired SQLite trial + active PG mahi_ultimate ──
+  it('preserves PG mahi_ultimate plan, 1M quota, future expires_at, and Business capabilities even with an expired SQLite trial', async () => {
+    const reg = registerUser({
+      email: `munaffyt_prod_clone_${Date.now()}@example.com`,
+      password: 'StrongPassword123!',
+      name: 'Munaf Prod Clone',
+    });
+    expect(reg.success).toBe(true);
+    const userId = reg.user!.id;
+
+    // Seed stale SQLite state matching production VPS SQLite for munaffyt
+    const db = getDatabase();
+    const pastTrialExpiry = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString();
+    const futureSubExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    db.prepare("UPDATE auth_users SET plan_id = 'plan_free', profile_quota = 50, trial_used = 1, trial_expires_at = ? WHERE id = ?")
+      .run(pastTrialExpiry, userId);
+    db.prepare(`
+      INSERT INTO commercial_subscriptions (id, user_id, plan_id, status, billing_cycle, starts_at, expires_at, payment_provider, created_at)
+      VALUES (?, ?, 'professional_50', 'EXPIRED', 'TRIAL', ?, ?, 'GOOGLE_OAUTH_TRIAL', ?)
+    `).run(`sub_stale_trial_${Date.now()}`, userId, pastTrialExpiry, pastTrialExpiry, pastTrialExpiry);
+
+    // Mock PG configured + PG Prisma active subscription & lifetime license
+    const repoMod = await import('../../06_DATABASE/central-repository.js');
+    vi.spyOn(repoMod, 'isPostgresConfigured').mockReturnValue(true);
+    const prismaMod = await import('../../06_DATABASE/prisma-client.js');
+    vi.spyOn(prismaMod, 'isPostgresConfigured').mockReturnValue(true);
+
+    setPrismaClientForTest({
+      auth_users: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: userId,
+          email: reg.user!.email,
+          plan_id: 'mahi_ultimate',
+          profile_quota: 1000000,
+          trial_used: 1,
+          trial_expires_at: pastTrialExpiry,
+          status: 'ACTIVE',
+        }),
+      },
+      commercial_subscriptions: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'sub_pg_ultimate',
+            user_id: userId,
+            plan_id: 'mahi_ultimate',
+            status: 'ACTIVE',
+            billing_cycle: 'MONTHLY',
+            starts_at: new Date().toISOString(),
+            expires_at: futureSubExpiry,
+          },
+        ]),
+      },
+      licenses: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'lic_pg_lifetime',
+            account_id: userId,
+            status: 'ACTIVE',
+            duration_type: 'LIFETIME',
+            expires_at: null,
+            notes: 'Admin-granted | Plan: plan_enterprise',
+            created_at: pastTrialExpiry,
+          },
+        ]),
+      },
+    } as never);
+
+    const centralRepo = await import('../../05_AUTH/central/auth-sessions.js');
+    vi.spyOn(centralRepo, 'getCentralUserByIdAsync').mockResolvedValue({
+      id: userId,
+      email: reg.user!.email,
+      name: 'Munaf Prod Clone',
+      planId: 'mahi_ultimate',
+      profileQuota: 1000000,
+      status: 'ACTIVE',
+      emailVerified: true,
+      trialUsed: true,
+      trialExpiresAt: pastTrialExpiry,
+      createdAt: pastTrialExpiry,
+      updatedAt: new Date().toISOString(),
+    } as Awaited<ReturnType<typeof centralRepo.getCentralUserByIdAsync>>);
+
+    const token = signToken({ userId, email: reg.user!.email, role: 'USER', plan: 'mahi_ultimate' });
+
+    // 1) /v1/account/status must NOT return free OR stale expired 2026-11-23 expires_at!
+    const statusRes = await callStatusRoute(port, token);
+    expect(statusRes.statusCode).toBe(200);
+    expect(statusRes.body?.plan).toBe('mahi_ultimate');
+    expect(statusRes.body?.profile_limit).toBe(1000000);
+    expect(statusRes.body?.sync_allowed).toBe(true);
+    expect(statusRes.body?.expires_at).toBe(futureSubExpiry);
+    expect(new Date(String(statusRes.body?.expires_at)).getTime()).toBeGreaterThan(Date.now());
+
+    // 2) /api/v1/auth/me must return mahi_ultimate, 1M quota, and Business capabilities
+    const meRes = await callGatewayRoute(port, '/api/v1/auth/me', token);
+    expect(meRes.statusCode).toBe(200);
+    const meUser = meRes.body?.user as Record<string, unknown>;
+    const meEnt = meRes.body?.entitlements as { maxProfiles?: number; planId?: string; capabilities?: Record<string, boolean> };
+    expect(meUser?.planId).toBe('mahi_ultimate');
+    expect(meUser?.profileQuota).toBe(1000000);
+    expect(meEnt?.maxProfiles).toBe(1000000);
+    expect(meEnt?.capabilities?.['workspace.team']).toBe(true);
+    expect(meEnt?.capabilities?.['automation.rpa']).toBe(true);
+
+    // 3) reconcileUserPlanOnLogin must NOT downgrade PG mahi_ultimate on login
+    const rec = await reconcileUserPlanOnLogin(userId);
+    expect(rec.reconciled).toBe(false);
+    expect(rec.planId).toBe('mahi_ultimate');
+  });
+
+  // ── Scenario 7: Expired 7-day trial user with NO active PG sub/license ───
+  it('reverts an expired professional_50 trial user without PG subscriptions/licenses to free', async () => {
+    const reg = registerUser({
+      email: `expired_pg_trial_only_${Date.now()}@example.com`,
+      password: 'StrongPassword123!',
+      name: 'Expired Trial Only',
+    });
+    expect(reg.success).toBe(true);
+    const userId = reg.user!.id;
+
+    const repoMod = await import('../../06_DATABASE/central-repository.js');
+    vi.spyOn(repoMod, 'isPostgresConfigured').mockReturnValue(true);
+    const prismaMod = await import('../../06_DATABASE/prisma-client.js');
+    vi.spyOn(prismaMod, 'isPostgresConfigured').mockReturnValue(true);
+
+    setPrismaClientForTest({
+      commercial_subscriptions: { findMany: vi.fn().mockResolvedValue([]) },
+      licenses: { findMany: vi.fn().mockResolvedValue([]) },
+    } as never);
+
+    const pastTrialExpiry = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+    const centralRepo = await import('../../05_AUTH/central/auth-sessions.js');
+    vi.spyOn(centralRepo, 'getCentralUserByIdAsync').mockResolvedValue({
+      id: userId,
+      email: reg.user!.email,
+      name: 'Expired Trial Only',
+      planId: 'professional_50',
+      profileQuota: 50,
+      status: 'ACTIVE',
+      emailVerified: true,
+      trialUsed: true,
+      trialExpiresAt: pastTrialExpiry,
+      createdAt: pastTrialExpiry,
+      updatedAt: pastTrialExpiry,
+    } as Awaited<ReturnType<typeof centralRepo.getCentralUserByIdAsync>>);
+
+    const token = signToken({ userId, email: reg.user!.email, role: 'USER', plan: 'professional_50' });
+    const statusRes = await callStatusRoute(port, token);
+
+    expect(statusRes.statusCode).toBe(200);
+    expect(statusRes.body?.plan).toBe('free');
+    expect(statusRes.body?.profile_limit).toBe(15);
+    expect(statusRes.body?.sync_allowed).toBe(false);
+    expect(statusRes.body?.expires_at).toBeNull();
+  });
+
+  // ── Scenario 8: Legacy plan_enterprise via PG licenses even when auth_users is stale plan_free ──
+  it('resolves legacy plan_enterprise from PG licenses even when auth_users is stale plan_free and SQLite has expired trial', async () => {
+    const reg = registerUser({
+      email: `pg_lic_only_ent_${Date.now()}@example.com`,
+      password: 'StrongPassword123!',
+      name: 'License Only Enterprise',
+    });
+    expect(reg.success).toBe(true);
+    const userId = reg.user!.id;
+
+    const db = getDatabase();
+    const pastTrialExpiry = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+    db.prepare(`
+      INSERT INTO commercial_subscriptions (id, user_id, plan_id, status, billing_cycle, starts_at, expires_at, payment_provider, created_at)
+      VALUES (?, ?, 'professional_50', 'EXPIRED', 'TRIAL', ?, ?, 'GOOGLE_OAUTH_TRIAL', ?)
+    `).run(`sub_exp_lic_test_${Date.now()}`, userId, pastTrialExpiry, pastTrialExpiry, pastTrialExpiry);
+
+    const repoMod = await import('../../06_DATABASE/central-repository.js');
+    vi.spyOn(repoMod, 'isPostgresConfigured').mockReturnValue(true);
+    const prismaMod = await import('../../06_DATABASE/prisma-client.js');
+    vi.spyOn(prismaMod, 'isPostgresConfigured').mockReturnValue(true);
+
+    setPrismaClientForTest({
+      commercial_subscriptions: { findMany: vi.fn().mockResolvedValue([]) },
+      licenses: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'lic_ent_lifetime',
+            account_id: userId,
+            status: 'ACTIVE',
+            duration_type: 'LIFETIME',
+            expires_at: null,
+            notes: 'Admin-granted | Plan: plan_enterprise',
+            created_at: new Date().toISOString(),
+          },
+        ]),
+      },
+    } as never);
+
+    const centralRepo = await import('../../05_AUTH/central/auth-sessions.js');
+    vi.spyOn(centralRepo, 'getCentralUserByIdAsync').mockResolvedValue({
+      id: userId,
+      email: reg.user!.email,
+      name: 'License Only Enterprise',
+      planId: 'plan_free',
+      profileQuota: 15,
+      status: 'ACTIVE',
+      emailVerified: true,
+      createdAt: pastTrialExpiry,
+      updatedAt: new Date().toISOString(),
+    } as Awaited<ReturnType<typeof centralRepo.getCentralUserByIdAsync>>);
+
+    const token = signToken({ userId, email: reg.user!.email, role: 'USER', plan: 'plan_free' });
+    const statusRes = await callStatusRoute(port, token);
+
+    expect(statusRes.statusCode).toBe(200);
+    expect(statusRes.body?.plan).toBe('enterprise');
+    expect(statusRes.body?.sync_allowed).toBe(true);
+    expect(statusRes.body?.expires_at).toBeNull();
   });
 });

@@ -14,6 +14,7 @@ import { isPostgresConfigured, getCentralRepository } from '../../06_DATABASE/ce
 import { syncCommercialMirrorFromAuthSqlite } from '../../05_AUTH/user-model-unifier.js';
 import { CANONICAL_PLAN_CATALOG, legacyPlanIdToCanonical } from './canonical-plan-catalog.js';
 import { getCommercialPlanById } from './commercial-plan-service.js';
+import { fetchActivePgEntitlementAsync } from './pg-entitlement-resolver.js';
 import { createLogger } from '../utils/logger.js';
 const log = createLogger('commercial-reconcile-service');
 
@@ -119,7 +120,7 @@ export async function reconcileUserPlanOnLogin(
       }
     }
 
-    // Identify active subscription
+    // Identify active subscription (SQLite or PG)
     const activeSub = subs.find((s) => {
       if (s.status !== 'ACTIVE') return false;
       if (!s.expires_at) return true;
@@ -171,7 +172,9 @@ export async function reconcileUserPlanOnLogin(
       return { reconciled: true, planId: targetPlan };
     }
 
-    // No active subscription: check if user had a subscription that is now expired
+    const pgEntitlement = await fetchActivePgEntitlementAsync(userId);
+
+    // No active SQLite subscription: check if user had a subscription that is now expired
     const expiredSub = subs.find((s) => {
       if (s.status === 'EXPIRED') return true;
       if (s.status === 'ACTIVE' && s.expires_at && new Date(s.expires_at).getTime() <= Date.now()) {
@@ -180,20 +183,24 @@ export async function reconcileUserPlanOnLogin(
       return false;
     });
 
+    if (pgEntitlement.hasAuthoritativePaid && pgEntitlement.authoritativePlanId) {
+      return { reconciled: false, planId: pgEntitlement.authoritativePlanId };
+    }
+
     if (expiredSub && currentPlan !== 'plan_free') {
-      // Guard: when PG is configured and PG already has a non-free plan, that plan was set
-      // by the admin console / payment webhook independently of the SQLite subscription row.
-      // Trust PG — do NOT downgrade the user based on a stale/expired SQLite subscription.
-      if (isPostgresConfigured() && currentPlan !== 'free') {
-        log.warn('[Reconcile] SQLite subscription expired but PG plan is non-free; skipping downgrade', {
+      // Never let an expired SQLite trial (e.g. professional_50) downgrade a higher PG paid plan.
+      const expiredIsLowerTrial =
+        (expiredSub.plan_id === 'professional_50' || expiredSub.plan_id === 'trial_50') &&
+        getPlanRank(currentPlan) > getPlanRank(expiredSub.plan_id);
+      if (isPostgresConfigured() && expiredIsLowerTrial) {
+        log.warn('[Reconcile] SQLite subscription expired but PG has active higher paid plan; skipping downgrade', {
           userId,
           currentPlan,
           expiredSubId: expiredSub.id,
         });
-        // Mark the SQLite sub as expired but leave plan_id alone
         try {
           db.prepare("UPDATE commercial_subscriptions SET status = 'EXPIRED' WHERE id = ?").run(expiredSub.id);
-        } catch (_) { /* non-fatal */ }
+        } catch { /* non-fatal */ }
         return { reconciled: false, planId: currentPlan };
       }
 

@@ -65,16 +65,20 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
   const isBusiness = Boolean(
     planLimits?.tier === 'BUSINESS' ||
     currentPlan === 'business' ||
+    currentPlan === 'plan_business' ||
     currentPlan.startsWith('business_') ||
     currentPlan === 'team' ||
     currentPlan.startsWith('team_') ||
     currentPlan === 'enterprise' ||
+    currentPlan === 'plan_enterprise' ||
+    currentPlan === 'mahi_ultimate' ||
+    currentPlan === 'ultimate' ||
     currentUser?.planName?.toUpperCase() === 'BUSINESS'
   );
 
-  const isPaidOrTrial = isBusiness || isPro || currentPlan === 'pro' || currentPlan === 'plan_pro' || currentPlan.includes('pro') || currentPlan === 'trial' || currentPlan === 'starter' || currentPlan.startsWith('pro_') || currentPlan.startsWith('professional_');
+  const isPaidOrTrial = isBusiness || isPro || currentPlan === 'pro' || currentPlan === 'plan_pro' || currentPlan.includes('pro') || currentPlan === 'trial' || currentPlan === 'starter' || currentPlan.startsWith('pro_') || currentPlan.startsWith('professional_') || currentPlan.startsWith('mahi_');
   const planBadgeText = isBusiness
-    ? (currentPlan === 'enterprise' ? 'ENTERPRISE' : currentPlan.includes('team') ? 'TEAM' : 'BUSINESS')
+    ? ((currentPlan === 'enterprise' || currentPlan === 'plan_enterprise') ? 'ENTERPRISE' : currentPlan.includes('team') ? 'TEAM' : 'BUSINESS')
     : currentPlan === 'trial' ? 'TRIAL'
     : (currentPlan === 'pro' || currentPlan === 'plan_pro' || currentPlan.includes('pro') || currentPlan.startsWith('pro_') || currentPlan.startsWith('professional_')) ? 'PRO'
     : currentPlan === 'starter' ? 'STARTER'

@@ -19,6 +19,8 @@ export type AuthUserRowLike = AuthUserRecord & {
   normalizedEmail?: string;
   emailVerified?: boolean | number;
   emailVerifiedAt?: string | null;
+  trialExpiresAt?: string | null;
+  trialUsed?: boolean | number;
   googleSub?: string | null;
   avatarUrl?: string | null;
   authProvider?: string | null;
@@ -49,6 +51,8 @@ export function mapRowToAuthUser(row: AuthUserRowLike): AuthUser {
     emailVerifiedAt: row.email_verified_at || row.emailVerifiedAt || undefined,
     planId: row.plan_id || row.planId || 'plan_free',
     profileQuota: row.profile_quota ?? row.profileQuota ?? 10,
+    trialExpiresAt: row.trial_expires_at || row.trialExpiresAt || undefined,
+    trialUsed: row.trial_used === 1 || row.trial_used === true || Boolean(row.trialUsed),
     googleSub: row.google_sub || row.googleSub || undefined,
     avatarUrl: row.avatar_url || row.avatarUrl || undefined,
     authProvider: row.auth_provider || row.authProvider || undefined,
@@ -82,6 +86,8 @@ export interface AuthUser {
   emailVerifiedAt?: string;
   planId: string;
   profileQuota: number;
+  trialExpiresAt?: string;
+  trialUsed?: boolean;
   googleSub?: string;
   avatarUrl?: string;
   authProvider?: string;

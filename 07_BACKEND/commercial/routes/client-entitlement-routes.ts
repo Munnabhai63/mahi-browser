@@ -1,6 +1,5 @@
 import type http from 'node:http';
 import type { URL } from 'node:url';
-import type { PrismaClient } from '@prisma/client';
 import { sendJSON, parseBody, getAuthUserAsync, signAccountStatus } from './router-shared.js';
 import { sendSafeError, validateStrictBody } from '../../utils/app-error.js';
 import {
@@ -31,18 +30,15 @@ import { buildPlanCatalogAsync } from '../pricing-admin-service.js';
 import { checkVersionCompatibility } from '../commercial-version-service.js';
 import { resolveCommercialPlan } from '../payment-service.js';
 import { isPostgresConfigured } from '../../../06_DATABASE/central-repository.js';
-import { getPrismaClient } from '../../../06_DATABASE/prisma-client.js';
 import { getDatabase } from '../../../06_DATABASE/connection.js';
+import {
+  fetchActivePgEntitlementAsync,
+  isCentralUserExpiredTrialWithoutPaidPg,
+} from '../pg-entitlement-resolver.js';
 import { rejectIfEmergencyFrozen } from '../../services/kill-switch-service.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('client-entitlement-routes');
-
-interface PrismaWithLicenses {
-  licenses?: {
-    findFirst: (args: unknown) => Promise<{ expires_at?: Date | string | null } | null>;
-  };
-}
 
 interface SqliteLicenseRow {
   id: string;
@@ -83,7 +79,7 @@ export async function handleClientEntitlementRoutes(
 
     const entitlements = evaluateUserEntitlements(auth.userId, hwidParam || undefined, undefined, legacyHwidParam);
 
-    // 1. Fetch authoritative central user record (Postgres/SQLite) after trial/subscription expiry checks
+    // 1. Fetch authoritative central user record & active PG subscriptions/licenses
     let centralUser: AuthUser | null = null;
     try {
       centralUser = await getCentralUserByIdAsync(auth.userId);
@@ -93,15 +89,24 @@ export async function handleClientEntitlementRoutes(
         err: err instanceof Error ? err.message : String(err),
       });
     }
+    const pgEntitlement = await fetchActivePgEntitlementAsync(auth.userId);
 
-    // 2. Resolve Plan — PG centralUser.planId is authoritative when non-free.
-    // SQLite-based entitlements are secondary and may be stale when PG was updated
-    // by the admin console (OWNER_SET_PLAN) without an in-process SQLite sync.
-    const pgPlanId = centralUser?.planId;
+    // 2. Resolve Plan — PG active subscriptions/licenses and PG centralUser.planId are authoritative.
+    // SQLite-based entitlements are secondary (stale when PG updated via admin/billing without SQLite sync),
+    // except when a central trial record expired with no paid PG subscription or license backing it.
+    const expiredTrialNoPaidPg = isCentralUserExpiredTrialWithoutPaidPg(centralUser, pgEntitlement, entitlements);
+    const pgAuthPlan = centralUser?.planId;
+    const pgAuthIsPaid = Boolean(pgAuthPlan && pgAuthPlan !== 'plan_free' && pgAuthPlan !== 'free');
+    const pgPaidPlan = !expiredTrialNoPaidPg
+      ? (pgAuthIsPaid ? pgAuthPlan : pgEntitlement.authoritativePlanId) || null
+      : null;
+
     const sqlitePlanId = entitlements?.planId || entitlements?.plan?.id;
-    const pgIsNonFree = pgPlanId && pgPlanId !== 'plan_free' && pgPlanId !== 'free';
-    let rawPlan = pgIsNonFree ? pgPlanId : (sqlitePlanId || pgPlanId || 'free');
+    const rawPlanBeforeAlias = pgPaidPlan || sqlitePlanId || pgAuthPlan || 'free';
+    let rawPlan = rawPlanBeforeAlias;
     if (rawPlan === 'plan_free') rawPlan = 'free';
+    else if (rawPlan === 'plan_enterprise') rawPlan = 'enterprise';
+    else if (rawPlan === 'plan_business') rawPlan = 'business';
 
     // 3. User status check (Banned / Suspended accounts are immediately demoted)
     const isBannedOrSuspended =
@@ -111,16 +116,20 @@ export async function handleClientEntitlementRoutes(
       entitlements?.user?.status === 'SUSPENDED';
 
     const plan = isBannedOrSuspended ? 'free' : rawPlan;
-    const targetPlan = resolveCommercialPlan(plan);
+    const targetPlan = resolveCommercialPlan(rawPlanBeforeAlias) || resolveCommercialPlan(plan);
 
     // 4. Resolve Profile Limits & Cloud Sync
     let profile_limit = 15;
     if (isBannedOrSuspended) {
       profile_limit = 0;
     } else if (plan !== 'free') {
-      profile_limit = centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || 100;
+      if (pgPaidPlan) {
+        profile_limit = centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || 100;
+      } else {
+        profile_limit = entitlements?.maxProfiles || centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || 50;
+      }
     } else {
-      const pgFreeQuota = isPostgresConfigured() ? (centralUser?.profileQuota ?? 0) : 0;
+      const pgFreeQuota = isPostgresConfigured() && !expiredTrialNoPaidPg ? (centralUser?.profileQuota ?? 0) : 0;
       profile_limit = Math.max(
         15,
         pgFreeQuota,
@@ -131,36 +140,26 @@ export async function handleClientEntitlementRoutes(
     // For paid plans, always allow cloud sync regardless of stale SQLite entitlement features
     const sync_allowed = !isBannedOrSuspended && (plan !== 'free' ? true : (entitlements?.features?.['cloud.sync'] ?? false));
 
-    // 5. Expiration time from entitlement or Postgres license
-    const rawSubExpires: unknown = entitlements?.subscription?.expiresAt ?? null;
-    let expires_at: string | null =
-      rawSubExpires instanceof Date
-        ? rawSubExpires.toISOString()
-        : typeof rawSubExpires === 'string'
-          ? rawSubExpires
-          : rawSubExpires != null
-            ? String(rawSubExpires)
-            : null;
-    if (isPostgresConfigured()) {
-      try {
-        const prisma = getPrismaClient() as unknown as (Partial<PrismaClient> & PrismaWithLicenses) | null;
-        if (prisma?.licenses) {
-          const activeLic = await prisma.licenses.findFirst({
-            where: { account_id: auth.userId, status: 'ACTIVE' },
-            orderBy: { created_at: 'desc' },
-          });
-          const rawLicExpires: unknown = activeLic?.expires_at ?? null;
-          if (rawLicExpires instanceof Date) {
-            expires_at = rawLicExpires.toISOString();
-          } else if (rawLicExpires != null) {
-            expires_at = String(rawLicExpires);
-          }
+    // 5. Expiration time — prefer authoritative PG subscription/license; never copy stale EXPIRED SQLite trial timestamps onto paid accounts
+    let expires_at: string | null = null;
+    if (!isBannedOrSuspended && plan !== 'free') {
+      if (pgEntitlement.hasAuthoritativePaid) {
+        expires_at = pgEntitlement.authoritativeExpiresAt;
+      } else if (entitlements?.subscription && entitlements.subscription.status !== 'EXPIRED') {
+        const rawSubExpires: unknown = entitlements.subscription.expiresAt ?? null;
+        const iso =
+          rawSubExpires instanceof Date
+            ? rawSubExpires.toISOString()
+            : typeof rawSubExpires === 'string'
+              ? rawSubExpires
+              : rawSubExpires != null
+                ? String(rawSubExpires)
+                : null;
+        if (!iso || new Date(iso).getTime() > Date.now() || Number.isNaN(new Date(iso).getTime())) {
+          expires_at = iso;
         }
-      } catch (pgErr) {
-        log.debug('PostgreSQL license expiry lookup fell back cleanly', {
-          userId: auth.userId,
-          err: pgErr instanceof Error ? pgErr.message : String(pgErr),
-        });
+      } else if (entitlements?.isTrialActive && centralUser?.trialExpiresAt) {
+        expires_at = centralUser.trialExpiresAt;
       }
     }
 
