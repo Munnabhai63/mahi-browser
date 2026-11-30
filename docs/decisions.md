@@ -1,5 +1,11 @@
 # Decisions Log
 
+## 2026-11-30 - Layer 3 Sprint 3.1: Desktop UI-to-IPC Wire Repairs (`ProxyCatalogSection`, `Workspaces`, `SynchronizerModal`)
+- **Decisions**:
+  - **Restored `window.mahiAPI` Commercial Proxy Catalog Bridge (`01_UI/components/ProxyCatalogSection.tsx`)**: Replaced the dead `window.mahiBrowserAPI` reference and local bridge interface with typed `window.mahiAPI` (`fetchProxyCatalogBundle()`), reloaded catalog options cleanly when `selectedNetworkType` changes, surfaced explicit retryable IPC/catalog errors plus unconfigured-provider setup guidance (preventing silent blank failures inside `ProxyManager.tsx`), and bound explicit `htmlFor`/`id` attributes across all catalog `<select>` controls.
+  - **Real Cloud Restore & Launch Orchestration for Uncached Shared Profiles (`01_UI/pages/Workspaces.tsx`)**: Extracted `executeSharedProfileLaunch()` to launch cached local profiles directly or call `window.mahiAPI.downloadAndRestoreProfile()` -> `fetchProfiles({ silent: true })` -> `startProfile(restored.id)` when uncached, guarding against failed `startProfile()` returns, disabling duplicate Run clicks with a `"Syncing..."` spinner (`launchingShareId`), and reporting actionable sync/passphrase error toasts.
+  - **Accessible Control Bindings (`01_UI/components/SynchronizerModal.tsx`)**: Paired every form label (`field-001`, unique per-slave `field-003-${p.id}`, mirror option toggles `field-004..007`, jitter range `field-008`) to its matching control `id` and replaced the non-control group label (`field-002`) with `aria-labelledby`, eliminating duplicate-ID checkbox collisions.
+
 ## 2026-11-30 - Layer 2 Sprint 2.3: Electron IPC Bridge 1:1 Parity & Dead-Channel Pruning
 - **Decisions**:
   - **Removed Duplicate Unexposed Handler (`mahi:generate-statistical-fingerprint`)**: Both `fingerprint:generateStatistical` and `mahi:generate-statistical-fingerprint` in `07_BACKEND/ipc/handlers/automation-ipc.ts` invoked `generateStatisticalProfileSettings(options)`. Retained `fingerprint:generateStatistical` (`generateStatisticalFingerprint`) as the sole exposed generator and removed the unexposed duplicate handler.

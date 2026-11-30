@@ -259,6 +259,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
               <span>Select Master Profile Window</span>
             </label>
             <select
+              id="field-001"
               value={masterId}
               onChange={(e) => handleMasterChange(e.target.value)}
               disabled={isActive}
@@ -273,11 +274,11 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
           </div>
 
           {/* Slave Profiles Target Selection */}
-          <div className="space-y-2">
+          <fieldset className="border-0 m-0 p-0 min-w-0 space-y-2" aria-labelledby="field-002-label">
             <div className="flex items-center justify-between">
-              <label htmlFor="field-002" className="font-bold text-slate-700 dark:text-slate-300">
+              <span id="field-002-label" className="font-bold text-slate-700 dark:text-slate-300">
                 Target Slave Windows ({runningProfiles.filter((p) => p.id !== masterId).length})
-              </label>
+              </span>
               <button
                 type="button"
                 disabled={isActive}
@@ -297,8 +298,10 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
                 .filter((p) => p.id !== masterId)
                 .map((p) => {
                   const isChecked = selectedSlaves.includes(p.id);
+                  const slaveCheckboxId = `field-003-${p.id}`;
                   return (
-                    <label htmlFor="field-003"
+                    <label
+                      htmlFor={slaveCheckboxId}
                       key={p.id}
                       className={`p-2.5 rounded-xl border flex items-center space-x-2.5 cursor-pointer transition-all ${
                         isChecked
@@ -307,6 +310,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
                       }`}
                     >
                       <input
+                        id={slaveCheckboxId}
                         type="checkbox"
                         checked={isChecked}
                         disabled={isActive}
@@ -318,7 +322,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
                   );
                 })}
             </div>
-          </div>
+          </fieldset>
 
           {/* Synchronizer Action Toggles */}
           <div className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
@@ -328,6 +332,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
             <div className="grid grid-cols-2 gap-3">
               <label htmlFor="field-004" className="flex items-center space-x-2 cursor-pointer">
                 <input
+                  id="field-004"
                   type="checkbox"
                   checked={syncClicks}
                   onChange={(e) => setSyncClicks(e.target.checked)}
@@ -339,6 +344,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
 
               <label htmlFor="field-005" className="flex items-center space-x-2 cursor-pointer">
                 <input
+                  id="field-005"
                   type="checkbox"
                   checked={syncTyping}
                   onChange={(e) => setSyncTyping(e.target.checked)}
@@ -350,6 +356,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
 
               <label htmlFor="field-006" className="flex items-center space-x-2 cursor-pointer">
                 <input
+                  id="field-006"
                   type="checkbox"
                   checked={syncScroll}
                   onChange={(e) => setSyncScroll(e.target.checked)}
@@ -361,6 +368,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
 
               <label htmlFor="field-007" className="flex items-center space-x-2 cursor-pointer">
                 <input
+                  id="field-007"
                   type="checkbox"
                   checked={syncNavigation}
                   onChange={(e) => setSyncNavigation(e.target.checked)}
@@ -386,6 +394,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
               </span>
             </div>
             <input
+              id="field-008"
               type="range"
               min="0"
               max="250"

@@ -11,6 +11,7 @@ import {
   Smartphone,
   Server,
   Home,
+  AlertTriangle,
 } from 'lucide-react';
 import type {
   ProxyProviderInfo,
@@ -25,22 +26,45 @@ import { useProxyStore } from '../stores/useProxyStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { CountryFlag } from './CountryFlag.js';
 
-interface ProxyCatalogBridgeApi {
-  getProxyCatalog?: (opts: { networkType: ProxyNetworkType }) => Promise<{ availableCountries?: GeoCountryOption[] }>;
-  getProxyProviders?: () => Promise<ProxyProviderInfo[]>;
-  getProxySessions?: () => Promise<ProxySessionRecord[]>;
-  getProxyUsage?: () => Promise<ProxyUsageReport | null>;
-  generateProxySession?: (dto: {
-    providerId: string;
-    networkType: ProxyNetworkType;
-    country: string;
-    city?: string;
-    sessionType: ProxySessionType;
-    ttlMinutes?: number;
-    profileId?: string;
-  }) => Promise<unknown>;
-  rotateProxySession?: (sessionId: string) => Promise<{ success: boolean; newIp?: string; errorMessage?: string }>;
-  releaseProxySession?: (sessionId: string) => Promise<unknown>;
+export type ProxyCatalogApiBridge = Pick<
+  Window['mahiAPI'],
+  | 'getProxyCatalog'
+  | 'getProxyProviders'
+  | 'generateProxySession'
+  | 'rotateProxySession'
+  | 'releaseProxySession'
+  | 'getProxySessions'
+  | 'getProxyUsage'
+>;
+
+export interface ProxyCatalogBundle {
+  countries: GeoCountryOption[];
+  providers: ProxyProviderInfo[];
+  sessions: ProxySessionRecord[];
+  usage: ProxyUsageReport | null;
+}
+
+export async function fetchProxyCatalogBundle(
+  api: Partial<ProxyCatalogApiBridge> | undefined,
+  networkType: ProxyNetworkType
+): Promise<ProxyCatalogBundle> {
+  if (!api?.getProxyCatalog) {
+    throw new Error('Commercial Proxy Catalog IPC bridge is unavailable in this environment.');
+  }
+
+  const [catalogRes, providersRes, sessionsRes, usageRes] = await Promise.all([
+    api.getProxyCatalog({ networkType }),
+    api.getProxyProviders ? api.getProxyProviders() : Promise.resolve([]),
+    api.getProxySessions ? api.getProxySessions() : Promise.resolve([]),
+    api.getProxyUsage ? api.getProxyUsage() : Promise.resolve(null),
+  ]);
+
+  return {
+    countries: Array.isArray(catalogRes?.availableCountries) ? catalogRes.availableCountries : [],
+    providers: Array.isArray(providersRes) ? providersRes : [],
+    sessions: Array.isArray(sessionsRes) ? sessionsRes : [],
+    usage: usageRes ?? null,
+  };
 }
 
 export const ProxyCatalogSection: React.FC = () => {
@@ -66,50 +90,54 @@ export const ProxyCatalogSection: React.FC = () => {
   const [generating, setGenerating] = useState(false);
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const api = (window as Window & { mahiBrowserAPI?: ProxyCatalogBridgeApi }).mahiBrowserAPI;
+  const api = typeof window !== 'undefined' ? window.mahiAPI : undefined;
 
-  const loadData = async () => {
-    if (!api?.getProxyCatalog) return;
+  const loadData = async (networkType: ProxyNetworkType = selectedNetworkType) => {
+    if (!api?.getProxyCatalog) {
+      setLoadError('Commercial Proxy Catalog IPC bridge is unavailable in this environment.');
+      setProviders([]);
+      setCountries([]);
+      setSessions([]);
+      setUsage(null);
+      return;
+    }
     setLoading(true);
+    setLoadError(null);
     try {
-      const [catalogRes, providersRes, sessionsRes, usageRes] = await Promise.all([
-        api.getProxyCatalog({ networkType: selectedNetworkType }),
-        api.getProxyProviders ? api.getProxyProviders() : Promise.resolve([]),
-        api.getProxySessions ? api.getProxySessions() : Promise.resolve([]),
-        api.getProxyUsage ? api.getProxyUsage() : Promise.resolve(null),
-      ]);
-
-      if (catalogRes?.availableCountries) {
-        setCountries(catalogRes.availableCountries);
+      const bundle = await fetchProxyCatalogBundle(api, networkType);
+      setCountries(bundle.countries);
+      if (bundle.countries.length > 0 && !bundle.countries.some((c) => c.code === selectedCountry)) {
+        setSelectedCountry(bundle.countries[0].code);
+        setSelectedCity('');
       }
-      if (providersRes) {
-        setProviders(providersRes);
-      }
-      if (sessionsRes) {
-        setSessions(sessionsRes);
-      }
-      if (usageRes) {
-        setUsage(usageRes);
-      }
+      setProviders(bundle.providers);
+      setSessions(bundle.sessions);
+      setUsage(bundle.usage);
     } catch (err: unknown) {
-      showToast({ type: 'error', title: `Failed to load catalog: ${err instanceof Error ? err.message : String(err)}` });
+      const msg = err instanceof Error ? err.message : String(err);
+      setLoadError(msg || 'Failed to load commercial proxy catalog.');
+      showToast({ type: 'error', title: `Failed to load catalog: ${msg}` });
     } finally {
       setLoading(false);
     }
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loadData is a stable async loader defined in this scope
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadData syncs catalog state on mount and network category change
   useEffect(() => {
-    void loadData();
+    void loadData(selectedNetworkType);
     fetchProfiles();
-  }, [fetchProfiles]);
+  }, [fetchProfiles, selectedNetworkType]);
 
   const activeCountryObj = countries.find((c) => c.code === selectedCountry);
   const availableCities = activeCountryObj?.cities || [];
 
   const handleGenerate = async (assignDirectly = false) => {
-    if (!api?.generateProxySession) return;
+    if (!api?.generateProxySession) {
+      showToast({ type: 'error', title: 'Proxy catalog IPC bridge unavailable.' });
+      return;
+    }
     setGenerating(true);
     try {
       await api.generateProxySession({
@@ -134,7 +162,10 @@ export const ProxyCatalogSection: React.FC = () => {
   };
 
   const handleRotate = async (sessionId: string) => {
-    if (!api?.rotateProxySession) return;
+    if (!api?.rotateProxySession) {
+      showToast({ type: 'error', title: 'Proxy catalog IPC bridge unavailable.' });
+      return;
+    }
     setRotatingId(sessionId);
     try {
       const res = await api.rotateProxySession(sessionId);
@@ -153,7 +184,10 @@ export const ProxyCatalogSection: React.FC = () => {
   };
 
   const handleRelease = async (sessionId: string) => {
-    if (!api?.releaseProxySession) return;
+    if (!api?.releaseProxySession) {
+      showToast({ type: 'error', title: 'Proxy catalog IPC bridge unavailable.' });
+      return;
+    }
     setRevokingId(sessionId);
     try {
       await api.releaseProxySession(sessionId);
@@ -168,6 +202,9 @@ export const ProxyCatalogSection: React.FC = () => {
   };
 
   const selectedProviderObj = providers.find((p) => p.id === selectedProviderId);
+  const hasConfiguredProvider = providers.some((p) => p.isConfigured);
+  const noCommercialProvidersConfigured =
+    !loading && !loadError && (providers.length === 0 || !hasConfiguredProvider);
 
   return (
     <div className="space-y-6">
@@ -187,9 +224,9 @@ export const ProxyCatalogSection: React.FC = () => {
             </p>
           </div>
           <button type="button"
-            onClick={loadData}
+            onClick={() => void loadData(selectedNetworkType)}
             disabled={loading}
-            className="p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-all text-slate-500 hover:text-slate-700"
+            className="p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-all text-slate-500 hover:text-slate-700 disabled:opacity-50"
             title="Refresh Catalog & Quotas"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -223,6 +260,39 @@ export const ProxyCatalogSection: React.FC = () => {
         </div>
       </div>
 
+      {loadError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-between gap-4 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadData(selectedNetworkType)}
+            disabled={loading}
+            className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 font-bold transition-colors disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {noCommercialProvidersConfigured && (
+        <div
+          role="status"
+          className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-300 flex items-start gap-2.5 text-xs"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">No proxy providers configured yet.</span>{' '}
+            <span>Configure commercial provider API credentials in your environment, or add manual BYOP proxies under My Proxies.</span>
+          </div>
+        </div>
+      )}
+
       {/* Generator Configuration Card */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
@@ -249,10 +319,10 @@ export const ProxyCatalogSection: React.FC = () => {
         </div>
 
         {/* 1. Network Type Selection */}
-        <div>
-          <label htmlFor="field-001" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+        <fieldset className="border-0 m-0 p-0 min-w-0" aria-labelledby="proxy-network-category-label">
+          <span id="proxy-network-category-label" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
             Proxy Network Category
-          </label>
+          </span>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {[
               { type: 'RESIDENTIAL', label: 'Residential', icon: Home, desc: 'Real peer residential IPs' },
@@ -279,16 +349,17 @@ export const ProxyCatalogSection: React.FC = () => {
               </button>
             ))}
           </div>
-        </div>
+        </fieldset>
 
         {/* 2. Provider & Geo Targeting Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Provider Selection */}
           <div>
-            <label htmlFor="field-002" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="proxy-provider-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Provider Source
             </label>
             <select
+              id="proxy-provider-select"
               value={selectedProviderId}
               onChange={(e) => setSelectedProviderId(e.target.value)}
               className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
@@ -304,34 +375,41 @@ export const ProxyCatalogSection: React.FC = () => {
 
           {/* Country Selection */}
           <div>
-            <label htmlFor="field-003" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="proxy-country-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Country Location
             </label>
             <select
+              id="proxy-country-select"
               value={selectedCountry}
               onChange={(e) => {
                 setSelectedCountry(e.target.value);
                 setSelectedCity('');
               }}
-              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
+              disabled={loading || countries.length === 0}
+              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 disabled:opacity-50"
             >
-              {countries.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.name} ({c.code})
-                </option>
-              ))}
+              {countries.length === 0 ? (
+                <option value="">{loading ? 'Loading countries...' : 'No countries available'}</option>
+              ) : (
+                countries.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.code})
+                  </option>
+                ))
+              )}
             </select>
           </div>
 
           {/* City Selection */}
           <div>
-            <label htmlFor="field-004" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="proxy-city-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               City Targeting {availableCities.length > 0 ? `(${availableCities.length} available)` : ''}
             </label>
             <select
+              id="proxy-city-select"
               value={selectedCity}
               onChange={(e) => setSelectedCity(e.target.value)}
-              disabled={availableCities.length === 0}
+              disabled={loading || availableCities.length === 0}
               className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500 disabled:opacity-50"
             >
               <option value="">Any City / Nationwide Pool</option>
@@ -346,10 +424,10 @@ export const ProxyCatalogSection: React.FC = () => {
 
         {/* 3. Session Mode & TTL */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-          <div>
-            <label htmlFor="field-005" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+          <fieldset className="border-0 m-0 p-0 min-w-0" aria-labelledby="proxy-session-persistence-label">
+            <span id="proxy-session-persistence-label" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Session Persistence
-            </label>
+            </span>
             <div className="flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
               <button
                 type="button"
@@ -374,14 +452,15 @@ export const ProxyCatalogSection: React.FC = () => {
                 Rotating IP
               </button>
             </div>
-          </div>
+          </fieldset>
 
           {selectedSessionType === 'STICKY' && (
             <div>
-              <label htmlFor="field-006" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              <label htmlFor="proxy-ttl-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Sticky Duration (TTL)
               </label>
               <select
+                id="proxy-ttl-select"
                 value={selectedTtl}
                 onChange={(e) => setSelectedTtl(Number(e.target.value))}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
@@ -395,10 +474,11 @@ export const ProxyCatalogSection: React.FC = () => {
           )}
 
           <div>
-            <label htmlFor="field-007" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+            <label htmlFor="proxy-profile-assign-select" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Auto-Assign to Profile (Optional)
             </label>
             <select
+              id="proxy-profile-assign-select"
               value={targetProfileId}
               onChange={(e) => setTargetProfileId(e.target.value)}
               className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-500"
@@ -418,7 +498,7 @@ export const ProxyCatalogSection: React.FC = () => {
           <button
             type="button"
             onClick={() => handleGenerate(false)}
-            disabled={generating}
+            disabled={generating || loading || !api?.generateProxySession || noCommercialProvidersConfigured}
             className="px-4 py-2 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs rounded-xl border border-slate-200 dark:border-slate-700 transition-all disabled:opacity-50"
           >
             {generating ? 'Allocating...' : 'Generate to Proxy List'}
@@ -428,7 +508,7 @@ export const ProxyCatalogSection: React.FC = () => {
             <button
               type="button"
               onClick={() => handleGenerate(true)}
-              disabled={generating}
+              disabled={generating || loading || !api?.generateProxySession || noCommercialProvidersConfigured}
               className="px-5 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl shadow-sm shadow-teal-600/20 flex items-center space-x-1.5 active:scale-95 transition-all disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />

@@ -29,8 +29,115 @@ import {
   ROLE_PERMISSIONS,
 } from '../../10_CONFIG/shared/types/workspace.js';
 import { useProfileStore } from '../stores/useProfileStore.js';
-import { useToastStore } from '../stores/useToastStore.js';
+import { useToastStore, type ToastItem } from '../stores/useToastStore.js';
 import { ConfirmModal } from '../components/ConfirmModal.js';
+
+export interface SharedProfileLaunchContext {
+  share: TeamProfileShare;
+  canRunProfile: boolean;
+  localProfiles: ReadonlyArray<{ id: string }>;
+  downloadAndRestoreProfile?: Window['mahiAPI']['downloadAndRestoreProfile'];
+  fetchProfiles: (options?: { silent?: boolean }) => Promise<void>;
+  startProfile: (id: string) => Promise<boolean>;
+  showToast: (toast: Omit<ToastItem, 'id'>) => void;
+  setLaunchingShareId?: (id: string | null) => void;
+  onRefreshWorkspace?: () => Promise<void>;
+}
+
+export async function executeSharedProfileLaunch({
+  share,
+  canRunProfile,
+  localProfiles,
+  downloadAndRestoreProfile,
+  fetchProfiles,
+  startProfile,
+  showToast,
+  setLaunchingShareId,
+  onRefreshWorkspace,
+}: SharedProfileLaunchContext): Promise<{ launched: boolean; restoredFromCloud: boolean }> {
+  if (!canRunProfile) {
+    showToast({ type: 'error', title: 'Permission Denied', message: 'Your role does not permit running profiles.' });
+    return { launched: false, restoredFromCloud: false };
+  }
+
+  if (share.lockStatus?.isLocked) {
+    showToast({
+      type: 'warning',
+      title: 'Profile In Use',
+      message: `Currently active on device: ${share.lockStatus.lockedByDevice || 'Teammate Device'}. Simultaneous launch blocked to prevent corruption.`,
+    });
+    return { launched: false, restoredFromCloud: false };
+  }
+
+  const displayName = share.profileName || share.cloudProfileId;
+  setLaunchingShareId?.(share.cloudProfileId);
+
+  try {
+    const matchLocal = localProfiles.find((p) => p.id === share.cloudProfileId);
+    if (matchLocal) {
+      const launched = await startProfile(matchLocal.id);
+      if (!launched) {
+        return { launched: false, restoredFromCloud: false };
+      }
+      showToast({
+        type: 'success',
+        title: 'Profile Launched',
+        message: `Session inherited securely for "${displayName}"`,
+      });
+      await onRefreshWorkspace?.();
+      return { launched: true, restoredFromCloud: false };
+    }
+
+    if (!downloadAndRestoreProfile) {
+      showToast({
+        type: 'error',
+        title: 'Cloud Sync Unavailable',
+        message: 'Restoring shared cloud profiles requires the native MAHI desktop runtime.',
+      });
+      return { launched: false, restoredFromCloud: false };
+    }
+
+    showToast({
+      type: 'info',
+      title: 'Syncing & Launching',
+      message: `Downloading "${displayName}" from Zero-Knowledge Cloud...`,
+    });
+
+    const restored = await downloadAndRestoreProfile(
+      share.cloudProfileId,
+      share.profileName ? { overrideName: share.profileName } : undefined
+    );
+
+    if (!restored?.id) {
+      throw new Error('Cloud restore completed without returning a local profile ID.');
+    }
+
+    await fetchProfiles({ silent: true });
+    const launched = await startProfile(restored.id);
+    if (!launched) {
+      return { launched: false, restoredFromCloud: true };
+    }
+
+    showToast({
+      type: 'success',
+      title: 'Profile Launched',
+      message: `Synced and launched "${restored.name || displayName}" securely.`,
+    });
+    await onRefreshWorkspace?.();
+    return { launched: true, restoredFromCloud: true };
+  } catch (err: unknown) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const cleanMsg = rawMsg.trim().replace(/\.+$/, '');
+    showToast({
+      type: 'error',
+      title: 'Sync & Launch Failed',
+      message: `${cleanMsg || 'Could not restore shared profile archive'}. Check your cloud sync connection and passphrase, then try again.`,
+    });
+    return { launched: false, restoredFromCloud: false };
+  } finally {
+    setLaunchingShareId?.(null);
+  }
+}
 
 export const WorkspacesPage: React.FC = () => {
   const { profiles, fetchProfiles, startProfile } = useProfileStore();
@@ -69,6 +176,7 @@ export const WorkspacesPage: React.FC = () => {
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [sharePermissionLevel, setSharePermissionLevel] = useState<'VIEW' | 'RUN' | 'EDIT' | 'ADMIN'>('RUN');
+  const [launchingShareId, setLaunchingShareId] = useState<string | null>(null);
 
   const [_showImportModal, _setShowImportModal] = useState<boolean>(false);
   const [_importJsonText, _setImportJsonText] = useState<string>('');
@@ -292,40 +400,17 @@ export const WorkspacesPage: React.FC = () => {
   };
 
   const handleLaunchSharedProfile = async (share: TeamProfileShare) => {
-    if (!canRunProfile) {
-      showToast({ type: 'error', title: 'Permission Denied', message: 'Your role does not permit running profiles.' });
-      return;
-    }
-
-    if (share.lockStatus?.isLocked) {
-      showToast({
-        type: 'warning',
-        title: 'Profile In Use',
-        message: `Currently active on device: ${share.lockStatus.lockedByDevice || 'Teammate Device'}. Simultaneous launch blocked to prevent corruption.`,
-      });
-      return;
-    }
-
-    try {
-      const matchLocal = profiles.find((p) => p.id === share.cloudProfileId);
-      if (matchLocal) {
-        await startProfile(matchLocal.id);
-        showToast({
-          type: 'success',
-          title: 'Profile Launched',
-          message: `Session inherited securely for "${share.profileName}"`,
-        });
-        await loadTeamWorkspaceDetails(activeWorkspaceId);
-      } else {
-        showToast({
-          type: 'info',
-          title: 'Syncing & Launching',
-          message: `Restoring shared profile archive from Zero-Knowledge Cloud...`,
-        });
-      }
-    } catch (err: unknown) {
-      showToast({ type: 'error', title: 'Launch Failed', message: err instanceof Error ? err.message : String(err) });
-    }
+    await executeSharedProfileLaunch({
+      share,
+      canRunProfile,
+      localProfiles: profiles,
+      downloadAndRestoreProfile: window.mahiAPI?.downloadAndRestoreProfile,
+      fetchProfiles,
+      startProfile,
+      showToast,
+      setLaunchingShareId,
+      onRefreshWorkspace: () => loadTeamWorkspaceDetails(activeWorkspaceId),
+    });
   };
 
   const copyToClipboard = (text: string) => {
@@ -717,15 +802,29 @@ export const WorkspacesPage: React.FC = () => {
                     <td className="px-6 py-4 text-right space-x-2">
                       <button type="button"
                         onClick={() => handleLaunchSharedProfile(share)}
-                        disabled={share.lockStatus?.isLocked}
+                        disabled={Boolean(share.lockStatus?.isLocked) || launchingShareId === share.cloudProfileId}
                         className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                          share.lockStatus?.isLocked
+                          share.lockStatus?.isLocked || launchingShareId === share.cloudProfileId
                             ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
                             : 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/30'
                         }`}
-                        title={share.lockStatus?.isLocked ? 'Profile currently in use' : 'Launch profile'}
+                        title={
+                          share.lockStatus?.isLocked
+                            ? 'Profile currently in use'
+                            : launchingShareId === share.cloudProfileId
+                              ? 'Syncing shared profile from cloud...'
+                              : 'Launch profile'
+                        }
                       >
-                        <Play className="w-3 h-3" /> Run
+                        {launchingShareId === share.cloudProfileId ? (
+                          <>
+                            <RefreshCw className="w-3 h-3 animate-spin" /> Syncing...
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3 h-3" /> Run
+                          </>
+                        )}
                       </button>
 
                       {canShareProfile && (
