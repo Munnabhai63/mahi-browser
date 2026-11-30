@@ -22,10 +22,12 @@ import { optimizeFleetMemory, sampleFleetResources } from '../../../03_HARDWARE/
 import { sanitizeError } from '../../../08_SECURITY/sanitizer.js';
 import { MANAGED_ENGINE_VERSION } from '../../../10_CONFIG/engine-config.js';
 import type { FeatureFlagDefinition, PlanTierId } from '../../../10_CONFIG/shared/types/platform.js';
+import type { ClientErrorTelemetryInput } from '../../../10_CONFIG/shared/telemetry-sanitizer.js';
 import type { UpdateConfig, UpdateInstallOptions } from '../../../10_CONFIG/shared/types/updater.js';
 import { APP_VERSION } from '../../../10_CONFIG/shared/version.js';
 import { generateApiKey, getApiKeys, revokeApiKey } from '../../services/api-v2-service.js';
 import { clearActivityLogs, getActivityLogs } from '../../services/audit-service.js';
+import { dispatchTelemetryReportAsync } from '../../services/error-telemetry-client.js';
 import { getFeatureFlags, isFeatureEnabled, updateFeatureFlag } from '../../services/feature-flag-service.js';
 import { getFleetDevices, getLiveTelemetry, revokeDevice } from '../../services/fleet-service.js';
 import { getAppSettings, saveAppSettings, setAppPinCode, verifyAppPinCheck } from '../../services/settings-service.js';
@@ -390,6 +392,27 @@ export function registerSystemIpcHandlers(): void {
       });
     }
     return APP_VERSION;
+  });
+
+  ipcMain.handle('telemetry:reportError', async (_event, payload: ClientErrorTelemetryInput) => {
+    try {
+      const normalizedPayload: ClientErrorTelemetryInput = {
+        source: payload?.source === 'desktop-main' ? 'desktop-main' : 'desktop-renderer',
+        appVersion: payload?.appVersion || APP_VERSION,
+        os: payload?.os || `${process.platform}-${process.arch}`,
+        errorName: payload?.errorName || 'RendererError',
+        message: payload?.message || 'Unknown desktop error',
+        ...(payload?.stack ? { stack: payload.stack } : {}),
+        ...(payload?.stackHash ? { stackHash: payload.stackHash } : {}),
+        ...(payload?.route ? { route: payload.route } : {}),
+        ...(typeof payload?.statusCode === 'number' ? { statusCode: payload.statusCode } : {}),
+        ...(payload?.severity ? { severity: payload.severity } : {}),
+        ...(payload?.component ? { component: payload.component } : {}),
+      };
+      return await dispatchTelemetryReportAsync(normalizedPayload);
+    } catch {
+      return { accepted: false };
+    }
   });
 
   ipcMain.handle('system:openExternalUrl', async (_event, rawUrl: string) => {

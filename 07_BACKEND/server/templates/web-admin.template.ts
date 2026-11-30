@@ -132,6 +132,14 @@ export function getWebAdminTemplateHtml(): string {
           </div>
           <span id="nav-feature-flags-count" class="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-teal-500/20 text-teal-400">CONFIG</span>
         </button>
+
+        <button type="button" data-page="error_telemetry" id="nav-error_telemetry" class="nav-item w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 transition-all">
+          <div class="flex items-center space-x-3">
+            <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M10.29 3.86l-7.17 12.4A2 2 0 004.86 19h14.28a2 2 0 001.74-2.74l-7.17-12.4a2 2 0 00-3.42 0z"></path></svg>
+            <span>Error Telemetry</span>
+          </div>
+          <span id="nav-error-telemetry-count" class="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-rose-500/20 text-rose-400">LIVE</span>
+        </button>
       </div>
     </div>
 

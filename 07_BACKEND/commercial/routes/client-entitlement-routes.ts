@@ -6,10 +6,15 @@ import {
   SwitchDeviceSchema,
   DemoRequestSchema,
   FunnelTrackSchema,
+  TelemetryErrorReportSchema,
   ActivateLicenseKeySchema,
   RevokeDeviceSchema,
   ReviewClaimSubmitSchema,
 } from '../validation/commercial-schemas.js';
+import {
+  recordErrorTelemetryAsync,
+  type TelemetryIngestInput,
+} from '../../services/error-telemetry-service.js';
 import {
   getReviewClaimStatusForUser,
   submitReviewClaim,
@@ -235,6 +240,29 @@ export async function handleClientEntitlementRoutes(
       ipAddress: clientIp,
     });
     sendJSON(res, result.success ? 200 : 400, result);
+    return true;
+  }
+
+  if (routePath === '/api/v1/telemetry/error' && method === 'POST') {
+    const rawBody = await parseBody(req);
+    const parsed = validateStrictBody(TelemetryErrorReportSchema, rawBody, res);
+    if (!parsed.ok) return true;
+    try {
+      const record = await recordErrorTelemetryAsync(parsed.data as TelemetryIngestInput);
+      sendJSON(res, 202, {
+        success: true,
+        data: {
+          id: record.id,
+          stackHash: record.stackHash,
+          count: record.count,
+          firstSeenAt: record.firstSeenAt,
+          lastSeenAt: record.lastSeenAt,
+          sentryForwarded: record.sentryForwarded,
+        },
+      });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 500 });
+    }
     return true;
   }
 

@@ -81,6 +81,7 @@ import type {
   CloudSyncConflictResolution,
   RestoredCloudProfileSummary,
 } from './sync.js';
+import type { ClientErrorTelemetryInput } from '../telemetry-sanitizer.js';
 import type {
   CommercialUser,
   CommercialDevice,
@@ -375,6 +376,7 @@ export interface MahiBrowserAPI {
   setUpdateConfig: (config: Partial<UpdateConfig>) => Promise<UpdateConfig>;
   getAppVersion: () => Promise<string>;
   getDiagnostics: () => Promise<AppDiagnostics>;
+  reportErrorTelemetry: (payload: ClientErrorTelemetryInput) => Promise<{ accepted: boolean }>;
 
 
   // Resource Monitoring & Memory Optimizer

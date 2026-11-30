@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home, ChevronDown, ChevronUp } from 'lucide-react';
+import { reportRendererError } from '../utils/renderer-telemetry.js';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -32,6 +33,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     this.setState({ errorInfo });
     console.error('[MAHI ErrorBoundary] Caught unhandled React error:', error, errorInfo);
+    reportRendererError({
+      errorName: error?.name || 'ReactRenderError',
+      message: error?.message || 'Unhandled React component error',
+      stack: [error?.stack, errorInfo?.componentStack].filter(Boolean).join('\n'),
+      component: 'ErrorBoundary',
+      severity: 'CRITICAL',
+    });
   }
 
   handleReload = (): void => {

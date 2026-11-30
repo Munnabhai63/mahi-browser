@@ -194,6 +194,7 @@ const api: MahiBrowserAPI = {
   setUpdateConfig: (config) => ipcRenderer.invoke('updater:setConfig', config),
   getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
   getDiagnostics: () => ipcRenderer.invoke('app:getDiagnostics'),
+  reportErrorTelemetry: (payload) => ipcRenderer.invoke('telemetry:reportError', payload),
 
 
   // Resource Monitoring & Memory Optimizer

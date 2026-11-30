@@ -1,4 +1,5 @@
 import type { MahiBrowserAPI, MyLicenseSummary } from '../10_CONFIG/shared/types/ipc.js';
+import { sanitizeClientTelemetryPayload } from '../10_CONFIG/shared/telemetry-sanitizer.js';
 import type {
   AccountBillingGatewayInfo,
   ReviewClaimStatusResponse,
@@ -622,6 +623,24 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
       generatedAt: new Date().toISOString(),
       logTail: '',
     }),
+    reportErrorTelemetry: async (payload) => {
+      try {
+        if (typeof fetch !== 'function' || (typeof process !== 'undefined' && process.env?.VITEST)) {
+          return { accepted: false };
+        }
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl.replace(/\/+$/, '');
+        const sanitized = sanitizeClientTelemetryPayload(payload);
+        const res = await fetch(`${remoteApi}/api/v1/telemetry/error`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sanitized),
+          keepalive: true,
+        });
+        return { accepted: res.ok };
+      } catch {
+        return { accepted: false };
+      }
+    },
 
     // Resource Monitoring & Memory Optimizer
     getFleetResources: async () => ({ totalMemoryMB: 0, totalCpuPercent: 0, activeProfilesCount: 0, profiles: {} }),

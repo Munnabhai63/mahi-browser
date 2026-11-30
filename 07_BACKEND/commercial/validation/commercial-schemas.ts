@@ -563,3 +563,25 @@ export const AdminReviewClaimDecisionSchema = z.strictObject({
   reason: z.string().max(1000).optional(),
   adminSecret: optionalTrimmedString,
 });
+
+// ============================================================================
+// 7. REAL-TIME CRASH & ERROR TELEMETRY SCHEMAS
+// ============================================================================
+
+export const TelemetryErrorReportSchema = z.strictObject({
+  source: z.enum(['desktop-main', 'desktop-renderer', 'gateway']),
+  appVersion: nonEmptyString('appVersion', 40),
+  os: nonEmptyString('os', 80),
+  errorName: nonEmptyString('errorName', 120),
+  message: nonEmptyString('message', 2000),
+  stack: z.string().max(8000).optional(),
+  stackHash: z
+    .string()
+    .trim()
+    .regex(/^[a-fA-F0-9]{8,64}$/, 'stackHash must be an 8-64 character hex digest')
+    .optional(),
+  route: z.string().trim().max(300).optional(),
+  statusCode: z.number().int().min(100).max(599).optional(),
+  severity: z.enum(['WARNING', 'ERROR', 'CRITICAL']).optional(),
+  component: z.string().trim().max(120).optional(),
+});

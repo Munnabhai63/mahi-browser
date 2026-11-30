@@ -1,9 +1,12 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import './api-fallback.js';
+import { installGlobalRendererErrorHooks } from './utils/renderer-telemetry.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { PageLoadingFallback } from './components/PageFallback.js';
 import './index.css';
+
+installGlobalRendererErrorHooks();
 
 const App = lazy(() => import('./App.js').then((m) => ({ default: m.App })));
 const WebDashboardApp = lazy(() =>

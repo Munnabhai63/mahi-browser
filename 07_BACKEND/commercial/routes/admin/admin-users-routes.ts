@@ -14,6 +14,7 @@ import {
 } from '../../validation/commercial-schemas.js';
 import type { FeatureFlagDefinition, PlanTierId } from '../../../../10_CONFIG/shared/types/platform.js';
 import { getFeatureFlagsAsync, updateFeatureFlagAsync } from '../../../services/feature-flag-service.js';
+import { listErrorTelemetryAsync } from '../../../services/error-telemetry-service.js';
 import { logCommercialAuditAsync } from '../../commercial-audit-service.js';
 import {
   adminGetDashboardSummary,
@@ -422,6 +423,32 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       });
 
       sendJSON(res, 200, { success: true, data: updated, flag: updated });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 500 });
+    }
+    return true;
+  }
+
+  if (pathname === '/api/v1/admin/telemetry/errors' && method === 'GET') {
+    const adminGate = await requireAdminAccess(req, res);
+    if (!adminGate.ok) return true;
+    const source = parsedUrl.searchParams.get('source') || undefined;
+    const appVersion = parsedUrl.searchParams.get('appVersion') || undefined;
+    const search = parsedUrl.searchParams.get('search') || undefined;
+    const limit = parseInt(parsedUrl.searchParams.get('limit') || '100', 10);
+    try {
+      const report = await listErrorTelemetryAsync({
+        source,
+        appVersion,
+        search,
+        limit: Number.isFinite(limit) ? limit : 100,
+      });
+      sendJSON(res, 200, {
+        success: true,
+        data: report.items,
+        summary: report.summary,
+        source: report.store,
+      });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 500 });
     }

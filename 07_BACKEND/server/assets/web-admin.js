@@ -3,6 +3,7 @@
   let cachedAdminUsers = [];
   let cachedAdminTickets = [];
   let cachedFeatureFlags = [];
+  let currentErrorSourceFilter = 'ALL';
   let initialized = false;
   const currentTicketFilter = { status: '', category: '' };
   let currentReviewStatusFilter = 'PENDING';
@@ -192,6 +193,9 @@
     } else if (currentPage === 'feature_flags') {
       title.textContent = 'Feature Flags & Remote Config';
       await renderFeatureFlags();
+    } else if (currentPage === 'error_telemetry') {
+      title.textContent = 'Real-Time Crash & Error Telemetry';
+      await renderErrorTelemetry();
     }
   }
 
@@ -2659,6 +2663,148 @@
     }
   }
 
+  async function renderErrorTelemetry(sourceOverride) {
+    const container = document.getElementById('content-container');
+    if (!container) return;
+
+    if (typeof sourceOverride === 'string') {
+      currentErrorSourceFilter = sourceOverride;
+    }
+
+    container.innerHTML =
+      '<div class="bg-white p-6 rounded-2xl border border-slate-200 text-slate-500 text-xs font-semibold animate-pulse">Loading sanitized error & crash telemetry...</div>';
+
+    const params = new URLSearchParams({ limit: '100' });
+    if (currentErrorSourceFilter && currentErrorSourceFilter !== 'ALL') {
+      params.set('source', currentErrorSourceFilter);
+    }
+
+    const res = await apiFetch(`/api/v1/admin/telemetry/errors?${params.toString()}`);
+    if (!res.success) {
+      container.innerHTML = `
+        <div class="p-6 bg-rose-50 border border-rose-200 rounded-2xl space-y-3">
+          <div class="text-rose-700 text-xs font-bold">Failed to load error telemetry: ${escapeHtml(res.error || 'Authentication or backend error')}</div>
+          <button type="button" data-action="refresh-error-telemetry" class="px-3.5 py-1.5 bg-rose-600 text-white rounded-xl text-xs font-bold">
+            Retry
+          </button>
+        </div>
+      `;
+      return;
+    }
+
+    const items = Array.isArray(res.data) ? res.data : [];
+    const summary = res.summary || { totalGroups: items.length, totalOccurrences: 0, bySource: {} };
+    const bySource = summary.bySource || {};
+    const navBadge = document.getElementById('nav-error-telemetry-count');
+    if (navBadge) navBadge.textContent = String(summary.totalGroups ?? items.length);
+
+    const storeLabel = res.source === 'postgres' ? 'PostgreSQL Authority' : 'Local SQLite';
+    const sources = ['ALL', 'desktop-main', 'desktop-renderer', 'gateway'];
+
+    container.innerHTML = `
+      <div class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Unique Signatures</span>
+            <div class="text-2xl font-black text-slate-900 mt-1 font-mono">${Number(summary.totalGroups || 0)}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(storeLabel)}</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Occurrences</span>
+            <div class="text-2xl font-black text-rose-600 mt-1 font-mono">${Number(summary.totalOccurrences || 0)}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">Deduplicated rollups</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Desktop Crashes</span>
+            <div class="text-2xl font-black text-amber-600 mt-1 font-mono">${Number((bySource['desktop-main'] || 0) + (bySource['desktop-renderer'] || 0))}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">Main: ${Number(bySource['desktop-main'] || 0)} · UI: ${Number(bySource['desktop-renderer'] || 0)}</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+            <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Gateway 5xx</span>
+            <div class="text-2xl font-black text-purple-600 mt-1 font-mono">${Number(bySource.gateway || 0)}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">Server unhandled errors</div>
+          </div>
+        </div>
+
+        <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            ${sources
+              .map((src) => {
+                const isActive = currentErrorSourceFilter === src;
+                const cls = isActive
+                  ? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white'
+                  : 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700';
+                return `<button type="button" data-action="filter-error-telemetry" data-error-source="${escapeHtml(src)}" class="${cls}">${escapeHtml(src === 'ALL' ? 'All Sources' : src)}</button>`;
+              })
+              .join('')}
+          </div>
+          <button type="button" data-action="refresh-error-telemetry" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition">
+            ↻ Refresh Telemetry
+          </button>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          ${
+            items.length === 0
+              ? '<div class="p-8 text-center text-xs text-slate-400">No sanitized error telemetry events recorded for this filter.</div>'
+              : `<div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse">
+                    <thead>
+                      <tr class="bg-slate-50 border-b border-slate-200 text-[10px] font-extrabold text-slate-500 uppercase tracking-wider">
+                        <th class="px-4 py-3">Source / Severity</th>
+                        <th class="px-4 py-3">Error &amp; Sanitized Message</th>
+                        <th class="px-4 py-3">Version / OS</th>
+                        <th class="px-4 py-3 text-right">Count</th>
+                        <th class="px-4 py-3">Last Seen</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 text-xs">
+                      ${items
+                        .map((item) => {
+                          const sevCls =
+                            item.severity === 'CRITICAL'
+                              ? 'bg-rose-100 text-rose-700 border-rose-200'
+                              : item.severity === 'WARNING'
+                                ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200';
+                          return `
+                            <tr class="hover:bg-slate-50/70 align-top">
+                              <td class="px-4 py-3 space-y-1 whitespace-nowrap">
+                                <div class="font-mono text-[11px] font-bold text-slate-800">${escapeHtml(item.source)}</div>
+                                <span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold border ${sevCls}">${escapeHtml(item.severity)}</span>
+                              </td>
+                              <td class="px-4 py-3 max-w-md space-y-1">
+                                <div class="font-bold text-slate-900">${escapeHtml(item.errorName)}</div>
+                                <div class="text-slate-600 break-words">${escapeHtml(item.message)}</div>
+                                <div class="flex flex-wrap items-center gap-2 text-[10px] font-mono text-slate-400">
+                                  <span>hash:${escapeHtml(item.stackHash)}</span>
+                                  ${item.route ? `<span>route:${escapeHtml(item.route)}</span>` : ''}
+                                  ${item.component ? `<span>comp:${escapeHtml(item.component)}</span>` : ''}
+                                </div>
+                              </td>
+                              <td class="px-4 py-3 whitespace-nowrap space-y-0.5">
+                                <div class="font-mono font-bold text-slate-800">v${escapeHtml(item.appVersion)}</div>
+                                <div class="text-[11px] text-slate-500">${escapeHtml(item.os)}</div>
+                              </td>
+                              <td class="px-4 py-3 text-right whitespace-nowrap">
+                                <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-mono font-bold">${Number(item.count || 1)}x</span>
+                              </td>
+                              <td class="px-4 py-3 whitespace-nowrap text-[11px] text-slate-500 font-mono">
+                                ${escapeHtml(item.lastSeenAt)}
+                              </td>
+                            </tr>
+                          `;
+                        })
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>`
+          }
+        </div>
+      </div>
+    `;
+  }
+
   async function approvePayment(id) {
     if (!confirm('Approve this payment and immediately activate the user subscription?')) return;
     const res = await apiFetch(`/api/v1/admin/payments/${encodeURIComponent(id)}/approve`, { method: 'POST' });
@@ -2851,6 +2997,14 @@
       case 'save-feature-flag': {
         const flagKey = actionEl.getAttribute('data-flag-key');
         if (flagKey) saveFeatureFlagConfig(flagKey, actionEl);
+        break;
+      }
+      case 'refresh-error-telemetry':
+        renderErrorTelemetry();
+        break;
+      case 'filter-error-telemetry': {
+        const src = actionEl.getAttribute('data-error-source') || 'ALL';
+        renderErrorTelemetry(src);
         break;
       }
       default:

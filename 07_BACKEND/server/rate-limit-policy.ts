@@ -79,6 +79,13 @@ const FUNNEL_TRACK_RULE: GatewayRateLimitRule = {
   message: 'Funnel tracking rate limit exceeded. Please slow down requests.',
 };
 
+const ERROR_TELEMETRY_RULE: GatewayRateLimitRule = {
+  id: 'error_telemetry',
+  windowMs: 60_000,
+  maxRequests: 20,
+  message: 'Too many telemetry error reports from this IP. Please slow down.',
+};
+
 const PUBLIC_CATALOG_READ_RULE: GatewayRateLimitRule = {
   id: 'public_catalog_read',
   windowMs: 60_000,
@@ -182,6 +189,10 @@ export function resolveGatewayRoutePolicy(rawPathname: string, method: string): 
 
   if (normalizedPath === '/api/v1/funnel/track' && upperMethod === 'POST') {
     return FUNNEL_TRACK_RULE;
+  }
+
+  if (normalizedPath === '/api/v1/telemetry/error' && upperMethod === 'POST') {
+    return ERROR_TELEMETRY_RULE;
   }
 
   if ((upperMethod === 'GET' || upperMethod === 'HEAD') && PUBLIC_READ_PATHS.has(normalizedPath)) {

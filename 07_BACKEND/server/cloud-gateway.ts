@@ -23,6 +23,8 @@ import {
 } from './rate-limit-policy.js';
 import { toSafeErrorResponse } from '../utils/app-error.js';
 import { createLogger } from '../utils/logger.js';
+import { recordErrorTelemetryAsync } from '../services/error-telemetry-service.js';
+import { APP_VERSION } from '../../10_CONFIG/shared/version.js';
 
 const log = createLogger('cloud-gateway');
 import {
@@ -292,7 +294,7 @@ export async function createFastifyCloudGateway(
   );
 
   // 5. Global Safe Error Handler (never leak raw err.message / stack / DB errors)
-  app.setErrorHandler((err: Error & { code?: string; statusCode?: number }, _request, reply) => {
+  app.setErrorHandler((err: Error & { code?: string; statusCode?: number }, request, reply) => {
     if (err?.code === 'FST_ERR_CTP_BODY_TOO_LARGE' || err?.statusCode === 413) {
       return reply.code(413).send({
         success: false,
@@ -301,6 +303,31 @@ export async function createFastifyCloudGateway(
       });
     }
     const safe = toSafeErrorResponse(err, { fallbackStatus: 500 });
+    const routePath = (request.url || '/').split('?')[0];
+    if (safe.statusCode >= 500) {
+      log.error('Unhandled Fastify gateway 5xx error', {
+        method: request.method,
+        route: routePath,
+        statusCode: safe.statusCode,
+        code: safe.code,
+        err,
+      });
+      void recordErrorTelemetryAsync({
+        source: 'gateway',
+        appVersion: APP_VERSION,
+        os: `${process.platform}-${process.arch}`,
+        errorName: err?.name || 'GatewayUnhandledError',
+        message: err?.message || safe.message,
+        stack: err?.stack,
+        route: routePath,
+        statusCode: safe.statusCode,
+        severity: 'CRITICAL',
+      }).catch((telErr: unknown) => {
+        log.debug('Gateway telemetry persistence skipped', {
+          err: telErr instanceof Error ? telErr.message : String(telErr),
+        });
+      });
+    }
     return reply.code(safe.statusCode).send({
       success: false,
       error: safe.message,
@@ -334,6 +361,7 @@ export async function createFastifyCloudGateway(
       '/api/v1/pricing',
       '/api/v1/updates',
       '/api/v1/funnel',
+      '/api/v1/telemetry',
       '/api/v1/me',
       '/me',
     ],

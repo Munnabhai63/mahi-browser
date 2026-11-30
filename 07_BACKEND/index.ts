@@ -20,6 +20,8 @@ import { startResourceMonitoring, stopResourceMonitoring } from '../03_HARDWARE/
 import { provisionEngineOnStartup } from '../02_BROWSER/managed-engine.js';
 import { releaseAllCloudLocks } from '../08_SECURITY/cloud-sync-service.js';
 import { getWritableUserDataDir, getBundledResourcePath, isAppPackaged } from './utils/runtime-paths.js';
+import { dispatchTelemetryReportAsync } from './services/error-telemetry-client.js';
+import { APP_VERSION } from '../10_CONFIG/shared/version.js';
 import { createLogger } from './utils/logger.js';
 const log = createLogger('index');
 
@@ -108,12 +110,32 @@ export function logCheckpoint(stepName: string, detail?: string): void {
 // -------------------------------------------------------------
 process.on('uncaughtException', (error: Error) => {
   writeCrashLog('UNCAUGHT_EXCEPTION', error.message, error.stack);
+  void dispatchTelemetryReportAsync({
+    source: 'desktop-main',
+    appVersion: APP_VERSION,
+    os: `${process.platform}-${process.arch}`,
+    errorName: error?.name || 'UncaughtException',
+    message: error?.message || 'Unhandled main process exception',
+    stack: error?.stack,
+    severity: 'CRITICAL',
+    component: 'uncaughtException',
+  });
 });
 
 process.on('unhandledRejection', (reason: unknown) => {
   const msg = reason instanceof Error ? reason.message : String(reason);
   const stack = reason instanceof Error ? reason.stack : undefined;
   writeCrashLog('UNHANDLED_REJECTION', msg, stack);
+  void dispatchTelemetryReportAsync({
+    source: 'desktop-main',
+    appVersion: APP_VERSION,
+    os: `${process.platform}-${process.arch}`,
+    errorName: reason instanceof Error ? reason.name || 'UnhandledRejection' : 'UnhandledRejection',
+    message: msg,
+    stack,
+    severity: 'ERROR',
+    component: 'unhandledRejection',
+  });
 });
 
 // Clear previous crash logs on fresh startup
@@ -340,6 +362,15 @@ function createWindow(): void {
   // Recover from renderer crashes
   mainWindow.webContents.on('render-process-gone', (_e, details) => {
     writeCrashLog('RENDERER_PROCESS_GONE', `Reason: ${details.reason}, Exit Code: ${details.exitCode}`);
+    void dispatchTelemetryReportAsync({
+      source: 'desktop-main',
+      appVersion: APP_VERSION,
+      os: `${process.platform}-${process.arch}`,
+      errorName: 'RendererProcessGone',
+      message: `Renderer process exited (${details.reason}, code=${details.exitCode})`,
+      severity: 'CRITICAL',
+      component: 'render-process-gone',
+    });
     if (mainWindow && !mainWindow.isDestroyed()) {
       setTimeout(() => {
         if (mainWindow && !mainWindow.isDestroyed()) {
