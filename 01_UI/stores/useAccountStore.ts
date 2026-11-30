@@ -16,6 +16,10 @@ import type {
   FeatureCapability,
 } from '../../10_CONFIG/shared/types/commercial.js';
 import type { CreateProfileDTO, Profile } from '../../10_CONFIG/shared/types/profile.js';
+import {
+  TRIAL_DEFAULT_PLAN_ID,
+  hasPlanCapabilityFallback,
+} from '../../10_CONFIG/shared/plans.js';
 import { useProfileStore } from './useProfileStore.js';
 
 function getErrorMessage(err: unknown, fallback: string): string {
@@ -532,7 +536,7 @@ export const useAccountStore = create<AccountState>()(
           return { success: false, error: 'Trial activation API unavailable' };
         }
         try {
-          const res = await window.mahiAPI.accountActivateTrial(planId || 'professional_50');
+          const res = await window.mahiAPI.accountActivateTrial(planId || TRIAL_DEFAULT_PLAN_ID);
           if (res?.success) {
             await get().fetchPlanLimits({ force: true });
             await get().fetchTrialStatus();
@@ -705,45 +709,15 @@ export const useAccountStore = create<AccountState>()(
           return capValue;
         }
 
-        // 2. Basic capabilities available to everyone (FREE and up)
-        if (cap === 'profile.basic' || cap === 'proxy.custom') return true;
-
-        // 3. Determine effective plan and tier
-        const plan = (planLimits?.plan || currentUser?.planName || '').toLowerCase().trim();
-        const isPro = planLimits?.isPro || false;
-
-        const isBusiness = (
-          plan === 'business' ||
-          plan === 'plan_business' ||
-          plan === 'enterprise' ||
-          plan === 'plan_enterprise' ||
-          plan === 'enterprise_custom' ||
-          plan === 'mahi_ultimate' ||
-          plan === 'ultimate' ||
-          plan.startsWith('business_') ||
-          plan.startsWith('team_') ||
-          plan === 'team' ||
-          planLimits?.tier === 'BUSINESS' ||
-          entitlements?.plan?.tier === 'BUSINESS' ||
-          entitlements?.plan?.tier === 'ENTERPRISE'
+        // 2. Determine effective plan and tier via shared classifier
+        return hasPlanCapabilityFallback(
+          {
+            plan: planLimits?.plan || currentUser?.planName,
+            isPro: planLimits?.isPro,
+            tier: entitlements?.plan?.tier || planLimits?.tier,
+          },
+          cap
         );
-
-        // Features requiring BUSINESS tier
-        if (cap === 'workspace.team') {
-          return isBusiness;
-        }
-
-        // Features requiring PRO tier (included in both PRO and BUSINESS)
-        const isProOrBusiness =
-          isBusiness ||
-          isPro ||
-          plan === 'pro' ||
-          plan === 'trial' ||
-          plan.startsWith('pro_') ||
-          plan.startsWith('professional_') ||
-          plan.startsWith('mahi_') ||
-          plan === 'starter';
-        return isProOrBusiness;
       },
 
       fetchUserDevices: async () => {

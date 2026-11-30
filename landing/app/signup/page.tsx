@@ -6,23 +6,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { BRAND } from '../../lib/brand';
 import { extractSafeRedirectParam } from '../../lib/redirect';
+import type { StandardBillingCycle } from '../../../10_CONFIG/shared/types/commercial';
+import {
+  getBillingCycleForPublicPlan,
+  normalizeStandardBillingCycle,
+} from '../../../10_CONFIG/shared/plans';
 
-type CheckoutBillingCycle = 'MONTHLY' | 'SEMI_ANNUAL' | 'ANNUAL';
-
-function getBillingCycleForPlan(planId: string): CheckoutBillingCycle {
-  const norm = planId.toLowerCase();
-  if (norm === 'starter' || norm === 'mahi_starter' || norm === 'plan_1month') return 'MONTHLY';
-  if (norm === 'growth' || norm === 'mahi_growth' || norm === 'plan_6months') return 'SEMI_ANNUAL';
-  return 'ANNUAL';
-}
-
-function normalizeUrlBillingCycle(raw?: string | null): CheckoutBillingCycle | null {
-  const upper = (raw || '').trim().toUpperCase();
-  if (upper === 'MONTHLY' || upper === 'SEMI_ANNUAL' || upper === 'ANNUAL') {
-    return upper;
-  }
-  return null;
-}
+type CheckoutBillingCycle = StandardBillingCycle;
 
 export default function SignupPage() {
   const [name, setName] = useState('');
@@ -41,7 +31,7 @@ export default function SignupPage() {
       const params = new URLSearchParams(window.location.search);
       const p = params.get('plan');
       const cur = (params.get('currency') || '').toUpperCase();
-      const cycleParam = normalizeUrlBillingCycle(params.get('billingCycle'));
+      const cycleParam = normalizeStandardBillingCycle(params.get('billingCycle'));
       const safeRedir = extractSafeRedirectParam(params);
       if (p) setPlanId(p);
       if (cycleParam) setBillingCycleOverride(cycleParam);
@@ -54,7 +44,7 @@ export default function SignupPage() {
   const isUsdPaidFlow = currency === 'USD' && isPaidPlan;
   const isInrPaidFlow = currency === 'INR' && isPaidPlan;
   const isPaidCheckoutFlow = isUsdPaidFlow || isInrPaidFlow;
-  const effectiveCycle = billingCycleOverride ?? getBillingCycleForPlan(planId);
+  const effectiveCycle = billingCycleOverride ?? getBillingCycleForPublicPlan(planId);
   const checkoutCurrency: 'INR' | 'USD' = currency === 'USD' ? 'USD' : 'INR';
   const fallbackPricingCheckoutUrl = `/pricing?plan=${encodeURIComponent(planId)}&currency=${checkoutCurrency}&autoCheckout=1`;
 

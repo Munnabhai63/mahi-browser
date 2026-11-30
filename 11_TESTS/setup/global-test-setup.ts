@@ -9,7 +9,10 @@ import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
 
-const testIsolatedAppdata = path.join(os.tmpdir(), `mahi-test-isolated-appdata-${process.pid}`);
+const testIsolatedAppdata = path.join(
+  os.tmpdir(),
+  `mahi-test-isolated-appdata-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+);
 const testIsolatedXdgConfig = path.join(testIsolatedAppdata, '.config');
 for (const dir of [testIsolatedAppdata, testIsolatedXdgConfig]) {
   if (!fs.existsSync(dir)) {

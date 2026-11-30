@@ -14,6 +14,7 @@ import {
 import { useAccountStore } from '../stores/useAccountStore.js';
 import { useProfileStore } from '../stores/useProfileStore.js';
 import { useLicenseStore } from '../stores/useLicenseStore.js';
+import { getPlanDisplaySummary } from '../../10_CONFIG/shared/plans.js';
 import type { NavigationPage } from './Sidebar.js';
 
 interface AccountDropdownProps {
@@ -45,41 +46,19 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
 
   const currentLicenseStatus = useLicenseStore((state) => state.currentLicenseStatus);
   const isLicensePro = Boolean(currentLicenseStatus?.isValid && currentLicenseStatus?.status === 'ACTIVE');
-  const isAccountPro = Boolean(
-    planLimits?.isPro ||
-    planLimits?.plan === 'pro' ||
-    planLimits?.plan === 'plan_pro' ||
-    planLimits?.plan?.includes('pro') ||
-    planLimits?.plan === 'trial' ||
-    currentUser?.planName?.toUpperCase() === 'PRO' ||
-    currentUser?.planName?.toUpperCase() === 'PLAN_PRO' ||
-    currentUser?.planName?.toUpperCase()?.includes('PRO') ||
-    currentUser?.planName?.toUpperCase() === 'TRIAL'
-  );
-  const isPro = isLicensePro || isAccountPro;
-
-  const currentPlan = (planLimits?.plan || currentUser?.planName || (isPro ? 'pro' : 'free')).toLowerCase();
-  const isBusiness = Boolean(
-    planLimits?.tier === 'BUSINESS' ||
-    currentPlan === 'business' ||
-    currentPlan === 'plan_business' ||
-    currentPlan.startsWith('business_') ||
-    currentPlan === 'team' ||
-    currentPlan.startsWith('team_') ||
-    currentPlan === 'enterprise' ||
-    currentPlan === 'plan_enterprise' ||
-    currentPlan === 'mahi_ultimate' ||
-    currentPlan === 'ultimate' ||
-    currentUser?.planName?.toUpperCase() === 'BUSINESS'
-  );
-
-  const isPaidOrTrial = isBusiness || isPro || currentPlan === 'pro' || currentPlan === 'plan_pro' || currentPlan.includes('pro') || currentPlan === 'trial' || currentPlan === 'starter' || currentPlan.startsWith('pro_') || currentPlan.startsWith('professional_') || currentPlan.startsWith('mahi_');
-  const planBadgeText = isBusiness
-    ? ((currentPlan === 'enterprise' || currentPlan === 'plan_enterprise') ? 'ENTERPRISE' : currentPlan.includes('team') ? 'TEAM' : 'BUSINESS')
-    : currentPlan === 'trial' ? 'TRIAL'
-    : (currentPlan === 'pro' || currentPlan === 'plan_pro' || currentPlan.includes('pro') || currentPlan.startsWith('pro_') || currentPlan.startsWith('professional_')) ? 'PRO'
-    : currentPlan === 'starter' ? 'STARTER'
-    : (isPro ? 'PRO' : 'FREE');
+  const {
+    currentPlan,
+    isBusiness,
+    isPro,
+    isPaidOrTrial,
+    badgeLabel: planBadgeText,
+  } = getPlanDisplaySummary({
+    plan: planLimits?.plan,
+    fallbackPlanName: currentUser?.planName,
+    tier: planLimits?.tier,
+    isPro: planLimits?.isPro,
+    isLicensePro,
+  });
 
   // Load authenticated session on mount
   useEffect(() => {

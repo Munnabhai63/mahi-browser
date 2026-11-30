@@ -18,6 +18,12 @@ import type {
   TrialConfig,
   BillingCycleType,
 } from '../../10_CONFIG/shared/types/commercial.js';
+import {
+  DEFAULT_PUBLIC_PLAN_SPECS,
+  TRIAL_DEFAULT_PLAN_ID,
+  normalizeLegacyPlanId,
+  resolveBillingCyclePeriod,
+} from '../../10_CONFIG/shared/plans.js';
 
 // ─── Capability Templates ──────────────────────────────────────────────────────
 
@@ -334,23 +340,23 @@ export const CANONICAL_PLAN_CATALOG: Record<CanonicalPlanId, CanonicalPlanDefini
 
   'mahi_starter': {
     planId: 'mahi_starter',
-    displayName: 'Starter',
-    category: 'PERSONAL',
-    tier: 'PRO',
-    tierRank: 25,
+    displayName: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.name,
+    category: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.category,
+    tier: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.tier,
+    tierRank: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.tierRank,
     currency: 'INR',
     priceMode: 'FIXED',
-    profileLimit: 25,
-    seatLimit: 1,
-    cloudMinutesMonthly: 30,
-    proxyDataGbMonthly: 0,
-    automationConcurrency: 3,
-    apiRequestsMonthly: 0,
-    workspaceLimit: 0,
-    durationDays: 30,
-    defaultBillingCycle: 'MONTHLY',
-    proxySlotLimit: 25,
-    cloudBackupLimit: 0,
+    profileLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.profileLimit,
+    seatLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.seatLimit,
+    cloudMinutesMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.cloudMinutesMonthly,
+    proxyDataGbMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.proxyDataGbMonthly,
+    automationConcurrency: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.concurrentLimit,
+    apiRequestsMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.apiRequestsMonthly,
+    workspaceLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.workspaceLimit,
+    durationDays: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.durationDays,
+    defaultBillingCycle: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.defaultBillingCycle,
+    proxySlotLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.proxySlotLimit,
+    cloudBackupLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.cloudBackupLimit,
     capabilities: MAHI_STARTER_CAPABILITIES,
     status: 'ACTIVE',
     displayOrder: 10,
@@ -358,23 +364,23 @@ export const CANONICAL_PLAN_CATALOG: Record<CanonicalPlanId, CanonicalPlanDefini
 
   'mahi_growth': {
     planId: 'mahi_growth',
-    displayName: 'Growth',
-    category: 'PERSONAL',
-    tier: 'PRO',
-    tierRank: 50,
+    displayName: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.name,
+    category: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.category,
+    tier: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.tier,
+    tierRank: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.tierRank,
     currency: 'INR',
     priceMode: 'FIXED',
-    profileLimit: 100,
-    seatLimit: 1,
-    cloudMinutesMonthly: 30,
-    proxyDataGbMonthly: 2,
-    automationConcurrency: 10,
-    apiRequestsMonthly: 1000,
-    workspaceLimit: 0,
-    durationDays: 180,
-    defaultBillingCycle: 'SEMI_ANNUAL',
-    proxySlotLimit: -1,
-    cloudBackupLimit: 25,
+    profileLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.profileLimit,
+    seatLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.seatLimit,
+    cloudMinutesMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.cloudMinutesMonthly,
+    proxyDataGbMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.proxyDataGbMonthly,
+    automationConcurrency: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.concurrentLimit,
+    apiRequestsMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.apiRequestsMonthly,
+    workspaceLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.workspaceLimit,
+    durationDays: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.durationDays,
+    defaultBillingCycle: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.defaultBillingCycle,
+    proxySlotLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.proxySlotLimit,
+    cloudBackupLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.cloudBackupLimit,
     capabilities: PRO_100_CAPABILITIES,
     status: 'ACTIVE',
     displayOrder: 11,
@@ -382,23 +388,23 @@ export const CANONICAL_PLAN_CATALOG: Record<CanonicalPlanId, CanonicalPlanDefini
 
   'mahi_ultimate': {
     planId: 'mahi_ultimate',
-    displayName: 'Ultimate',
-    category: 'BUSINESS',
-    tier: 'BUSINESS',
-    tierRank: 100,
+    displayName: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.name,
+    category: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.category,
+    tier: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.tier,
+    tierRank: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.tierRank,
     currency: 'INR',
     priceMode: 'FIXED',
-    profileLimit: 1000000,
-    seatLimit: 2,
-    cloudMinutesMonthly: 100,
-    proxyDataGbMonthly: 10,
-    automationConcurrency: 25,
-    apiRequestsMonthly: 10000,
-    workspaceLimit: 2,
-    durationDays: 365,
-    defaultBillingCycle: 'ANNUAL',
-    proxySlotLimit: -1,
-    cloudBackupLimit: -1,
+    profileLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.profileLimit,
+    seatLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.seatLimit,
+    cloudMinutesMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.cloudMinutesMonthly,
+    proxyDataGbMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.proxyDataGbMonthly,
+    automationConcurrency: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.concurrentLimit,
+    apiRequestsMonthly: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.apiRequestsMonthly,
+    workspaceLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.workspaceLimit,
+    durationDays: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.durationDays,
+    defaultBillingCycle: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.defaultBillingCycle,
+    proxySlotLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.proxySlotLimit,
+    cloudBackupLimit: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.cloudBackupLimit,
     capabilities: BUSINESS_ALL_CAPABILITIES,
     status: 'ACTIVE',
     displayOrder: 12,
@@ -423,16 +429,31 @@ export const INITIAL_PLAN_PRICES: PlanPrice[] = [
   { planId: 'business_scale',      monthlyPricePaise: 499900,  annualPricePaise: 249900,  currency: 'INR' },
   { planId: 'business_enterprise', monthlyPricePaise: 599900,  annualPricePaise: 299900,  currency: 'INR' },
   { planId: 'enterprise_custom',   monthlyPricePaise: 0,       annualPricePaise: 0,       currency: 'INR' }, // Custom pricing
-  { planId: 'mahi_starter',        monthlyPricePaise: 59900,   annualPricePaise: 59900,   currency: 'INR' },
-  { planId: 'mahi_growth',         monthlyPricePaise: 16650,   annualPricePaise: 99900,   currency: 'INR' },
-  { planId: 'mahi_ultimate',       monthlyPricePaise: 12492,   annualPricePaise: 149900,  currency: 'INR' },
+  {
+    planId: 'mahi_starter',
+    monthlyPricePaise: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.monthlyPricePaise,
+    annualPricePaise: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.annualPricePaise,
+    currency: 'INR',
+  },
+  {
+    planId: 'mahi_growth',
+    monthlyPricePaise: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.monthlyPricePaise,
+    annualPricePaise: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.annualPricePaise,
+    currency: 'INR',
+  },
+  {
+    planId: 'mahi_ultimate',
+    monthlyPricePaise: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.monthlyPricePaise,
+    annualPricePaise: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.annualPricePaise,
+    currency: 'INR',
+  },
 ];
 
 // ─── Trial Configuration ───────────────────────────────────────────────────────
 
 export const TRIAL_CONFIG: TrialConfig = {
   durationDays: 7,
-  trialPlanId: 'professional_50',
+  trialPlanId: TRIAL_DEFAULT_PLAN_ID,
   cardRequired: false,
   maxTrialsPerAccount: 1,
 };
@@ -683,9 +704,18 @@ export const INITIAL_PLAN_PRICES_USD: Record<CanonicalPlanId, { monthlyCents: nu
   'business_scale': { monthlyCents: 6000, annualCents: 3000 },
   'business_enterprise': { monthlyCents: 7200, annualCents: 3600 },
   'enterprise_custom': { monthlyCents: 0, annualCents: 0 },
-  'mahi_starter': { monthlyCents: 900, annualCents: 900 },
-  'mahi_growth': { monthlyCents: 250, annualCents: 1500 },
-  'mahi_ultimate': { monthlyCents: 200, annualCents: 2400 },
+  'mahi_starter': {
+    monthlyCents: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.monthlyUsdCents,
+    annualCents: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.annualUsdCents,
+  },
+  'mahi_growth': {
+    monthlyCents: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.monthlyUsdCents,
+    annualCents: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.annualUsdCents,
+  },
+  'mahi_ultimate': {
+    monthlyCents: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.monthlyUsdCents,
+    annualCents: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.annualUsdCents,
+  },
 };
 
 export type BillingCurrencyInput = 'INR' | 'USD' | 'USDT' | 'USDC' | string;
@@ -796,27 +826,8 @@ export interface AuthoritativeOrderTotal {
  */
 export function normalizeBillingCycle(rawCycle?: string, planId?: string): BillingCycleType {
   const canonicalId = planId ? legacyPlanIdToCanonical(planId) : null;
-  const upper = (rawCycle || '').toUpperCase().trim();
-
-  if (upper === 'SEMI_ANNUAL' || upper === 'SEMIANNUAL' || upper === '6_MONTHS' || upper === '6MONTHS' || upper === '6M' || upper === 'HALF_YEARLY') {
-    return 'SEMI_ANNUAL';
-  }
-  if (upper === 'QUARTERLY' || upper === '3_MONTHS' || upper === '3MONTHS' || upper === '3M') {
-    return 'QUARTERLY';
-  }
-  if (upper === 'MONTHLY' || upper === '1_MONTH' || upper === '1MONTH' || upper === '1M') {
-    return canonicalId === 'mahi_growth' ? 'SEMI_ANNUAL' : 'MONTHLY';
-  }
-  if (upper === 'ANNUAL' || upper === 'YEARLY' || upper === '1_YEAR' || upper === '1YEAR' || upper === '1Y') {
-    if (canonicalId === 'mahi_growth') return 'SEMI_ANNUAL';
-    return 'ANNUAL';
-  }
-
-  const defaultCycle = canonicalId ? CANONICAL_PLAN_CATALOG[canonicalId]?.defaultBillingCycle : undefined;
-  if (defaultCycle) {
-    return defaultCycle;
-  }
-  return 'MONTHLY';
+  const catalogDefaultCycle = canonicalId ? CANONICAL_PLAN_CATALOG[canonicalId]?.defaultBillingCycle : undefined;
+  return resolveBillingCyclePeriod(rawCycle, planId, catalogDefaultCycle);
 }
 
 /**
@@ -944,50 +955,8 @@ export function calculateAuthoritativeOrderTotal(options: OrderTotalOptions): Au
 
 /**
  * Maps legacy and short plan IDs to canonical plan IDs.
- * Returns null if the plan ID is not recognized.
+ * Delegates to the single canonical `normalizeLegacyPlanId()` boundary.
  */
 export function legacyPlanIdToCanonical(legacyId: string): CanonicalPlanId | null {
-  const norm = (legacyId || '').toLowerCase().trim();
-  if (!norm) return 'free';
-  const map: Record<string, CanonicalPlanId> = {
-    'free': 'free',
-    'plan_free': 'free',
-    'starter': 'mahi_starter',
-    'growth': 'mahi_growth',
-    'ultimate': 'mahi_ultimate',
-    'plan_1month': 'mahi_starter',
-    'plan_6months': 'mahi_growth',
-    'plan_1year': 'mahi_ultimate',
-    'annual': 'mahi_ultimate',
-    'yearly': 'mahi_ultimate',
-    'mahi_starter': 'mahi_starter',
-    'mahi_growth': 'mahi_growth',
-    'mahi_ultimate': 'mahi_ultimate',
-    'pro_10': 'professional_10',
-    'professional_10': 'professional_10',
-    'pro_25': 'professional_25',
-    'professional_25': 'professional_25',
-    'pro_50': 'professional_50',
-    'professional_50': 'professional_50',
-    'pro_100': 'professional_100',
-    'professional_100': 'professional_100',
-    'pro': 'professional_100',
-    'trial': 'professional_100',
-    'plan_pro': 'professional_100',
-    'team': 'business_growth',
-    'team_50': 'business_starter',
-    'team_100': 'business_growth',
-    'team_200': 'business_scale',
-    'team_300': 'business_enterprise',
-    'business': 'business_growth',
-    'business_starter': 'business_starter',
-    'business_growth': 'business_growth',
-    'business_scale': 'business_scale',
-    'business_enterprise': 'business_enterprise',
-    'plan_business': 'business_growth',
-    'enterprise': 'business_enterprise',
-    'enterprise_custom': 'enterprise_custom',
-    'plan_enterprise': 'enterprise_custom',
-  };
-  return map[norm] || (CANONICAL_PLAN_CATALOG[norm as CanonicalPlanId] ? (norm as CanonicalPlanId) : null);
+  return normalizeLegacyPlanId(legacyId);
 }

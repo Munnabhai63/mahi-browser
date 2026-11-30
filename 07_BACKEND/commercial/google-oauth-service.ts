@@ -10,6 +10,10 @@ import {
   type AuthUserUnifiedRow,
 } from '../../05_AUTH/user-model-unifier.js';
 import { CANONICAL_PLAN_CATALOG } from './canonical-plan-catalog.js';
+import {
+  TRIAL_DEFAULT_PLAN_ID,
+  normalizeLegacyPlanId,
+} from '../../10_CONFIG/shared/plans.js';
 import { recordFunnelEvent, recordFunnelEventAsync } from './funnel-service.js';
 import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 import {
@@ -287,24 +291,12 @@ export function resolvePostAuthRedirect(params: {
  * Validates a planId against the canonical plan catalog or known aliases
  */
 export function normalizePlanId(planId?: string): string {
-  if (!planId) return 'professional_50';
-  const clean = planId.trim().toLowerCase();
-  if (CANONICAL_PLAN_CATALOG[clean as keyof typeof CANONICAL_PLAN_CATALOG]) {
-    return clean;
-  }
-  // Aliases
-  if (clean === 'starter' || clean === 'plan_1month') return 'mahi_starter';
-  if (clean === 'growth' || clean === 'plan_6months') return 'mahi_growth';
-  if (clean === 'ultimate' || clean === 'plan_1year' || clean === 'annual' || clean === 'yearly') return 'mahi_ultimate';
-  if (clean === 'pro_10') return 'professional_10';
-  if (clean === 'pro_25') return 'professional_25';
-  if (clean === 'pro_50') return 'professional_50';
-  if (clean === 'pro_100') return 'professional_100';
-  if (clean === 'team_50') return 'business_starter';
-  if (clean === 'team_100') return 'business_growth';
-  if (clean === 'team_200') return 'business_scale';
-  if (clean === 'team_300') return 'business_enterprise';
-  return 'professional_50';
+  return (
+    normalizeLegacyPlanId(planId, {
+      emptyFallback: TRIAL_DEFAULT_PLAN_ID,
+      unknownFallback: TRIAL_DEFAULT_PLAN_ID,
+    }) || TRIAL_DEFAULT_PLAN_ID
+  );
 }
 
 function buildOAuthAuthorizationParams(params: {

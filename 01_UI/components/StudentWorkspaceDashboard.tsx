@@ -19,6 +19,7 @@ import { useProxyStore } from '../stores/useProxyStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { CountryFlag } from './CountryFlag.js';
 import type { FleetResourceSummary } from '../../10_CONFIG/shared/types/resources.js';
+import { getPlanDisplaySummary } from '../../10_CONFIG/shared/plans.js';
 import type { NavigationPage } from './Sidebar.js';
 
 interface StudentWorkspaceDashboardProps {
@@ -80,35 +81,17 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
   };
 
   const isLicensePro = Boolean(currentLicenseStatus?.isValid && currentLicenseStatus.status === 'ACTIVE');
-  const currentPlan = (planLimits?.plan || currentUser?.planName || '').toLowerCase();
-  const isBusiness = Boolean(
-    planLimits?.tier === 'BUSINESS' ||
-    currentPlan === 'business' ||
-    currentPlan.startsWith('business_') ||
-    currentPlan === 'team' ||
-    currentPlan.startsWith('team_') ||
-    currentPlan === 'enterprise' ||
-    currentUser?.planName?.toUpperCase() === 'BUSINESS'
-  );
-  const isAccountPaid = Boolean(
-    planLimits?.isPro ||
-    isBusiness ||
-    currentPlan === 'pro' ||
-    currentPlan === 'plan_pro' ||
-    currentPlan.includes('pro') ||
-    currentPlan === 'trial' ||
-    currentPlan.startsWith('pro_') ||
-    currentPlan.startsWith('professional_') ||
-    currentUser?.planName?.toUpperCase() === 'PRO' ||
-    currentUser?.planName?.toUpperCase() === 'PLAN_PRO' ||
-    currentUser?.planName?.toUpperCase()?.includes('PRO') ||
-    currentUser?.planName?.toUpperCase() === 'TRIAL'
-  );
-  const isProActive = isLicensePro || isAccountPaid;
-  const planBadgeTitle = isBusiness
-    ? (currentPlan === 'enterprise' ? 'MAHI ENTERPRISE' : currentPlan.includes('team') ? 'MAHI TEAM' : 'MAHI BUSINESS')
-    : currentPlan === 'trial' ? 'MAHI TRIAL'
-    : (isProActive ? 'MAHI PRO' : 'MAHI FREE');
+  const {
+    isBusiness,
+    isPaidOrTrial: isProActive,
+    workspaceBadgeTitle: planBadgeTitle,
+  } = getPlanDisplaySummary({
+    plan: planLimits?.plan,
+    fallbackPlanName: currentUser?.planName,
+    tier: planLimits?.tier,
+    isPro: planLimits?.isPro,
+    isLicensePro,
+  });
 
   const expiryDate = planLimits?.expiresAt || currentLicenseStatus?.license?.expiresAt || null;
   const daysRemaining = expiryDate

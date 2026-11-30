@@ -1,6 +1,11 @@
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import type { CanonicalPlanId, CommercialPlan, CommercialPlanLimits, CommercialPlanTier, CommercialRole } from '../../10_CONFIG/shared/types/commercial.js';
+import {
+  CANONICAL_PUBLIC_PAID_PLAN_IDS,
+  DEFAULT_PUBLIC_PLAN_SPECS,
+  type PublicPlanId,
+} from '../../10_CONFIG/shared/plans.js';
 import { logCommercialAudit, logCommercialAuditAsync } from './commercial-audit-service.js';
 import {
   CANONICAL_PLAN_CATALOG,
@@ -57,8 +62,8 @@ function getCanonicalPlanSpec(canonicalId: string | null) {
   return (CANONICAL_PLAN_CATALOG as Record<string, (typeof CANONICAL_PLAN_CATALOG)[keyof typeof CANONICAL_PLAN_CATALOG]>)[canonicalId] || null;
 }
 
-export const LANDING_PAID_PLAN_IDS = ['mahi_starter', 'mahi_growth', 'mahi_ultimate'] as const;
-export const LANDING_SYNCED_PLAN_IDS = ['plan_free', 'mahi_starter', 'mahi_growth', 'mahi_ultimate'] as const;
+export const LANDING_PAID_PLAN_IDS = CANONICAL_PUBLIC_PAID_PLAN_IDS;
+export const LANDING_SYNCED_PLAN_IDS = ['plan_free', ...CANONICAL_PUBLIC_PAID_PLAN_IDS] as const;
 
 export interface LandingSyncedPlanSpec {
   id: (typeof LANDING_SYNCED_PLAN_IDS)[number];
@@ -83,118 +88,37 @@ export interface LandingSyncedPlanSpec {
   features: string[];
 }
 
+function toLandingSyncedPlanSpec(publicPlanId: PublicPlanId): LandingSyncedPlanSpec {
+  const s = DEFAULT_PUBLIC_PLAN_SPECS[publicPlanId];
+  return {
+    id: s.servicePlanId,
+    landingSlug: s.landingSlug,
+    name: s.serviceDisplayName,
+    tier: s.tier,
+    category: s.category,
+    billingCycle: s.billingCycle,
+    termLabel: s.termLabel,
+    billingLabelInr: s.billingLabelInr,
+    billingLabelUsd: s.billingLabelUsd,
+    defaultDurationType: s.defaultDurationType,
+    durationDays: s.durationDays,
+    priceInr: s.priceInr,
+    priceUsd: s.priceUsd,
+    monthlyEquivalentInr: s.monthlyEquivalentInr,
+    monthlyEquivalentUsd: s.monthlyEquivalentUsd,
+    savingsLabel: s.savingsLabel,
+    badge: s.badge,
+    isPopular: s.isPopular,
+    isFree: s.isFree,
+    features: [...s.serviceFeatures],
+  };
+}
+
 export const LANDING_SYNCED_PLAN_SPECS: Record<(typeof LANDING_SYNCED_PLAN_IDS)[number], LandingSyncedPlanSpec> = {
-  plan_free: {
-    id: 'plan_free',
-    landingSlug: 'free',
-    name: 'Free Trial',
-    tier: 'FREE',
-    category: 'PERSONAL',
-    billingCycle: 'FREE',
-    termLabel: 'Free Forever',
-    billingLabelInr: 'FREE FOREVER • ₹0 / MO',
-    billingLabelUsd: 'FREE FOREVER • $0 / MO',
-    defaultDurationType: '30_DAYS',
-    durationDays: 0,
-    priceInr: 0,
-    priceUsd: 0,
-    monthlyEquivalentInr: 0,
-    monthlyEquivalentUsd: 0,
-    savingsLabel: null,
-    badge: 'Free Tier',
-    isPopular: false,
-    isFree: true,
-    features: [
-      '15 Air-Gapped Profiles (Offline SQLite)',
-      'Dual Engine (Chromium 138 + Camoufox)',
-      '15 Custom Proxy Slots (HTTP/SOCKS5)',
-      '1 Active Device Seat · 2 Concurrent Windows',
-    ],
-  },
-  mahi_starter: {
-    id: 'mahi_starter',
-    landingSlug: 'starter',
-    name: 'Starter',
-    tier: 'PRO',
-    category: 'PERSONAL',
-    billingCycle: 'MONTHLY',
-    termLabel: '1 Month',
-    billingLabelInr: '1 MONTH ACCESS • ₹599 / MO',
-    billingLabelUsd: '1 MONTH ACCESS • $9 / MO',
-    defaultDurationType: '30_DAYS',
-    durationDays: 30,
-    priceInr: 599,
-    priceUsd: 9,
-    monthlyEquivalentInr: 599,
-    monthlyEquivalentUsd: 9,
-    savingsLabel: null,
-    badge: null,
-    isPopular: false,
-    isFree: false,
-    features: [
-      '25 Air-Gapped Profiles (Offline SQLite)',
-      'Dual Engine (Chromium 138 + Camoufox)',
-      '25 Custom Proxy Slots (HTTP/SOCKS5)',
-      '1 Active Device Seat · 3 Concurrent Windows',
-      'Basic Visual RPA & Bezier Humanizer',
-    ],
-  },
-  mahi_growth: {
-    id: 'mahi_growth',
-    landingSlug: 'growth',
-    name: 'Growth',
-    tier: 'PRO',
-    category: 'PERSONAL',
-    billingCycle: 'SEMI_ANNUAL',
-    termLabel: '6 Months',
-    billingLabelInr: '6 MONTHS ACCESS • ₹166 / MO (SAVE 72%)',
-    billingLabelUsd: '6 MONTHS ACCESS • $2.5 / MO (SAVE 72%)',
-    defaultDurationType: '180_DAYS',
-    durationDays: 180,
-    priceInr: 999,
-    priceUsd: 15,
-    monthlyEquivalentInr: 166,
-    monthlyEquivalentUsd: 2.5,
-    savingsLabel: 'SAVE 72%',
-    badge: 'Popular',
-    isPopular: true,
-    isFree: false,
-    features: [
-      '100 High-Entropy Profiles (Offline SQLite)',
-      'Unlimited Custom Proxies (BYOP)',
-      '25 Encrypted Cloud Backup Profiles',
-      'Visual RPA Studio, Cookie Warmer & Remote API',
-      '1 Active Device Seat · 10 Concurrent Windows',
-    ],
-  },
-  mahi_ultimate: {
-    id: 'mahi_ultimate',
-    landingSlug: 'ultimate',
-    name: 'Ultimate',
-    tier: 'BUSINESS',
-    category: 'BUSINESS',
-    billingCycle: 'ANNUAL',
-    termLabel: '1 Year',
-    billingLabelInr: 'ANNUAL ACCESS • ₹125 / MO (SAVE 79%)',
-    billingLabelUsd: 'ANNUAL ACCESS • $2.0 / MO (SAVE 79%)',
-    defaultDurationType: '1_YEAR',
-    durationDays: 365,
-    priceInr: 1499,
-    priceUsd: 24,
-    monthlyEquivalentInr: 125,
-    monthlyEquivalentUsd: 2.0,
-    savingsLabel: 'SAVE 79%',
-    badge: 'Best Value',
-    isPopular: false,
-    isFree: false,
-    features: [
-      'Unlimited Air-Gapped Profiles (Offline SQLite)',
-      'Unlimited Custom Proxies & Cloud Backup Sync',
-      'Unlimited RPA & Headless Playwright API',
-      '2 Authorized Device Workspaces · 25 Concurrent Windows',
-      '24/7 Dedicated VIP WhatsApp Support',
-    ],
-  },
+  plan_free: toLandingSyncedPlanSpec('free'),
+  mahi_starter: toLandingSyncedPlanSpec('mahi_starter'),
+  mahi_growth: toLandingSyncedPlanSpec('mahi_growth'),
+  mahi_ultimate: toLandingSyncedPlanSpec('mahi_ultimate'),
 };
 
 export interface AdminSyncedPlan extends CommercialPlan {
@@ -217,91 +141,25 @@ export interface AdminSyncedPlan extends CommercialPlan {
   features: string[];
 }
 
+function toDefaultCommercialPlanFromSpec(publicPlanId: PublicPlanId): CommercialPlan {
+  const s = DEFAULT_PUBLIC_PLAN_SPECS[publicPlanId];
+  return {
+    id: s.servicePlanId,
+    name: s.serviceDisplayName,
+    tier: s.tier,
+    priceMonthly: s.monthlyEquivalentInr,
+    priceAnnual: s.priceInr,
+    limits: { ...s.limits },
+    isActive: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+}
+
 export const DEFAULT_COMMERCIAL_PLANS: CommercialPlan[] = [
-  {
-    id: 'plan_free',
-    name: 'Free Trial',
-    tier: 'FREE',
-    priceMonthly: 0,
-    priceAnnual: 0,
-    limits: {
-      maxProfiles: 15,
-      maxDevices: 1,
-      maxConcurrentRunning: 2,
-      maxProxies: 15,
-      maxCloudBackupProfiles: 0,
-      proxyAccess: true,
-      cloudSync: false,
-      apiAccess: false,
-      rpaAutomation: false,
-      synchronizer: false,
-    },
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'mahi_starter',
-    name: 'Starter',
-    tier: 'PRO',
-    priceMonthly: 599,
-    priceAnnual: 599,
-    limits: {
-      maxProfiles: 25,
-      maxDevices: 1,
-      maxConcurrentRunning: 3,
-      maxProxies: 25,
-      maxCloudBackupProfiles: 0,
-      proxyAccess: true,
-      cloudSync: false,
-      apiAccess: false,
-      rpaAutomation: false,
-      synchronizer: false,
-    },
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'mahi_growth',
-    name: 'Growth',
-    tier: 'PRO',
-    priceMonthly: 166,
-    priceAnnual: 999,
-    limits: {
-      maxProfiles: 100,
-      maxDevices: 1,
-      maxConcurrentRunning: 10,
-      maxProxies: -1,
-      maxCloudBackupProfiles: 25,
-      proxyAccess: true,
-      cloudSync: true,
-      apiAccess: true,
-      rpaAutomation: true,
-      synchronizer: true,
-    },
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    id: 'mahi_ultimate',
-    name: 'Ultimate',
-    tier: 'BUSINESS',
-    priceMonthly: 125,
-    priceAnnual: 1499,
-    limits: {
-      maxProfiles: 1000000, // True Unlimited offline profiles
-      maxDevices: 2,
-      maxConcurrentRunning: 25,
-      maxProxies: -1,
-      maxCloudBackupProfiles: -1,
-      proxyAccess: true,
-      cloudSync: true,
-      apiAccess: true,
-      rpaAutomation: true,
-      synchronizer: true,
-    },
-    isActive: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-  },
+  toDefaultCommercialPlanFromSpec('free'),
+  toDefaultCommercialPlanFromSpec('mahi_starter'),
+  toDefaultCommercialPlanFromSpec('mahi_growth'),
+  toDefaultCommercialPlanFromSpec('mahi_ultimate'),
   {
     id: 'plan_pro',
     name: 'Professional',

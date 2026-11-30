@@ -35,7 +35,11 @@ export type PlanCategory = 'PERSONAL' | 'BUSINESS';
 
 export type PlanStatus = 'ACTIVE' | 'HIDDEN' | 'ARCHIVED';
 
-export type BillingCycleType = 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+export type StandardBillingCycle = 'MONTHLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+
+export const VALID_BILLING_CYCLES = ['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'ANNUAL'] as const;
+
+export type BillingCycleType = (typeof VALID_BILLING_CYCLES)[number];
 
 export type PricingPublishStatus = 'DRAFT' | 'PREVIEW' | 'PUBLISHING' | 'PUBLISHED' | 'PUBLISH_FAILED' | 'ROLLED_BACK';
 

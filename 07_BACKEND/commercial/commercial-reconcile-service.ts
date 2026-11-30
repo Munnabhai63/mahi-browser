@@ -14,6 +14,12 @@ import { isPostgresConfigured, getCentralRepository } from '../../06_DATABASE/ce
 import { resolvePgClient } from '../../06_DATABASE/prisma-client.js';
 import { ensurePgCommercialMirror, syncCommercialMirrorFromAuthSqlite } from '../../05_AUTH/user-model-unifier.js';
 import { CANONICAL_PLAN_CATALOG, legacyPlanIdToCanonical } from './canonical-plan-catalog.js';
+import {
+  getDefaultProfileQuotaForPlan,
+  isBusinessPlanId,
+  isPaidPlanId,
+  isTrialPlanId,
+} from '../../10_CONFIG/shared/plans.js';
 import { getCommercialPlanById } from './commercial-plan-service.js';
 import { fetchActivePgEntitlementAsync } from './pg-entitlement-resolver.js';
 import { createLogger } from '../utils/logger.js';
@@ -43,10 +49,8 @@ export function getPlanRank(planId: string | null | undefined): number {
     return CANONICAL_PLAN_CATALOG[canonicalId].tierRank;
   }
   if (planId === 'plan_free' || planId === 'free') return 0;
-  if (planId.includes('starter') || planId === 'plan_starter') return 25;
-  if (planId.includes('pro') || planId === 'plan_pro') return 100;
-  if (planId.includes('growth') || planId.includes('business')) return 200;
-  if (planId.includes('ultimate') || planId.includes('enterprise')) return 1000;
+  if (isBusinessPlanId(planId)) return planId.includes('enterprise') || planId.includes('ultimate') ? 1000 : 200;
+  if (isPaidPlanId(planId)) return planId.includes('starter') ? 25 : 100;
   return 10;
 }
 
@@ -59,11 +63,7 @@ export function getProfileQuotaForPlan(planId: string): number {
   if (canonicalId && CANONICAL_PLAN_CATALOG[canonicalId]) {
     return CANONICAL_PLAN_CATALOG[canonicalId].profileLimit;
   }
-  if (planId.includes('enterprise')) return 500;
-  if (planId.includes('business')) return 100;
-  if (planId.includes('pro')) return 50;
-  if (planId.includes('starter')) return 25;
-  return 10;
+  return getDefaultProfileQuotaForPlan(planId);
 }
 
 export async function reconcileUserPlanOnLogin(
@@ -134,7 +134,7 @@ export async function reconcileUserPlanOnLogin(
 
       if (expiredSub && currentPlan !== 'plan_free') {
         const expiredIsLowerTrial =
-          (expiredSub.plan_id === 'professional_50' || expiredSub.plan_id === 'trial_50') &&
+          isTrialPlanId(expiredSub.plan_id) &&
           getPlanRank(currentPlan) > getPlanRank(expiredSub.plan_id);
         if (expiredIsLowerTrial) {
           return { reconciled: false, planId: currentPlan };
@@ -271,7 +271,7 @@ export async function reconcileUserPlanOnLogin(
     if (expiredSub && currentPlan !== 'plan_free') {
       // Never let an expired SQLite trial (e.g. professional_50) downgrade a higher PG paid plan.
       const expiredIsLowerTrial =
-        (expiredSub.plan_id === 'professional_50' || expiredSub.plan_id === 'trial_50') &&
+        isTrialPlanId(expiredSub.plan_id) &&
         getPlanRank(currentPlan) > getPlanRank(expiredSub.plan_id);
       if (isPostgresConfigured() && expiredIsLowerTrial) {
         log.warn('[Reconcile] SQLite subscription expired but PG has active higher paid plan; skipping downgrade', {

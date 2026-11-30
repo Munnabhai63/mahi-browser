@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { initSqlEngine, setCustomDatabasePath } from '../../06_DATABASE/connection.js';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
+import { resetCachedSecretsForTesting } from '../../08_SECURITY/install-secrets.js';
 import {
   createLicense,
   activateLicense,
@@ -23,16 +24,22 @@ import { createProfile, getProfiles } from '../../02_BROWSER/services/profile-se
 describe('MAHI PRO — Secure Server-Side Licensing System Test Suite', () => {
   let tempDir: string;
   let dbPath: string;
+  const prevUserDataDir = process.env.MAHI_USER_DATA_DIR;
 
   beforeAll(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mahi-licensing-test-'));
     dbPath = path.join(tempDir, 'test_license.sqlite');
+    process.env.MAHI_USER_DATA_DIR = tempDir;
+    resetCachedSecretsForTesting();
     setCustomDatabasePath(dbPath);
     await initSqlEngine();
     await initializeDatabase();
   });
 
   afterAll(() => {
+    if (prevUserDataDir !== undefined) process.env.MAHI_USER_DATA_DIR = prevUserDataDir;
+    else delete process.env.MAHI_USER_DATA_DIR;
+    resetCachedSecretsForTesting();
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch {}

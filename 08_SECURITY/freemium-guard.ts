@@ -8,6 +8,7 @@ import { hasValidAccountSubscription, getAccountPlanLimits, isBusinessPlan, read
 import { getActiveUserId } from '../07_BACKEND/commercial/session-context.js';
 import { getWritableUserDataDir } from '../07_BACKEND/utils/runtime-paths.js';
 import { getCanonicalPlan, legacyPlanIdToCanonical } from '../07_BACKEND/commercial/canonical-plan-catalog.js';
+import { FREE_PROXY_SLOT_LIMIT, LEGACY_DEFAULT_PAID_PLAN_ID } from '../10_CONFIG/shared/plans.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 
 const log = createLogger('freemium-guard');
@@ -257,12 +258,12 @@ export function getProxyLimitsInfo(ownerId?: string): {
     if (accountLimits.isPro && accountLimits.plan) {
       effectivePlanId = accountLimits.plan;
     } else if (hasValidLicense()) {
-      effectivePlanId = 'plan_pro';
+      effectivePlanId = LEGACY_DEFAULT_PAID_PLAN_ID;
     }
   }
 
   const canonicalId = legacyPlanIdToCanonical(effectivePlanId);
-  let maxProxies = 15;
+  let maxProxies = FREE_PROXY_SLOT_LIMIT;
   if (canonicalId) {
     const def = getCanonicalPlan(canonicalId);
     if (def && typeof def.proxySlotLimit === 'number') {

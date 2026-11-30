@@ -1,3 +1,12 @@
+import type { StandardBillingCycle } from '../../../10_CONFIG/shared/types/commercial';
+import {
+  CANONICAL_PUBLIC_PAID_PLAN_IDS,
+  DEFAULT_PUBLIC_PLAN_SPECS,
+  LANDING_SLUG_TO_CANONICAL_PLAN_ID,
+  getBillingCycleForPublicPlan,
+  getTermMonthsForPublicPlan,
+} from '../../../10_CONFIG/shared/plans';
+
 export interface PlanTier {
   id: string;
   name: string;
@@ -16,7 +25,7 @@ export interface PlanTier {
   ctaHref: string;
 }
 
-export type BillingCycle = 'MONTHLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+export type BillingCycle = StandardBillingCycle;
 
 export interface SelectedPlanModalInfo {
   id: string;
@@ -26,86 +35,26 @@ export interface SelectedPlanModalInfo {
   cycle: BillingCycle;
 }
 
-export const PRICING_PLANS: PlanTier[] = [
-  {
-    id: 'starter',
-    name: 'Starter',
-    tagline: 'For solo affiliates and growth operators deploying their first stealth fleet.',
-    priceINR: 599,
-    priceUSD: 9,
-    billingLabelINR: '1 MONTH ACCESS • ₹599 / MO',
-    billingLabelUSD: '1 MONTH ACCESS • $9 / MO',
-    group1Title: 'Engines & Profiles',
-    group1Features: [
-      '25 Air-Gapped Profiles (Offline SQLite)',
-      'Dual Engine (Chromium 138 + Camoufox)',
-      '25 Custom Proxy Slots (HTTP/SOCKS5)',
-      '1 Active Device Seat',
-    ],
-    group2Title: 'Stealth & Isolation',
-    group2Features: [
-      'Zero CDP Artifacts (Rebrowser-Patches)',
-      'Natural Bézier Curves & Typing Cadence',
-      '3 Max Concurrent Browser Windows',
-      '0% Instant UPI Payments (Slice UPI)',
-    ],
-    ctaText: 'Start 1 Month',
-    ctaHref: '/signup?plan=starter',
-  },
-  {
-    id: 'growth',
-    name: 'Growth',
-    popular: true,
-    badge: 'Popular',
-    tagline: 'For agile media buyer squads, scraping clusters, and multi-store operators.',
-    priceINR: 999,
-    priceUSD: 15,
-    billingLabelINR: '6 MONTHS ACCESS • ₹166 / MO (SAVE 72%)',
-    billingLabelUSD: '6 MONTHS ACCESS • $2.5 / MO (SAVE 72%)',
-    group1Title: 'Engines & Unlocked Quotas',
-    group1Features: [
-      '100 High-Entropy Profiles (Offline SQLite)',
-      'Unlimited Custom Proxies (BYOP)',
-      'Unlimited Fingerprint Perturbation & Re-gen',
-      'Unlimited Bulk Cookie & Session Importer',
-    ],
-    group2Title: 'Workflows & Cloud Backup',
-    group2Features: [
-      'Visual RPA Studio & Cookie Warmer',
-      '25 Encrypted Cloud Backup Profiles',
-      '10 Concurrent Running Windows',
-      'Priority Chat & Ticket Support',
-    ],
-    ctaText: 'Get Growth (6 Months)',
-    ctaHref: '/signup?plan=growth',
-  },
-  {
-    id: 'ultimate',
-    name: 'Ultimate',
-    badge: 'Best Value',
-    tagline: 'For enterprise fleets requiring unlimited offline profiles and dedicated VIP support.',
-    priceINR: 1499,
-    priceUSD: 24,
-    billingLabelINR: 'ANNUAL ACCESS • ₹125 / MO (SAVE 79%)',
-    billingLabelUSD: 'ANNUAL ACCESS • $2.0 / MO (SAVE 79%)',
-    group1Title: 'Unlimited Fleets & Hardware',
-    group1Features: [
-      'Unlimited Air-Gapped Profiles (Offline SQLite)',
-      'Unlimited Dual-Engine Stealth Fingerprints',
-      'Unlimited Proxy Management & Routing',
-      'Unlimited RPA & Headless Playwright API',
-    ],
-    group2Title: 'Governance & VIP Support',
-    group2Features: [
-      'Encrypted Cloud Backup & Workspace Sync',
-      '2 Authorized Device Workspaces',
-      'Up to 25 Concurrent Running Windows',
-      '24/7 Dedicated VIP WhatsApp Support',
-    ],
-    ctaText: 'Get Ultimate (1 Year)',
-    ctaHref: '/signup?plan=ultimate',
-  },
-];
+export const PRICING_PLANS: PlanTier[] = CANONICAL_PUBLIC_PAID_PLAN_IDS.map((id) => {
+  const spec = DEFAULT_PUBLIC_PLAN_SPECS[id];
+  return {
+    id: spec.landingSlug,
+    name: spec.name,
+    tagline: spec.tagline,
+    ...(spec.isPopular ? { popular: true } : {}),
+    ...(spec.badge ? { badge: spec.badge } : {}),
+    priceINR: spec.priceInr,
+    priceUSD: spec.priceUsd,
+    billingLabelINR: spec.billingLabelInr,
+    billingLabelUSD: spec.billingLabelUsd,
+    group1Title: spec.landingGroup1Title,
+    group1Features: [...spec.landingGroup1Features],
+    group2Title: spec.landingGroup2Title,
+    group2Features: [...spec.landingGroup2Features],
+    ctaText: spec.landingCtaText,
+    ctaHref: spec.landingCtaHref,
+  };
+});
 
 export const PLATFORM_LOGOS = [
   { name: 'Meta', src: '/assets/img/platforms/meta-logo.svg', h: 'h-5 sm:h-5.5' },
@@ -198,15 +147,13 @@ export function getPricingFaqs(upiId: string, plans: PlanTier[] = PRICING_PLANS)
 }
 
 export function getPlanBillingCycle(planId: string): BillingCycle {
-  if (planId === 'starter' || planId === 'mahi_starter') return 'MONTHLY';
-  if (planId === 'growth' || planId === 'mahi_growth') return 'SEMI_ANNUAL';
-  return 'ANNUAL';
+  return getBillingCycleForPublicPlan(planId);
 }
 
 const LANDING_TO_CANONICAL_ID: Record<string, string> = {
-  starter: 'mahi_starter',
-  growth: 'mahi_growth',
-  ultimate: 'mahi_ultimate',
+  starter: LANDING_SLUG_TO_CANONICAL_PLAN_ID.starter,
+  growth: LANDING_SLUG_TO_CANONICAL_PLAN_ID.growth,
+  ultimate: LANDING_SLUG_TO_CANONICAL_PLAN_ID.ultimate,
 };
 
 interface CatalogPlanRowLike {
@@ -254,7 +201,7 @@ export function mergeCatalogIntoPricingPlans(basePlans: PlanTier[], catalogPaylo
     const remote = candidates.find((c) => (c.planId || c.id) === canonicalId || (c.planId || c.id) === plan.id);
     if (!remote) return plan;
 
-    const months = plan.id === 'starter' ? 1 : plan.id === 'growth' ? 6 : 12;
+    const months = getTermMonthsForPublicPlan(plan.id);
     const termInr =
       typeof remote.priceInr === 'number' && remote.priceInr >= 0
         ? remote.priceInr

@@ -40,6 +40,12 @@ import {
   isCentralUserExpiredTrialWithoutPaidPg,
 } from '../pg-entitlement-resolver.js';
 import { rejectIfEmergencyFrozen } from '../../services/kill-switch-service.js';
+import {
+  FREE_PROFILE_LIMIT,
+  PRO_PROFILE_LIMIT,
+  TRIAL_PROFILE_LIMIT,
+  normalizeClientStatusPlanAlias,
+} from '../../../10_CONFIG/shared/plans.js';
 import { createLogger } from '../../utils/logger.js';
 
 const log = createLogger('client-entitlement-routes');
@@ -107,10 +113,7 @@ export async function handleClientEntitlementRoutes(
 
     const sqlitePlanId = expiredTrialNoPaidPg ? 'free' : (entitlements?.planId || entitlements?.plan?.id);
     const rawPlanBeforeAlias = pgPaidPlan || sqlitePlanId || (expiredTrialNoPaidPg ? 'free' : pgAuthPlan) || 'free';
-    let rawPlan = rawPlanBeforeAlias;
-    if (rawPlan === 'plan_free') rawPlan = 'free';
-    else if (rawPlan === 'plan_enterprise') rawPlan = 'enterprise';
-    else if (rawPlan === 'plan_business') rawPlan = 'business';
+    const rawPlan = normalizeClientStatusPlanAlias(rawPlanBeforeAlias);
 
     // 3. User status check (Banned / Suspended accounts are immediately demoted)
     const isBannedOrSuspended =
@@ -123,23 +126,23 @@ export async function handleClientEntitlementRoutes(
     const targetPlan = resolveCommercialPlan(rawPlanBeforeAlias) || resolveCommercialPlan(plan);
 
     // 4. Resolve Profile Limits & Cloud Sync
-    let profile_limit = 15;
+    let profile_limit = FREE_PROFILE_LIMIT;
     if (isBannedOrSuspended) {
       profile_limit = 0;
     } else if (plan !== 'free') {
       if (pgPaidPlan) {
         profile_limit = pgAuthIsPaid
-          ? centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || 100
-          : targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || centralUser?.profileQuota || 100;
+          ? centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || PRO_PROFILE_LIMIT
+          : targetPlan?.limits?.maxProfiles || entitlements?.maxProfiles || centralUser?.profileQuota || PRO_PROFILE_LIMIT;
       } else {
-        profile_limit = entitlements?.maxProfiles || centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || 50;
+        profile_limit = entitlements?.maxProfiles || centralUser?.profileQuota || targetPlan?.limits?.maxProfiles || TRIAL_PROFILE_LIMIT;
       }
     } else {
       const pgFreeQuota = isPostgresConfigured() && !expiredTrialNoPaidPg ? (centralUser?.profileQuota ?? 0) : 0;
       profile_limit = Math.max(
-        15,
+        FREE_PROFILE_LIMIT,
         pgFreeQuota,
-        entitlements?.maxProfiles || entitlements?.limits?.maxProfiles || 15
+        entitlements?.maxProfiles || entitlements?.limits?.maxProfiles || FREE_PROFILE_LIMIT
       );
     }
 

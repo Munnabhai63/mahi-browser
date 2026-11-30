@@ -7,6 +7,7 @@ import {
   appendSetCookies,
 } from './router-shared.js';
 import { validateStrictBody } from '../../utils/app-error.js';
+import { normalizeLegacyPlanId } from '../../../10_CONFIG/shared/plans.js';
 import {
   LegacySignupSchema,
   LegacyLoginSchema,
@@ -145,23 +146,10 @@ export async function handleAuthCredentialRoutes(
       });
       return true;
     }
-    const VALID_REGISTER_PLANS = [
-      'free',
-      'starter',
-      'growth',
-      'ultimate',
-      'mahi_starter',
-      'mahi_growth',
-      'mahi_ultimate',
-      'pro',
-      'business',
-      'enterprise',
-      'plan_free',
-      'plan_pro',
-      'plan_business',
-      'plan_enterprise',
-    ];
-    if (body.planId && !VALID_REGISTER_PLANS.includes(String(body.planId).toLowerCase().trim())) {
+    if (
+      body.planId &&
+      normalizeLegacyPlanId(String(body.planId), { emptyFallback: null, unknownFallback: null }) === null
+    ) {
       sendJSON(res, 400, { success: false, error: `Invalid plan "${body.planId}"` });
       return true;
     }

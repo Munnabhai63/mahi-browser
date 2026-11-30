@@ -10,6 +10,7 @@ import type { PrismaClient } from '@prisma/client';
 import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
 import { getPrismaClient } from '../../06_DATABASE/prisma-client.js';
 import { CANONICAL_PLAN_CATALOG, legacyPlanIdToCanonical } from './canonical-plan-catalog.js';
+import { LEGACY_DEFAULT_PAID_PLAN_ID, isTrialPlanId } from '../../10_CONFIG/shared/plans.js';
 import { createLogger } from '../utils/logger.js';
 
 const log = createLogger('pg-entitlement-resolver');
@@ -167,7 +168,7 @@ export async function fetchActivePgEntitlementAsync(userId: string): Promise<Act
         .map((l) => ({
           ...l,
           isoExpires: toIsoOrNull(l.expires_at),
-          extractedPlanId: extractPlanIdFromLicenseNotes(l.notes) || 'plan_pro',
+          extractedPlanId: extractPlanIdFromLicenseNotes(l.notes) || LEGACY_DEFAULT_PAID_PLAN_ID,
         }))
         .filter((l) => isFutureOrLifetime(l.isoExpires, nowMs))
         .sort((a, b) => {
@@ -219,8 +220,7 @@ export function isCentralUserExpiredTrialWithoutPaidPg(
   sqliteEntitlements?: { isTrialActive?: boolean; subscription?: { status?: string; billingCycle?: string } } | null
 ): boolean {
   if (!centralUser || pgEntitlement.hasAuthoritativePaid) return false;
-  const pgPlan = (centralUser.planId || '').toLowerCase().trim();
-  if (pgPlan !== 'professional_50' && pgPlan !== 'trial_50' && pgPlan !== 'trial') {
+  if (!isTrialPlanId(centralUser.planId)) {
     return false;
   }
   const pgTrialExpMs = centralUser.trialExpiresAt ? new Date(centralUser.trialExpiresAt).getTime() : NaN;

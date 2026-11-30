@@ -1,10 +1,17 @@
-import type { AccountPricingCatalog } from '../../../10_CONFIG/shared/types/commercial.js';
+import type { AccountPricingCatalog, StandardBillingCycle } from '../../../10_CONFIG/shared/types/commercial.js';
+import {
+  CANONICAL_PUBLIC_PAID_PLAN_IDS,
+  DEFAULT_PUBLIC_PLAN_SPECS,
+  formatUsdMonthlyRateText,
+  getTermMonthsForPublicPlan,
+  type PublicPaidPlanId,
+} from '../../../10_CONFIG/shared/plans.js';
 import { getSiteConfig } from '../../../10_CONFIG/shared/site-config.js';
 
-export type CanonicalBillingCycle = 'MONTHLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+export type CanonicalBillingCycle = StandardBillingCycle;
 
 export interface DesktopPlanOption {
-  id: 'mahi_starter' | 'mahi_growth' | 'mahi_ultimate';
+  id: PublicPaidPlanId;
   name: string;
   profiles: number;
   concurrent: number;
@@ -17,46 +24,22 @@ export interface DesktopPlanOption {
   badge?: string;
 }
 
-export const DESKTOP_PLANS: DesktopPlanOption[] = [
-  {
-    id: 'mahi_starter',
-    name: 'Starter',
-    profiles: 25,
-    concurrent: 3,
-    priceInr: 599,
-    priceUsd: 9,
-    billingCycle: 'MONTHLY',
-    durationLabel: '1 Month',
-    rateSubtext: '₹599/mo • 25 Proxy Slots',
-    rateSubtextUsd: '$9/mo • 25 Proxy Slots',
-  },
-  {
-    id: 'mahi_growth',
-    name: 'Growth',
-    profiles: 100,
-    concurrent: 10,
-    priceInr: 999,
-    priceUsd: 15,
-    billingCycle: 'SEMI_ANNUAL',
-    durationLabel: '6 Months',
-    rateSubtext: '₹166/mo (Save 72%) • 25 Cloud Backups',
-    rateSubtextUsd: '$2.50/mo (Save 72%) • 25 Cloud Backups',
-    badge: 'Popular',
-  },
-  {
-    id: 'mahi_ultimate',
-    name: 'Ultimate',
-    profiles: 1000000,
-    concurrent: 25,
-    priceInr: 1499,
-    priceUsd: 24,
-    billingCycle: 'ANNUAL',
-    durationLabel: '1 Year',
-    rateSubtext: '₹125/mo (Save 79%) • Unlimited Backup & 2 Devices',
-    rateSubtextUsd: '$2/mo (Save 78%) • Unlimited Backup & 2 Devices',
-    badge: 'Best Value',
-  },
-];
+export const DESKTOP_PLANS: DesktopPlanOption[] = CANONICAL_PUBLIC_PAID_PLAN_IDS.map((id) => {
+  const spec = DEFAULT_PUBLIC_PLAN_SPECS[id];
+  return {
+    id,
+    name: spec.name,
+    profiles: spec.profileLimit,
+    concurrent: spec.concurrentLimit,
+    priceInr: spec.priceInr,
+    priceUsd: spec.priceUsd,
+    billingCycle: spec.defaultBillingCycle ?? 'MONTHLY',
+    durationLabel: spec.termLabel,
+    rateSubtext: spec.desktopRateSubtextInr,
+    rateSubtextUsd: spec.desktopRateSubtextUsd,
+    ...(spec.badge ? { badge: spec.badge } : {}),
+  };
+});
 
 export function getAdminApiBaseUrl(): string {
   return getSiteConfig({ productionFallback: true }).apiUrl;
@@ -114,9 +97,7 @@ export function formatAuthError(err: unknown): string {
 }
 
 function formatUsdMonthlySubtext(priceUsd: number, months: number, savePct: number, suffix: string): string {
-  const monthlyUsd = months === 1 ? priceUsd : Number((priceUsd / months).toFixed(2));
-  const formatted = Number.isInteger(monthlyUsd) ? String(monthlyUsd) : monthlyUsd.toFixed(2);
-  return `$${formatted}/mo${savePct > 0 ? ` (Save ${savePct}%)` : ''} • ${suffix}`;
+  return formatUsdMonthlyRateText(priceUsd, months, savePct, suffix);
 }
 
 export function mergeDynamicPlans(pricingCatalog: AccountPricingCatalog | null): DesktopPlanOption[] {
@@ -137,7 +118,7 @@ export function mergeDynamicPlans(pricingCatalog: AccountPricingCatalog | null):
   return DESKTOP_PLANS.map((basePlan) => {
     const remote = remoteRows.find((r) => r?.planId === basePlan.id);
     if (!remote) return basePlan;
-    const months = basePlan.billingCycle === 'MONTHLY' ? 1 : basePlan.billingCycle === 'SEMI_ANNUAL' ? 6 : 12;
+    const months = getTermMonthsForPublicPlan(basePlan.id);
     const authoritativePaise =
       basePlan.billingCycle === 'MONTHLY'
         ? remote.monthlyPricePaise

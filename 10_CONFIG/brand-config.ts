@@ -4,6 +4,21 @@
  */
 
 import { getSiteConfig } from './shared/site-config.js';
+import { APP_VERSION } from './shared/version.js';
+import {
+  APP_AUTHOR,
+  DEFAULT_UPI_QR_ASSET,
+  GRIEVANCE_OFFICER_NAME,
+  GRIEVANCE_RESPONSE_DAYS,
+  LEGAL_BRAND_NAME,
+  LEGAL_COUNTRY,
+  LEGAL_GSTIN,
+  LEGAL_REGISTERED_ADDRESS,
+  LEGAL_SELLER_NAME,
+  LEGAL_STATE,
+  REFUND_WINDOW_DAYS,
+  getRuntimePaymentMetadata,
+} from './contact-config.js';
 
 // Authoritative Master Asset Identifiers & Paths
 export const PRIMARY_LOGO = '/brand/mahi-browser-logo-primary.png'; // ASSET A (Full Logo with wordmark)
@@ -12,18 +27,57 @@ export const DARK_MARK = '/brand/mahi-browser-mark-dark.png';       // ASSET C (
 export const APP_ICON = '/brand/mahi-browser-app-icon.png';         // ASSET D (Red Squircle White Dragon App Icon)
 
 export const BRAND_CONFIG = {
-  productName: 'MAHI Browser',
-  brandName: 'MAHI Browser',
+  productName: LEGAL_BRAND_NAME,
+  brandName: LEGAL_BRAND_NAME,
   shortName: 'MAHI',
+  version: APP_VERSION,
   tagline: 'Enterprise Anti-Detect & Multi-Session Automation Hub',
-  creator: 'Munna Bhai',
-  creatorBranding: 'By Munna Bhai',
-  company: 'Munna Bhai',
+  creator: APP_AUTHOR,
+  creatorBranding: `By ${APP_AUTHOR}`,
+  company: APP_AUTHOR,
+  legalName: `${LEGAL_BRAND_NAME} — By ${LEGAL_SELLER_NAME}`,
+  get supportEmail(): string {
+    return getRuntimePaymentMetadata().supportEmail;
+  },
+  get officialEmail(): string {
+    return getRuntimePaymentMetadata().supportEmail;
+  },
+  get businessEmail(): string {
+    return getRuntimePaymentMetadata().businessEmail;
+  },
+  get hubEmail(): string {
+    return getRuntimePaymentMetadata().businessEmail;
+  },
+  get whatsapp() {
+    const meta = getRuntimePaymentMetadata();
+    return {
+      rawNumber: meta.whatsappRawNumber,
+      number: meta.whatsappNumber,
+      display: meta.whatsappDisplay,
+      url: meta.whatsappUrl,
+    };
+  },
   get website(): string {
     return getSiteConfig({ productionFallback: true }).websiteUrl;
   },
   get consoleUrl(): string {
     return getSiteConfig({ productionFallback: true }).appUrl;
+  },
+  legal: {
+    get sellerName(): string {
+      return getRuntimePaymentMetadata().legalSellerName;
+    },
+    brandName: LEGAL_BRAND_NAME,
+    country: LEGAL_COUNTRY,
+    state: LEGAL_STATE,
+    gstin: LEGAL_GSTIN,
+    registeredAddress: LEGAL_REGISTERED_ADDRESS,
+    grievanceOfficer: GRIEVANCE_OFFICER_NAME,
+    get grievanceOfficerEmail(): string {
+      return getRuntimePaymentMetadata().grievanceOfficerEmail;
+    },
+    grievanceResponseDays: GRIEVANCE_RESPONSE_DAYS,
+    refundWindowDays: REFUND_WINDOW_DAYS,
   },
 
   // Authoritative Approved Assets
@@ -45,7 +99,7 @@ export const BRAND_CONFIG = {
     icon: APP_ICON,
     ico: '/favicon.ico',
     favicon: '/favicon.ico',
-    upiQr: '/brand/mahi-upi-qr.png',
+    upiQr: DEFAULT_UPI_QR_ASSET,
   },
 
   // Authoritative SHA-256 Hashes

@@ -7,6 +7,7 @@ import type {
   AccountPaymentInfo,
 } from '../../../10_CONFIG/shared/types/commercial.js';
 import { CONTACT_CONFIG } from '../../../10_CONFIG/contact-config.js';
+import { TRIAL_DEFAULT_PLAN_ID } from '../../../10_CONFIG/shared/plans.js';
 import type { ToastItem } from '../../stores/useToastStore.js';
 import {
   formatAuthError,
@@ -583,7 +584,7 @@ export function useAccountModalActions(params: UseAccountModalActionsParams) {
   const handleActivateTrial = async () => {
     setIsActivatingTrial(true);
     try {
-      const res = await activateTrial('professional_50');
+      const res = await activateTrial(TRIAL_DEFAULT_PLAN_ID);
       if (res.success) {
         showToast({
           type: 'success',

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { CommercialPlan } from '../../../10_CONFIG/shared/types/commercial.js';
+import { LEGACY_DEFAULT_PAID_PLAN_ID } from '../../../10_CONFIG/shared/plans.js';
 import { apiUrl, websiteUrl } from '../../../10_CONFIG/shared/site-config.js';
 import {
   type CheckoutSessionRequest,
@@ -225,7 +226,7 @@ export class StripePaymentAdapter implements PaymentProvider {
       type: normalizedType,
       provider: 'stripe',
       userId: dataObj.metadata?.userId || dataObj.client_reference_id || 'unknown_user',
-      planId: dataObj.metadata?.planId || 'plan_pro',
+      planId: dataObj.metadata?.planId || LEGACY_DEFAULT_PAID_PLAN_ID,
       billingCycle: dataObj.metadata?.billingCycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
       amountCents: dataObj.amount_total ?? dataObj.amount ?? 2900,
       currency: (dataObj.currency || 'USD').toUpperCase(),
@@ -374,7 +375,7 @@ export class RazorpayPaymentAdapter implements PaymentProvider {
       type: normalizedType,
       provider: 'razorpay',
       userId: notes.userId || 'unknown_user',
-      planId: notes.planId || 'plan_pro',
+      planId: notes.planId || LEGACY_DEFAULT_PAID_PLAN_ID,
       billingCycle: notes.billingCycle || 'MONTHLY',
       amountCents: payment.amount ?? 2900,
       currency: (payment.currency || 'INR').toUpperCase(),

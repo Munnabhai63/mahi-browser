@@ -18,6 +18,7 @@ import {
 import { useProfileStore } from '../stores/useProfileStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { getDefaultProfileSettings, DEFAULT_USER_AGENTS } from '../../10_CONFIG/shared/constants/defaults.js';
+import { TRIAL_DEFAULT_PLAN_ID } from '../../10_CONFIG/shared/plans.js';
 import type { NavigationPage } from './Sidebar.js';
 import { BrandLogo } from './BrandLogo.js';
 import { useAccountStore } from '../stores/useAccountStore.js';
@@ -294,7 +295,7 @@ export const WelcomeWizardModal: React.FC<WelcomeWizardModalProps> = ({ onNaviga
                     onClick={async () => {
                       setIsActivatingTrial(true);
                       try {
-                        const res = await activateTrial('professional_50');
+                        const res = await activateTrial(TRIAL_DEFAULT_PLAN_ID);
                         if (res.success) {
                           useToastStore.getState().showToast({
                             type: 'success',

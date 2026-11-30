@@ -1,13 +1,24 @@
-import { getSiteConfig } from './site-config';
+import { getSiteConfig } from '../../10_CONFIG/shared/site-config';
+import { APP_VERSION } from '../../10_CONFIG/shared/version';
 import {
+  DEFAULT_UPI_QR_ASSET_WEB,
+  GRIEVANCE_OFFICER_NAME,
+  GRIEVANCE_RESPONSE_DAYS,
+  LEGAL_BRAND_NAME,
+  LEGAL_COUNTRY,
+  LEGAL_GSTIN,
+  LEGAL_REGISTERED_ADDRESS,
+  LEGAL_SELLER_NAME,
+  LEGAL_STATE,
+  REFUND_WINDOW_DAYS,
   buildWhatsAppLink as buildContactWhatsAppLink,
   getRuntimePaymentMetadata,
 } from '../../10_CONFIG/contact-config';
 
 export const BRAND = {
-  name: 'MAHI Browser',
-  legalName: 'MAHI Browser — By Mahipal Choudhary',
-  creator: 'Mahipal Choudhary',
+  name: LEGAL_BRAND_NAME,
+  legalName: `${LEGAL_BRAND_NAME} — By ${LEGAL_SELLER_NAME}`,
+  creator: LEGAL_SELLER_NAME,
   tagline: 'Enterprise Anti-Detect Browser with JS-Layer MV3 Stealth & Camoufox C++ Engine',
   get officialEmail(): string {
     return getRuntimePaymentMetadata().supportEmail;
@@ -24,7 +35,7 @@ export const BRAND = {
   get usdt() {
     return getRuntimePaymentMetadata().usdt;
   },
-  version: '1.5.2',
+  version: APP_VERSION,
   get website(): string {
     return getSiteConfig({ productionFallback: true }).websiteUrl;
   },
@@ -37,7 +48,7 @@ export const BRAND = {
   assets: {
     logo: '/assets/img/logo.png',
     favicon: '/assets/img/favicon.ico',
-    upiQr: '/assets/img/payments/mahi-upi-qr.png',
+    upiQr: DEFAULT_UPI_QR_ASSET_WEB,
     masterLogo: '/assets/img/mahi-browser-logo-primary.png',
   },
   downloads: {
@@ -52,18 +63,18 @@ export const BRAND = {
     get sellerName(): string {
       return getRuntimePaymentMetadata().legalSellerName;
     },
-    brandName: 'MAHI Browser',
-    country: 'India',
-    state: 'Rajasthan',
+    brandName: LEGAL_BRAND_NAME,
+    country: LEGAL_COUNTRY,
+    state: LEGAL_STATE,
     // Placeholders on purpose — must never be fabricated.
-    gstin: null as string | null,
-    registeredAddress: null as string | null,
-    grievanceOfficer: 'Mahipal Choudhary',
+    gstin: LEGAL_GSTIN,
+    registeredAddress: LEGAL_REGISTERED_ADDRESS,
+    grievanceOfficer: GRIEVANCE_OFFICER_NAME,
     get grievanceOfficerEmail(): string {
       return getRuntimePaymentMetadata().grievanceOfficerEmail;
     },
-    grievanceResponseDays: 15,
-    refundWindowDays: 7,
+    grievanceResponseDays: GRIEVANCE_RESPONSE_DAYS,
+    refundWindowDays: REFUND_WINDOW_DAYS,
     effectiveDate: '2026-11-16',
     lastUpdated: '2026-11-19',
   },

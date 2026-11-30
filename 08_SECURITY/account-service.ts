@@ -10,6 +10,14 @@ import { ADMIN_API_BASE_URL } from './license-status-service.js';
 import { CONTACT_CONFIG } from '../10_CONFIG/contact-config.js';
 import { getWritableUserDataDir } from '../07_BACKEND/utils/runtime-paths.js';
 import { getCanonicalPlan, legacyPlanIdToCanonical } from '../07_BACKEND/commercial/canonical-plan-catalog.js';
+import {
+  DEFAULT_BUSINESS_PROFILE_LIMIT,
+  FREE_PROFILE_LIMIT,
+  PRO_PROFILE_LIMIT,
+  getDefaultProfileQuotaForPlan,
+  isBusinessPlanId,
+  isPaidPlanId,
+} from '../10_CONFIG/shared/plans.js';
 import { cleanUrl, getSiteConfig } from '../10_CONFIG/shared/site-config.js';
 import type { MyLicenseSummary } from '../10_CONFIG/shared/types/ipc.js';
 import type {
@@ -866,7 +874,7 @@ export async function loginWithToken(
   const finalRefreshToken = refreshToken || res.body.refreshToken || res.body.tokens?.refreshToken;
 
   const entitlements = res.body.entitlements;
-  const calculatedQuota = entitlements?.maxProfiles || user.profileQuota || (plan === 'pro' || plan === 'professional_50' ? 100 : plan === 'trial' ? 50 : 15);
+  const calculatedQuota = entitlements?.maxProfiles || user.profileQuota || getDefaultProfileQuotaForPlan(plan);
 
   await saveEncryptedSessionAsync({
     token,
@@ -1612,48 +1620,14 @@ export function isAccountSyncAllowed(): boolean {
  * Returns true if the plan string corresponds to a paid commercial subscription tier.
  */
 export function isPaidPlan(plan?: string | null): boolean {
-  if (!plan) return false;
-  const p = plan.toLowerCase().trim();
-  return (
-    p === 'pro' ||
-    p === 'trial' ||
-    p === 'starter' ||
-    p === 'growth' ||
-    p === 'ultimate' ||
-    p === 'annual' ||
-    p === 'yearly' ||
-    p.startsWith('mahi_') ||
-    p.startsWith('plan_') ||
-    p.startsWith('pro_') ||
-    p.startsWith('professional_') ||
-    p === 'business' ||
-    p.startsWith('business_') ||
-    p === 'team' ||
-    p.startsWith('team_') ||
-    p === 'enterprise' ||
-    p === 'enterprise_custom'
-  );
+  return isPaidPlanId(plan);
 }
 
 /**
  * Returns true if the plan string corresponds to a BUSINESS/TEAM tier.
  */
 export function isBusinessPlan(plan?: string | null): boolean {
-  if (!plan) return false;
-  const p = plan.toLowerCase().trim();
-  return (
-    p === 'business' ||
-    p === 'plan_business' ||
-    p.startsWith('business_') ||
-    p === 'team' ||
-    p.startsWith('team_') ||
-    p === 'enterprise' ||
-    p === 'plan_enterprise' ||
-    p === 'enterprise_custom' ||
-    p === 'ultimate' ||
-    p === 'plan_1year' ||
-    p === 'mahi_ultimate'
-  );
+  return isBusinessPlanId(plan);
 }
 
 /**
@@ -1708,15 +1682,15 @@ export function getAccountPlanLimits(): {
         ? 'PRO'
         : 'FREE';
 
-  let maxProfiles = 15;
+  let maxProfiles = FREE_PROFILE_LIMIT;
   if (isValidSub && cached?.profile_limit && typeof cached.profile_limit === 'number' && cached.profile_limit > 0) {
     maxProfiles = cached.profile_limit;
   } else if (isValidSub && canonicalDef && canonicalDef.profileLimit > 0) {
     maxProfiles = canonicalDef.profileLimit;
   } else if (isBiz) {
-    maxProfiles = 200;
+    maxProfiles = DEFAULT_BUSINESS_PROFILE_LIMIT;
   } else if (isPro) {
-    maxProfiles = 100;
+    maxProfiles = PRO_PROFILE_LIMIT;
   } else if (
     !isValidSub &&
     session?.account_id &&

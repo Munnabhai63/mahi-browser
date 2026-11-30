@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  AUTOMATION_STEP_TYPES,
+  CONDITION_ELSE_ACTIONS,
+  CONDITION_OPERATORS,
+  STEP_LOOP_TYPES,
+} from '../types/automation.js';
 
 export const BrowserConfigSchema = z
   .looseObject({
@@ -153,35 +159,39 @@ export const CreateProxyDTOSchema = z.object({
 
 export const UpdateProxyDTOSchema = CreateProxyDTOSchema.partial();
 
+export const StepConditionSchema = z.object({
+  operator: z.enum(CONDITION_OPERATORS),
+  target: z.string().optional(),
+  expectedValue: z.string().optional(),
+  elseAction: z.enum(CONDITION_ELSE_ACTIONS).optional(),
+  elseTargetStepOrder: z.number().int().min(0).optional(),
+});
+
+export const StepLoopConfigSchema = z.object({
+  loopType: z.enum(STEP_LOOP_TYPES),
+  maxIterations: z.number().int().min(1).max(100),
+  itemsListVariable: z.string().optional(),
+  retryCondition: StepConditionSchema.optional(),
+  iterationDelayMs: z.number().int().min(0).optional(),
+});
+
 export const AutomationStepSchema = z.object({
   id: z.string().min(1),
   order: z.number().int().min(0),
-  type: z.enum([
-    'OPEN_URL',
-    'SEARCH',
-    'CLICK',
-    'FILL',
-    'KEYPRESS',
-    'SCROLL',
-    'WAIT',
-    'RANDOM_SLEEP',
-    'SOLVE_CAPTCHA',
-    'EVALUATE_JS',
-    'SCREENSHOT',
-    'EXTRACT_TITLE',
-    'EXTRACT_TEXT',
-    'NAVIGATE',
-    'EMAIL',
-    'VPN',
-    'CUSTOM_ACTION',
-    'CLOSE_BROWSER',
-  ]),
+  type: z.enum(AUTOMATION_STEP_TYPES),
 
   label: z.string().optional(),
   target: z.string().optional(),
   value: z.string().optional(),
   timeoutMs: z.number().int().positive().optional(),
   continueOnError: z.boolean().optional().default(false),
+  retryCount: z.number().int().min(0).max(10).optional(),
+  retryDelayMs: z.number().int().min(0).optional(),
+  condition: StepConditionSchema.optional(),
+  loopConfig: StepLoopConfigSchema.optional(),
+  outputVariableName: z.string().optional(),
+  isSecret: z.boolean().optional(),
+  humanize: z.boolean().optional(),
 });
 
 export const AutomationWorkflowSchema = z.object({

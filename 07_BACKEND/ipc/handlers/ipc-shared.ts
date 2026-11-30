@@ -1,4 +1,5 @@
 import { getAccountSession } from '../../../08_SECURITY/account-service.js';
+import { VALID_BILLING_CYCLES, type BillingCycleType } from '../../../10_CONFIG/shared/types/commercial.js';
 import type { CreateProxyDTO } from '../../../10_CONFIG/shared/types/proxy.js';
 import { getActiveUserId } from '../../commercial/session-context.js';
 
@@ -10,8 +11,8 @@ export function isEnoentError(err: unknown): boolean {
   return Boolean(err && typeof err === 'object' && 'code' in err && (err as { code?: unknown }).code === 'ENOENT');
 }
 
-export const VALID_BILLING_CYCLES = ['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'ANNUAL'] as const;
-export type ValidBillingCycle = (typeof VALID_BILLING_CYCLES)[number];
+export { VALID_BILLING_CYCLES };
+export type ValidBillingCycle = BillingCycleType;
 
 export function normalizeBillingCycle(raw: string | undefined, fallback: ValidBillingCycle): ValidBillingCycle {
   const upper = (raw || fallback).toUpperCase();

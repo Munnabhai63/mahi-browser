@@ -46,8 +46,12 @@ if (fs.existsSync(brandAssetsPath)) {
 const brandTsPath = path.join(rootDir, 'landing', 'lib', 'brand.ts');
 if (fs.existsSync(brandTsPath)) {
   const prev = fs.readFileSync(brandTsPath, 'utf8');
-  const next = prev.replace(/version:\s*'[^']+'/g, `version: '${version}'`);
-  writeIfChanged(brandTsPath, next, `v${version}`);
+  if (prev.includes('APP_VERSION')) {
+    console.log(`= Dynamic APP_VERSION wired in ${brandTsPath} (v${version})`);
+  } else {
+    const next = prev.replace(/version:\s*'[^']+'/g, `version: '${version}'`);
+    writeIfChanged(brandTsPath, next, `v${version}`);
+  }
 }
 
 console.log('[SYNC_LANDING] Complete.');

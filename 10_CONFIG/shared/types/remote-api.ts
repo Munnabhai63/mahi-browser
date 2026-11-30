@@ -248,3 +248,39 @@ export interface RemoteProfileRunResult {
   deviceId?: string;
   suggestedAction?: string;
 }
+
+export interface RemoteProfileRecord {
+  id: string;
+  profileId?: string;
+  name: string;
+  description?: string;
+  folder?: string;
+  notes?: string;
+  status?: string;
+  tags?: string[];
+  pinned?: boolean;
+  syncStatus?: 'SYNCED' | 'PENDING' | 'CONFLICT' | 'OFFLINE' | 'LOCKED' | 'FAILED';
+  isLocked?: boolean;
+  lockedBy?: string;
+  version?: number;
+  proxyConfig?: {
+    host?: string;
+    port?: number;
+  };
+  lastSyncAt?: string;
+  lastUsedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RemoteActiveSessionRecord {
+  id?: string;
+  sessionId?: string;
+  deviceName?: string;
+  platform?: string;
+  ipAddress?: string;
+  isOnline?: boolean;
+  lastSeenAt?: string;
+  clientVersion?: string;
+  isCurrent?: boolean;
+}

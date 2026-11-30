@@ -164,7 +164,8 @@ describe('Audit Hardening Regressions (P0/P1/P2)', () => {
       expect(() => getInstallSecrets()).toThrow(/Refusing to overwrite/i);
       expect(fs.readFileSync(secFile, 'utf8')).toBe('SAFE_STORAGE_V1:PROTECTED_SECRETS_DO_NOT_OVERWRITE');
     } finally {
-      process.env.MAHI_USER_DATA_DIR = prevDir;
+      if (prevDir !== undefined) process.env.MAHI_USER_DATA_DIR = prevDir;
+      else delete process.env.MAHI_USER_DATA_DIR;
       resetCachedMasterKeyForTesting();
       resetCachedSecretsForTesting();
     }

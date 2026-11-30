@@ -85,6 +85,7 @@ import { clearActiveSession, getActiveUserId, setActiveUserId } from '../../comm
 import { handleSupportChatMessage } from '../../commercial/support-ticket-service.js';
 import { createLogger } from '../../utils/logger.js';
 import { getWritableUserDataDir } from '../../utils/runtime-paths.js';
+import { TRIAL_DEFAULT_PLAN_ID } from '../../../10_CONFIG/shared/plans.js';
 import {
   getActiveOwnerId,
   isEnoentError,
@@ -811,9 +812,9 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   ipcMain.handle('account:activateTrial', async (_e, planId?: string) => {
     if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {
       const activeUserId = getActiveUserId() || 'local-license-user';
-      return activateUserTrial(activeUserId, planId || 'professional_50');
+      return activateUserTrial(activeUserId, planId || TRIAL_DEFAULT_PLAN_ID);
     }
-    return activateTrialFromServer(planId || 'professional_50');
+    return activateTrialFromServer(planId || TRIAL_DEFAULT_PLAN_ID);
   });
   ipcMain.handle('account:getTrialStatus', async () => {
     if (process.env.MAHI_LOCAL_COMMERCIAL_MODE === 'true') {

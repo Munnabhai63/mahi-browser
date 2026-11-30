@@ -15,7 +15,10 @@ import type {
   CreateWebhookEndpointDTO,
   WebhookDeliveryRecord,
   RemoteProfileRunResult,
+  RemoteProfileRecord,
+  RemoteActiveSessionRecord,
 } from '../../../10_CONFIG/shared/types/remote-api.js';
+export type { RemoteProfileRecord, RemoteActiveSessionRecord };
 import type {
   TeamWorkspace,
   TeamWorkspaceMember,
@@ -52,42 +55,6 @@ export interface ApiClientConfig {
   baseUrl?: string;
   getAccessToken?: () => string | null;
   onUnauthorized?: () => void;
-}
-
-export interface RemoteProfileRecord {
-  id: string;
-  profileId?: string;
-  name: string;
-  description?: string;
-  folder?: string;
-  notes?: string;
-  status?: string;
-  tags?: string[];
-  pinned?: boolean;
-  syncStatus?: 'SYNCED' | 'PENDING' | 'CONFLICT' | 'OFFLINE' | 'LOCKED' | 'FAILED';
-  isLocked?: boolean;
-  lockedBy?: string;
-  version?: number;
-  proxyConfig?: {
-    host?: string;
-    port?: number;
-  };
-  lastSyncAt?: string;
-  lastUsedAt?: string;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-export interface RemoteActiveSessionRecord {
-  id?: string;
-  sessionId?: string;
-  deviceName?: string;
-  platform?: string;
-  ipAddress?: string;
-  isOnline?: boolean;
-  lastSeenAt?: string;
-  clientVersion?: string;
-  isCurrent?: boolean;
 }
 
 export interface RemoteWorkflowScheduleDTO {

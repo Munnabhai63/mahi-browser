@@ -3,36 +3,39 @@
  * Phase 8 Production Platform Architecture
  */
 
-export type AutomationStepType =
+export const AUTOMATION_STEP_TYPES = [
   // Core Navigation & Input
-  | 'OPEN_URL'
-  | 'SEARCH'
-  | 'CLICK'
-  | 'FILL'
-  | 'KEYPRESS'
-  | 'SCROLL'
-  | 'WAIT'
-  | 'WAIT_FOR_SELECTOR'
-  | 'RANDOM_SLEEP'
-  | 'HOVER'
+  'OPEN_URL',
+  'SEARCH',
+  'CLICK',
+  'FILL',
+  'KEYPRESS',
+  'SCROLL',
+  'WAIT',
+  'WAIT_FOR_SELECTOR',
+  'RANDOM_SLEEP',
+  'HOVER',
   // Data Extraction & Assertion
-  | 'EXTRACT_TITLE'
-  | 'EXTRACT_TEXT'
-  | 'ASSERT_ELEMENT'
-  | 'SCREENSHOT'
-  | 'NAVIGATE'
+  'EXTRACT_TITLE',
+  'EXTRACT_TEXT',
+  'ASSERT_ELEMENT',
+  'SCREENSHOT',
+  'NAVIGATE',
   // Logic & Flow Control (Declarative, No Arbitrary Eval)
-  | 'SET_VARIABLE'
-  | 'CONDITION_IF'
-  | 'LOOP'
+  'SET_VARIABLE',
+  'CONDITION_IF',
+  'LOOP',
   // Humanized & Utility
-  | 'SOLVE_CAPTCHA'
-  | 'EMAIL'
-  | 'VPN'
-  | 'CLOSE_BROWSER'
+  'SOLVE_CAPTCHA',
+  'EMAIL',
+  'VPN',
+  'CLOSE_BROWSER',
   // Legacy / Disabled (Blocked at runtime for safety)
-  | 'EVALUATE_JS'
-  | 'CUSTOM_ACTION';
+  'EVALUATE_JS',
+  'CUSTOM_ACTION',
+] as const;
+
+export type AutomationStepType = (typeof AUTOMATION_STEP_TYPES)[number];
 
 export type VariableType = 'string' | 'number' | 'boolean' | 'url' | 'secret';
 
@@ -45,26 +48,33 @@ export interface WorkflowVariable {
   isSecret?: boolean;
 }
 
-export type ConditionOperator =
-  | 'SELECTOR_EXISTS'
-  | 'SELECTOR_NOT_EXISTS'
-  | 'TEXT_CONTAINS'
-  | 'TEXT_NOT_CONTAINS'
-  | 'URL_MATCHES'
-  | 'VARIABLE_EQUALS'
-  | 'VARIABLE_NOT_EQUALS'
-  | 'PREVIOUS_STEP_SUCCEEDED';
+export const CONDITION_OPERATORS = [
+  'SELECTOR_EXISTS',
+  'SELECTOR_NOT_EXISTS',
+  'TEXT_CONTAINS',
+  'TEXT_NOT_CONTAINS',
+  'URL_MATCHES',
+  'VARIABLE_EQUALS',
+  'VARIABLE_NOT_EQUALS',
+  'PREVIOUS_STEP_SUCCEEDED',
+] as const;
+
+export type ConditionOperator = (typeof CONDITION_OPERATORS)[number];
+
+export const CONDITION_ELSE_ACTIONS = ['SKIP', 'STOP', 'GOTO_STEP'] as const;
 
 export interface StepCondition {
   operator: ConditionOperator;
   target?: string; // selector, URL pattern, or variable name
   expectedValue?: string;
-  elseAction?: 'SKIP' | 'STOP' | 'GOTO_STEP';
+  elseAction?: (typeof CONDITION_ELSE_ACTIONS)[number];
   elseTargetStepOrder?: number;
 }
 
+export const STEP_LOOP_TYPES = ['COUNT', 'ITEMS', 'RETRY_UNTIL'] as const;
+
 export interface StepLoopConfig {
-  loopType: 'COUNT' | 'ITEMS' | 'RETRY_UNTIL';
+  loopType: (typeof STEP_LOOP_TYPES)[number];
   maxIterations: number; // Strictly bounded: max 100
   itemsListVariable?: string; // name of variable containing list of items
   retryCondition?: StepCondition;

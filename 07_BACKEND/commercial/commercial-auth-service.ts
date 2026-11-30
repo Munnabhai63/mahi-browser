@@ -9,6 +9,11 @@ import type {
   LoginUserDTO,
 } from '../../10_CONFIG/shared/types/commercial.js';
 import {
+  FREE_PROFILE_LIMIT,
+  TRIAL_DEFAULT_PLAN_ID,
+  TRIAL_PROFILE_LIMIT,
+} from '../../10_CONFIG/shared/plans.js';
+import {
   ensurePgCommercialMirror,
   findAuthoritativeUserSqlite,
   stripCentralUserPrefix,
@@ -146,8 +151,8 @@ export function registerUser(dto: RegisterUserDTO, ipAddress?: string, explicitI
 
   const intent = dto.intent || 'free';
   const isTrial = intent === 'trial';
-  const targetPlan = intent === 'paid' ? 'plan_free' : (dto.planId || (isTrial ? 'professional_50' : 'plan_free'));
-  const profileQuota = targetPlan === 'plan_free' || targetPlan === 'free' ? 15 : 50;
+  const targetPlan = intent === 'paid' ? 'plan_free' : (dto.planId || (isTrial ? TRIAL_DEFAULT_PLAN_ID : 'plan_free'));
+  const profileQuota = targetPlan === 'plan_free' || targetPlan === 'free' ? FREE_PROFILE_LIMIT : TRIAL_PROFILE_LIMIT;
   const trialUsed = isTrial ? 1 : 0;
   const trialStartedAt = isTrial ? now : null;
   const trialExpiresAt = isTrial ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null;
@@ -791,8 +796,8 @@ export async function registerUserAsync(
   const status: CommercialUserStatus = 'ACTIVE';
   const intent = dto.intent || 'free';
   const isTrial = intent === 'trial';
-  const targetPlan = intent === 'paid' ? 'plan_free' : dto.planId || (isTrial ? 'professional_50' : 'plan_free');
-  const profileQuota = targetPlan === 'plan_free' || targetPlan === 'free' ? 15 : 50;
+  const targetPlan = intent === 'paid' ? 'plan_free' : dto.planId || (isTrial ? TRIAL_DEFAULT_PLAN_ID : 'plan_free');
+  const profileQuota = targetPlan === 'plan_free' || targetPlan === 'free' ? FREE_PROFILE_LIMIT : TRIAL_PROFILE_LIMIT;
   const trialUsed = isTrial ? 1 : 0;
   const trialStartedAt = isTrial ? now : null;
   const trialExpiresAt = isTrial ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null;
