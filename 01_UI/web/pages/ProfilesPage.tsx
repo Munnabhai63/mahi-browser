@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { DeviceLaunchModal } from '../components/DeviceLaunchModal.js';
 import { ProfileModal } from '../components/ProfileModal.js';
-import { ConfirmModal } from '../components/ConfirmModal.js';
+import { ConfirmModal } from '../../components/ConfirmModal.js';
 import { resolveProfileStatusPill } from '../../utils/phase1-ui-helpers.js';
 
 export interface WebProfileItem {

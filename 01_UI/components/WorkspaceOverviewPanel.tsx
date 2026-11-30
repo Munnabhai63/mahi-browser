@@ -19,14 +19,18 @@ import { useProxyStore } from '../stores/useProxyStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { CountryFlag } from './CountryFlag.js';
 import type { FleetResourceSummary } from '../../10_CONFIG/shared/types/resources.js';
-import { getPlanDisplaySummary } from '../../10_CONFIG/shared/plans.js';
+import { getDefaultProfileQuotaForPlan, getPlanDisplaySummary } from '../../10_CONFIG/shared/plans.js';
 import type { NavigationPage } from './Sidebar.js';
 
-interface StudentWorkspaceDashboardProps {
+interface WorkspaceOverviewPanelProps {
   onNavigate: (page: NavigationPage) => void;
 }
 
-export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps> = ({ onNavigate }) => {
+/**
+ * Primary workspace summary widget rendering real plan entitlement, live fleet
+ * CPU/RAM usage, and quick-launch controls for active local profiles.
+ */
+export const WorkspaceOverviewPanel: React.FC<WorkspaceOverviewPanelProps> = ({ onNavigate }) => {
   const { currentUser, planLimits, fetchPlanLimits } = useAccountStore();
   const { currentLicenseStatus, fetchCurrentStatus } = useLicenseStore();
   const { profiles, startProfile, stopProfile } = useProfileStore();
@@ -38,7 +42,9 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
 
   useEffect(() => {
     fetchCurrentStatus();
-    fetchPlanLimits({ force: false }).catch((err) => { console.debug('[StudentWorkspaceDashboard] plan limits refresh failed', err); });
+    fetchPlanLimits({ force: false }).catch((err) => {
+      console.debug('[WorkspaceOverviewPanel] plan limits refresh failed', err);
+    });
 
     if (window.mahiAPI) {
       window.mahiAPI.getFleetResources().then(setFleetUsage);
@@ -82,8 +88,9 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
 
   const isLicensePro = Boolean(currentLicenseStatus?.isValid && currentLicenseStatus.status === 'ACTIVE');
   const {
+    currentPlan,
     isBusiness,
-    isPaidOrTrial: isProActive,
+    isPaidOrTrial: isPaidActive,
     workspaceBadgeTitle: planBadgeTitle,
   } = getPlanDisplaySummary({
     plan: planLimits?.plan,
@@ -93,17 +100,24 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
     isLicensePro,
   });
 
+  const effectiveMaxProfiles =
+    planLimits?.maxProfiles ?? getDefaultProfileQuotaForPlan(currentPlan);
+  const profileLimitText =
+    effectiveMaxProfiles >= 100000 || effectiveMaxProfiles === -1
+      ? 'Unlimited Profiles'
+      : `${effectiveMaxProfiles} Profiles`;
+
   const expiryDate = planLimits?.expiresAt || currentLicenseStatus?.license?.expiresAt || null;
   const daysRemaining = expiryDate
     ? Math.ceil((new Date(expiryDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
     : null;
 
-  const studentProfiles = profiles.filter((p) => !p.deletedAt);
-  const runningProfiles = studentProfiles.filter((p) => p.status === 'RUNNING' || p.status === 'STARTING');
+  const activeProfiles = profiles.filter((p) => !p.deletedAt);
+  const runningProfiles = activeProfiles.filter((p) => p.status === 'RUNNING' || p.status === 'STARTING');
 
   return (
     <div className="space-y-6">
-      {/* Student Welcome Banner */}
+      {/* Workspace Welcome & Plan Summary Banner */}
       <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-teal-950/40 border border-slate-800 rounded-3xl p-6 shadow-sm relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center space-x-4">
@@ -113,12 +127,12 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-xl font-bold text-white">
-                  Welcome back!
+                  Anti-Detect Workspace
                 </h2>
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
                   isBusiness
                     ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
-                    : isProActive
+                    : isPaidActive
                     ? 'bg-teal-500/10 text-teal-400 border-teal-500/20'
                     : 'bg-slate-800 text-slate-400 border-slate-700'
                 }`}>
@@ -126,7 +140,7 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-1 font-mono">
-                Premium Secure Workspace
+                {planBadgeTitle} Plan · {profileLimitText} · Isolated Browser Environments
               </p>
             </div>
           </div>
@@ -134,13 +148,13 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
           {/* Quick License Status Pill */}
           <div className="flex items-center space-x-3 bg-slate-950/80 p-3 rounded-2xl border border-slate-800">
             <div>
-              <div className="text-[10px] text-slate-400 font-semibold uppercase">License Access</div>
+              <div className="text-[10px] text-slate-400 font-semibold uppercase">Plan Status</div>
               <div className="font-bold text-xs flex items-center gap-1.5 mt-0.5">
                 <span className={`flex items-center gap-1 ${
-                  isBusiness ? 'text-indigo-400' : isProActive ? 'text-emerald-400' : 'text-slate-400'
+                  isBusiness ? 'text-indigo-400' : isPaidActive ? 'text-emerald-400' : 'text-slate-400'
                 }`}>
                   <CheckCircle2 size={13} />
-                  <span>{planBadgeTitle} {isProActive ? 'ACTIVE' : ''}</span>
+                  <span>{planBadgeTitle} {isPaidActive ? 'ACTIVE' : ''}</span>
                 </span>
               </div>
             </div>
@@ -148,8 +162,8 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
         </div>
       </div>
 
-      {/* Student License Detail Card (if expiring or active) */}
-      {isProActive && (
+      {/* Paid Plan Detail Cards */}
+      {isPaidActive && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs">
             <span className="text-[11px] font-bold text-slate-400 block">Subscription Expiry</span>
@@ -177,10 +191,10 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
           <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs">
             <span className="text-[11px] font-bold text-slate-400 block">Active Profiles</span>
             <div className="text-base font-bold text-slate-800 dark:text-white mt-1">
-              {runningProfiles.length} Running / {studentProfiles.length} Total
+              {runningProfiles.length} Running / {activeProfiles.length} Total
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              Multi-Account Stealth Isolation (Max {planLimits?.maxProfiles || 100})
+              {profileLimitText} Plan Capacity
             </div>
           </div>
         </div>
@@ -235,7 +249,7 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
         </div>
       </div>
 
-      {/* Student Profiles Quick Launcher */}
+      {/* Profiles Quick Launcher */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -243,19 +257,19 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
               Active Browser Profiles
             </h3>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Quick launch and manage your personal browser instances
+              Quick launch and manage your isolated browser instances
             </p>
           </div>
           <button type="button"
             onClick={() => onNavigate('profiles')}
             className="text-xs font-bold text-teal-500 hover:text-teal-400 flex items-center gap-1 transition"
           >
-            <span>View All ({studentProfiles.length})</span>
+            <span>View All ({activeProfiles.length})</span>
             <ArrowRight size={13} />
           </button>
         </div>
 
-        {studentProfiles.length === 0 ? (
+        {activeProfiles.length === 0 ? (
           <div className="p-10 border border-dashed border-slate-300 dark:border-slate-800 rounded-2xl text-center space-y-3">
             <Layers className="w-8 h-8 mx-auto text-slate-500 opacity-50" />
             <div>
@@ -272,36 +286,35 @@ export const StudentWorkspaceDashboard: React.FC<StudentWorkspaceDashboardProps>
           </div>
         ) : (
           <div className="space-y-2">
-            {studentProfiles.slice(0, 5).map((profile) => {
+            {activeProfiles.slice(0, 5).map((profile) => {
               const isRunning = profile.status === 'RUNNING';
               const isStarting = profile.status === 'STARTING';
+              const proxy = proxies.find((px) => px.id === profile.settings?.network?.proxyId);
 
-                const proxy = proxies.find((px) => px.id === profile.settings?.network?.proxyId);
-
-                return (
-                  <div
-                    key={profile.id}
-                    className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 rounded-xl flex items-center justify-between hover:border-slate-300 dark:hover:border-slate-700 transition"
-                  >
-                    <div className="flex items-center space-x-3 truncate">
-                      <div className={`w-8 h-8 rounded-lg ${isRunning ? 'bg-emerald-500' : 'bg-slate-700'} text-white font-bold text-xs flex items-center justify-center shrink-0`}>
-                        {profile.name.charAt(0).toUpperCase()}
-                      </div>
-                      <div className="truncate">
-                        <div className="flex items-center space-x-2 truncate">
-                          <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
-                            {profile.name}
+              return (
+                <div
+                  key={profile.id}
+                  className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800/80 rounded-xl flex items-center justify-between hover:border-slate-300 dark:hover:border-slate-700 transition"
+                >
+                  <div className="flex items-center space-x-3 truncate">
+                    <div className={`w-8 h-8 rounded-lg ${isRunning ? 'bg-emerald-500' : 'bg-slate-700'} text-white font-bold text-xs flex items-center justify-center shrink-0`}>
+                      {profile.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="truncate">
+                      <div className="flex items-center space-x-2 truncate">
+                        <span className="font-bold text-xs text-slate-800 dark:text-slate-100 truncate">
+                          {profile.name}
+                        </span>
+                        {proxy && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-300 shadow-xs"
+                            title={`Proxy Country: ${proxy.countryName || proxy.countryRegion || 'Proxy'}`}
+                          >
+                            <CountryFlag countryCode={proxy.countryRegion || 'US'} className="w-3.5 h-2.5" />
+                            <span>{proxy.countryRegion || 'Proxy'}</span>
                           </span>
-                          {proxy && (
-                            <span
-                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-700 dark:text-slate-300 shadow-xs"
-                              title={`Proxy Country: ${proxy.countryName || proxy.countryRegion || 'Proxy'}`}
-                            >
-                              <CountryFlag countryCode={proxy.countryRegion || 'US'} className="w-3.5 h-2.5" />
-                              <span>{proxy.countryRegion || 'Proxy'}</span>
-                            </span>
-                          )}
-                        </div>
+                        )}
+                      </div>
                       <div className="text-[10px] text-slate-400 font-mono flex items-center gap-2">
                         <span className="uppercase">{profile.settings?.browser?.engine || 'CHROME'}</span>
                         <span>·</span>

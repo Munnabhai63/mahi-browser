@@ -1,6 +1,5 @@
 import type React from 'react';
 import { Search, Plus, FolderPlus, Gift } from 'lucide-react';
-import { useSettingsStore } from '../stores/useSettingsStore.js';
 import { useReviewRewardStore, selectShowHeaderReviewBadge } from '../stores/useReviewRewardStore.js';
 import type { NavigationPage } from './Sidebar.js';
 
@@ -11,7 +10,6 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenSearch }) => {
-  const { theme, setTheme } = useSettingsStore();
   const showReviewBadge = useReviewRewardStore(selectShowHeaderReviewBadge);
   const reviewClaimStatus = useReviewRewardStore((s) => s.claimStatus);
   const openReviewCard = useReviewRewardStore((s) => s.openCard);
@@ -19,7 +17,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
   const titles: Record<NavigationPage, { title: string; subtitle: string }> = {
     dashboard: { title: 'Dashboard', subtitle: 'Overview of environments, status, and activity' },
     profiles: { title: 'Browser Profiles', subtitle: 'Manage isolated multi-session environments' },
-    'cloud-phone': { title: 'Cloud Phone & Android (云手机)', subtitle: 'Isolated Android mobile devices, mobile anti-detect profiles, and cloud phone streaming' },
+    'cloud-phone': { title: 'Mobile Anti-Detect (Android)', subtitle: 'Isolated Android mobile browser profiles with touch & GPU masking' },
     diagnostics: { title: 'Stealth & Fingerprint Diagnostics', subtitle: 'Real-time anti-bot leak analysis and 1-click stealth optimization' },
     workspaces: { title: 'Team Workspaces & Roles', subtitle: 'Collaborative multi-user workspaces, member roles, and profile sharing' },
     captcha: { title: 'Automated Captcha Solver', subtitle: 'Multi-provider background bypass for Cloudflare Turnstile, reCAPTCHA & hCaptcha' },
@@ -49,12 +47,6 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
 
 
   const currentInfo = titles[currentPage] || { title: 'MAHI BROWSER', subtitle: '' };
-
-  const _cycleTheme = () => {
-    if (theme === 'light') setTheme('dark');
-    else if (theme === 'dark') setTheme('system');
-    else setTheme('light');
-  };
 
   return (
     <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 flex items-center justify-between select-none z-10 transition-colors">
@@ -101,13 +93,14 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
           </kbd>
         </button>
 
-        {/* Import Action */}
+        {/* Import Archive Action */}
         <button type="button"
           onClick={() => onNavigate('import')}
+          title="Restore encrypted .mahi-profile archive or cross-platform JSON export"
           className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors flex items-center space-x-1.5"
         >
           <FolderPlus className="w-3.5 h-3.5" />
-          <span>Import</span>
+          <span>Import Archive</span>
         </button>
 
         {/* New Profile Primary Button */}

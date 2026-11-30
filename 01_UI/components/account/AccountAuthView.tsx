@@ -324,20 +324,20 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
           <div className="p-4 rounded-2xl bg-gradient-to-b from-emerald-950/40 to-slate-900 border border-emerald-800/50 mb-4">
             <div className="flex items-center gap-2 mb-2 text-emerald-400">
               <Sparkles size={16} />
-              <h4 className="font-bold text-sm text-white">Start Your 7-Day Free PRO Trial</h4>
+              <h4 className="font-bold text-sm text-white">Start Your 7-Day Free Trial</h4>
             </div>
             <ul className="text-xs text-slate-300 space-y-1.5">
               <li className="flex items-center gap-2">
                 <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
-                <span><strong>100 anti-detect profiles</strong> with unlimited tabs</span>
+                <span><strong>50 anti-detect profiles</strong> with isolated fingerprints &amp; unlimited tabs</span>
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
-                <span><strong>Encrypted cloud session security</strong> across devices</span>
+                <span><strong>Encrypted cloud session sync</strong> across devices</span>
               </li>
               <li className="flex items-center gap-2">
                 <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
-                <span>Chrome 138 managed engine isolation</span>
+                <span>Starter, Growth &amp; Ultimate plans available anytime</span>
               </li>
             </ul>
           </div>

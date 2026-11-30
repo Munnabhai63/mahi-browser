@@ -151,13 +151,22 @@ export const ExportProfilePage: React.FC<ExportProfileProps> = ({ onNavigate }) 
   return (
     <div className="p-8 max-w-4xl mx-auto h-full flex flex-col justify-between overflow-y-auto custom-scrollbar">
       <div className="space-y-6">
-        <div>
-          <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-            📦 Universal Profile Export & Backup
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Export isolated browser profiles into encrypted archives, Netscape cookie lists, or full workspace backups.
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+              Universal Profile Export &amp; Backup
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Export isolated browser profiles into encrypted archives, Netscape cookie lists, or full workspace backups.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('import')}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors shrink-0"
+          >
+            Go to Import Archive →
+          </button>
         </div>
 
         {/* Mode Selector Tabs */}

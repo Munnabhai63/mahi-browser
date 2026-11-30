@@ -12,6 +12,7 @@ import {
   Layers,
   Sparkles,
   Upload,
+  Download,
   Zap,
   Cloud,
   Loader2,
@@ -371,10 +372,12 @@ export const ProfileToolbar: React.FC<ProfileToolbarProps> = memo(({
         )}
 
         <button type="button"
-          onClick={() => onNavigate('create-profile')}
-          className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-xs rounded-xl transition-all"
+          onClick={() => onNavigate('export')}
+          className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold text-xs rounded-xl flex items-center space-x-1.5 transition-all"
+          title="Export isolated profiles, cookies, or full encrypted backup"
         >
-          Advanced Setup
+          <Download className="w-3.5 h-3.5 text-teal-500" />
+          <span>Export</span>
         </button>
       </div>
     </div>

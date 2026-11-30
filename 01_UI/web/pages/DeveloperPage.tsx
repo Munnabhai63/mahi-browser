@@ -18,7 +18,7 @@ import type {
 import type { TeamWorkspace } from '../../../10_CONFIG/shared/types/workspace.js';
 import { CreateApiKeyModal } from '../components/ApiKeyModal.js';
 import { CreateWebhookModal } from '../components/WebhookModal.js';
-import { ConfirmModal } from '../components/ConfirmModal.js';
+import { ConfirmModal } from '../../components/ConfirmModal.js';
 
 interface DeveloperPageProps {
   apiKeys: RemoteApiKeyRecord[];

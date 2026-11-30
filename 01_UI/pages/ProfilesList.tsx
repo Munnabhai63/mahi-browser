@@ -1056,6 +1056,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           proxies={proxies}
           isCreating={quickCreating}
           onClose={() => setIsQuickCreateOpen(false)}
+          onOpenAdvanced={() => onNavigate('create-profile')}
           onSubmit={handleQuickCreateSubmit}
         />
       )}

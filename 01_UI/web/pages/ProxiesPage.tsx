@@ -9,7 +9,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { ProxySessionModal } from '../components/ProxySessionModal.js';
-import { ConfirmModal } from '../components/ConfirmModal.js';
+import { ConfirmModal } from '../../components/ConfirmModal.js';
 import type { ProxyUsageReport } from '../../../10_CONFIG/shared/types/proxy-provider.js';
 
 export interface WebProxySession {

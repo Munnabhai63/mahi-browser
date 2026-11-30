@@ -15,7 +15,7 @@ import type {
   TeamProfileShare,
 } from '../../../10_CONFIG/shared/types/workspace.js';
 import { CreateWorkspaceModal, InviteMemberModal } from '../components/WorkspaceModal.js';
-import { ConfirmModal } from '../components/ConfirmModal.js';
+import { ConfirmModal } from '../../components/ConfirmModal.js';
 
 interface WorkspacesPageProps {
   workspaces: TeamWorkspace[];

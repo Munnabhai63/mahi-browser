@@ -19,10 +19,11 @@ import type { NavigationPage } from './Sidebar.js';
 
 interface AccountDropdownProps {
   onNavigate: (page: NavigationPage) => void;
+  defaultOpen?: boolean;
 }
 
-export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) => {
-  const [isOpen, setIsOpen] = useState(false);
+export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate, defaultOpen = false }) => {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [isAddingWorkspace, setIsAddingWorkspace] = useState(false);
   const [newWsName, setNewWsName] = useState('');
   const [isLoadingSession, setIsLoadingSession] = useState(false);
@@ -256,7 +257,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
               <button
                 type="button"
                 onClick={() => {
-                  openAccountModal('PRO');
+                  openAccountModal('mahi_growth');
                   setIsOpen(false);
                 }}
                 className="w-full group flex items-center justify-between px-3 py-2.5 rounded-xl bg-gradient-to-r from-teal-500/15 via-emerald-500/10 to-teal-500/5 hover:from-teal-500/25 hover:to-emerald-500/20 border border-teal-500/30 hover:border-teal-400/60 text-slate-100 transition-all text-left shadow-sm"
@@ -267,22 +268,22 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
                   </div>
                   <div className="min-w-0">
                     <span className="block text-xs font-bold text-teal-300">
-                      Upgrade to MAHI PRO
+                      Upgrade Plan
                     </span>
                     <span className="block text-[10px] text-slate-400 truncate">
-                      100+ profiles, sync & fast proxies
+                      Starter, Growth &amp; Ultimate tiers
                     </span>
                   </div>
                 </div>
                 <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-400/30 shrink-0">
-                  PRO
+                  GROWTH
                 </span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => {
-                  openAccountModal('PRO');
+                  openAccountModal('mahi_growth');
                   setIsOpen(false);
                 }}
                 className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl hover:bg-slate-800/80 text-teal-400 font-semibold transition text-left"
@@ -405,7 +406,7 @@ export const AccountDropdown: React.FC<AccountDropdownProps> = ({ onNavigate }) 
                 className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl hover:bg-emerald-500/10 text-emerald-400 font-medium transition"
               >
                 <ShieldCheck size={15} className="shrink-0" />
-                <span>Sign In / 7-Day PRO Trial</span>
+                <span>Sign In / Free Trial</span>
               </button>
             )}
           </div>

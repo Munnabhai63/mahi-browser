@@ -24,9 +24,10 @@ import { useProfileStore } from '../stores/useProfileStore.js';
 import { useSettingsStore } from '../stores/useSettingsStore.js';
 import { useAccountStore } from '../stores/useAccountStore.js';
 import { AccountDropdown } from './AccountDropdown.js';
-import { UpgradeModal } from './UpgradeModal.js';
+import { UpgradeModal, type UpgradePlanRequirement } from './UpgradeModal.js';
 import { APP_VERSION } from '../../10_CONFIG/shared/version.js';
 import { CONTACT_CONFIG } from '../../10_CONFIG/contact-config.js';
+import { DEFAULT_PUBLIC_PLAN_SPECS } from '../../10_CONFIG/shared/plans.js';
 
 export type NavigationPage =
   | 'dashboard'
@@ -63,7 +64,7 @@ interface SidebarNavItem {
   icon: React.ComponentType<{ className?: string }>;
   badge?: string;
   locked?: boolean;
-  requiredPlan?: 'PRO' | 'BUSINESS';
+  requiredPlan?: UpgradePlanRequirement;
   description?: string;
 }
 
@@ -77,7 +78,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
   const [lockedModalData, setLockedModalData] = useState<{
     featureTitle: string;
     featureDescription: string;
-    requiredPlan: 'PRO' | 'BUSINESS';
+    requiredPlan: UpgradePlanRequirement;
   } | null>(null);
 
   const isTeamLocked = !hasCapability('workspace.team');
@@ -88,7 +89,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
     { id: 'profiles' as NavigationPage, label: 'Profiles', icon: Layers, badge: runningCount > 0 ? `${runningCount} Active` : undefined },
     {
       id: 'cloud-phone' as NavigationPage,
-      label: 'Cloud Phone (Android)',
+      label: 'Mobile Profiles (Android)',
       icon: Smartphone,
       badge: 'Android',
     },
@@ -97,9 +98,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
       id: 'workspaces' as NavigationPage,
       label: 'Workspaces & Team',
       icon: Users,
-      badge: isTeamLocked ? 'BIZ' : undefined,
+      badge: isTeamLocked ? DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.name : undefined,
       locked: isTeamLocked,
-      requiredPlan: 'BUSINESS' as const,
+      requiredPlan: 'mahi_ultimate',
       description: 'Collaborate with team members, share isolated profiles, and enforce organization-wide role-based access control.',
     },
     { id: 'captcha' as NavigationPage, label: 'Captcha Solver', icon: Bot },
@@ -114,9 +115,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
       id: 'automation' as NavigationPage,
       label: 'Automation',
       icon: PlaySquare,
-      badge: isAutomationLocked ? 'PRO' : undefined,
+      badge: isAutomationLocked ? DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.name : undefined,
       locked: isAutomationLocked,
-      requiredPlan: 'PRO' as const,
+      requiredPlan: 'mahi_growth',
       description: 'Build and run automated RPA workflows, schedule repetitive tasks, and warm cookies across browser profiles.',
     },
     { id: 'logs' as NavigationPage, label: 'Activity Logs', icon: ScrollText },
@@ -154,7 +155,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentPage, onNavigate }) => 
                   setLockedModalData({
                     featureTitle: item.label,
                     featureDescription: item.description || '',
-                    requiredPlan: item.requiredPlan || 'PRO',
+                    requiredPlan: item.requiredPlan || 'mahi_growth',
                   });
                   return;
                 }

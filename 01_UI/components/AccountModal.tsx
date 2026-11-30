@@ -173,10 +173,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
   }, [fetchPaymentInfo, fetchBillingGateways, fetchPricingCatalog]);
 
   useEffect(() => {
-    if (selectedPlanTier === 'BUSINESS') {
+    if (selectedPlanTier === 'BUSINESS' || selectedPlanTier === 'mahi_ultimate') {
       setSelectedPlanId('mahi_ultimate');
       setSelectedBillingCycle('ANNUAL');
-    } else if (selectedPlanTier === 'PRO') {
+    } else if (selectedPlanTier === 'mahi_starter') {
+      setSelectedPlanId('mahi_starter');
+      setSelectedBillingCycle('MONTHLY');
+    } else if (selectedPlanTier === 'PRO' || selectedPlanTier === 'mahi_growth') {
       setSelectedPlanId('mahi_growth');
       setSelectedBillingCycle('SEMI_ANNUAL');
     }

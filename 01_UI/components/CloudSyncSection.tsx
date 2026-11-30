@@ -211,17 +211,17 @@ export const CloudSyncSection: React.FC<CloudSyncSectionProps> = ({ onNavigate: 
           <ShieldAlert className="w-8 h-8" />
         </div>
         <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-2">
-          Cloud Profile Sync is a MAHI PRO Feature
+          Cloud Profile Sync Requires Starter, Growth, or Ultimate
         </h3>
         <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mb-6">
-          {deniedReason || 'Upgrade to MAHI PRO to securely backup, synchronize, and restore your anti-detect browser profiles across multiple computers.'}
+          {deniedReason || 'Upgrade to a Growth or Ultimate plan to securely backup, synchronize, and restore your anti-detect browser profiles across multiple computers.'}
         </p>
         <div className="flex items-center space-x-3">
           <button type="button"
-            onClick={() => openAccountModal('PRO')}
+            onClick={() => openAccountModal('mahi_growth')}
             className="px-5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-teal-600/25 flex items-center space-x-2 transition"
           >
-            <span>Upgrade to MAHI PRO</span>
+            <span>Upgrade Plan</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>

@@ -2,6 +2,12 @@ import type React from 'react';
 import { Sparkles, Users, Zap } from 'lucide-react';
 import type { AccountSession, AccountTrialStatus } from '../../../10_CONFIG/shared/types/commercial.js';
 import { websiteUrl } from '../../../10_CONFIG/shared/site-config.js';
+import {
+  FREE_PROFILE_LIMIT,
+  getDefaultProfileQuotaForPlan,
+  getPlanDisplaySummary,
+  TRIAL_PROFILE_LIMIT,
+} from '../../../10_CONFIG/shared/plans.js';
 import type { MyLicenseResponse } from '../../api-fallback.js';
 
 interface AccountPlanLimits {
@@ -33,6 +39,18 @@ export const AccountOverviewTab: React.FC<AccountOverviewTabProps> = ({
   myLicense,
   onActivateTrial,
 }) => {
+  const planSummary = getPlanDisplaySummary({
+    plan: currentPlan,
+    tier: planLimits?.tier,
+    isPro: isProActive,
+  });
+  const effectiveMaxProfiles =
+    planLimits?.maxProfiles ?? getDefaultProfileQuotaForPlan(planSummary.currentPlan);
+  const profileLimitText =
+    effectiveMaxProfiles >= 100000 || effectiveMaxProfiles === -1
+      ? 'Unlimited Profiles'
+      : `${effectiveMaxProfiles || FREE_PROFILE_LIMIT} Profiles`;
+
   return (
     <>
       {/* Account Summary Card */}
@@ -50,54 +68,22 @@ export const AccountOverviewTab: React.FC<AccountOverviewTabProps> = ({
             </h4>
           </div>
           <div>
-            {(currentPlan === 'business' || currentPlan.startsWith('business_') || currentPlan === 'team' || currentPlan === 'enterprise') && (
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/20 text-indigo-400 border border-indigo-500/30 flex items-center gap-1">
-                <Users size={13} /> {currentPlan.toUpperCase()} ACTIVE
-              </span>
-            )}
-            {(currentPlan === 'mahi_ultimate' || currentPlan === 'ultimate') && (
+            {planSummary.isBusiness ? (
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
-                <Zap size={13} /> ULTIMATE ACTIVE
+                <Users size={13} /> {planSummary.workspaceBadgeTitle} ACTIVE
               </span>
-            )}
-            {(currentPlan === 'mahi_growth' || currentPlan === 'growth') && (
+            ) : planSummary.isPaidOrTrial ? (
               <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                <Zap size={13} /> GROWTH ACTIVE
+                <Zap size={13} /> {planSummary.workspaceBadgeTitle}{' '}
+                {planSummary.currentPlan === 'trial' && trialStatus?.daysRemaining
+                  ? `(${trialStatus.daysRemaining}d left)`
+                  : 'ACTIVE'}
+              </span>
+            ) : (
+              <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-700 text-slate-300 border border-slate-600">
+                FREE PLAN ({profileLimitText})
               </span>
             )}
-            {(currentPlan === 'mahi_starter' || currentPlan === 'starter') && (
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-teal-500/20 text-teal-300 border border-teal-500/30 flex items-center gap-1">
-                <Zap size={13} /> STARTER ACTIVE
-              </span>
-            )}
-            {(currentPlan === 'pro' || currentPlan.startsWith('pro_') || currentPlan.startsWith('professional_')) && (
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
-                <Zap size={13} /> {currentPlan.startsWith('professional_') ? currentPlan.replace('_', ' ').toUpperCase() : 'PRO'} ACTIVE
-              </span>
-            )}
-            {currentPlan === 'trial' && (
-              <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center gap-1">
-                <Sparkles size={13} /> 7-DAY TRIAL {trialStatus?.daysRemaining ? `(${trialStatus.daysRemaining}d left)` : ''}
-              </span>
-            )}
-            {currentPlan !== 'pro' &&
-              currentPlan !== 'trial' &&
-              currentPlan !== 'starter' &&
-              currentPlan !== 'mahi_starter' &&
-              currentPlan !== 'growth' &&
-              currentPlan !== 'mahi_growth' &&
-              currentPlan !== 'ultimate' &&
-              currentPlan !== 'mahi_ultimate' &&
-              !currentPlan.startsWith('pro_') &&
-              !currentPlan.startsWith('professional_') &&
-              currentPlan !== 'business' &&
-              !currentPlan.startsWith('business_') &&
-              currentPlan !== 'team' &&
-              currentPlan !== 'enterprise' && (
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-700 text-slate-300 border border-slate-600">
-                  FREE PLAN ({planLimits?.maxProfiles || 15} Profiles)
-                </span>
-              )}
           </div>
         </div>
 
@@ -105,9 +91,7 @@ export const AccountOverviewTab: React.FC<AccountOverviewTabProps> = ({
           <div>
             <span className="text-slate-400 block text-[11px]">Profile Capacity</span>
             <strong className="text-white font-mono">
-              {(planLimits?.maxProfiles ?? 0) >= 100000 || planLimits?.maxProfiles === -1
-                ? 'Unlimited Profiles'
-                : `${planLimits?.maxProfiles || 15} Profiles`}
+              {profileLimitText}
             </strong>
           </div>
           <div>
@@ -118,7 +102,7 @@ export const AccountOverviewTab: React.FC<AccountOverviewTabProps> = ({
           </div>
         </div>
 
-        {currentPlan !== 'pro' && currentPlan !== 'trial' && !isProActive && trialStatus?.isEligibleForTrial && (
+        {!planSummary.isPaidOrTrial && trialStatus?.isEligibleForTrial && (
           <div className="pt-3 border-t border-slate-700/40">
             <button
               type="button"
@@ -127,7 +111,9 @@ export const AccountOverviewTab: React.FC<AccountOverviewTabProps> = ({
               className="w-full py-2.5 px-4 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all disabled:opacity-50"
             >
               <Sparkles size={14} />
-              {isActivatingTrial ? 'Activating 7-Day Trial...' : 'Start 7-Day Free Trial (50 Profiles)'}
+              {isActivatingTrial
+                ? 'Activating 7-Day Trial...'
+                : `Start 7-Day Free Trial (${TRIAL_PROFILE_LIMIT} Profiles)`}
             </button>
           </div>
         )}

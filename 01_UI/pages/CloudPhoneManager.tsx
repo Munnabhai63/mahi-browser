@@ -6,7 +6,6 @@ import {
   Square,
   Plus,
   RefreshCw,
-  Cloud,
   Sparkles,
   Cpu,
 } from 'lucide-react';
@@ -27,7 +26,6 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
   const { showToast } = useToastStore();
 
   const [_activeTab, _setActiveTab] = useState<'all' | 'running' | 'presets'>('all');
-  const [selectedProfileForStream, setSelectedProfileForStream] = useState<Profile | null>(null);
   const [isCreatingQuickDevice, setIsCreatingQuickDevice] = useState(false);
 
   // Filter only Android profiles
@@ -60,15 +58,6 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
     }
   };
 
-  const handleLaunchCloud = (p: Profile) => {
-    setSelectedProfileForStream(p);
-    showToast({
-      type: 'warning',
-      title: 'Cloud Phone Virtualizer Unavailable',
-      message: `Remote Redroid/Cloud Gateway streaming for "${p.name}" requires an active self-hosted cloud worker deployment. Use "Run Android Mode" locally instead.`,
-    });
-  };
-
   const handleQuickDeployPreset = async (deviceModel: 'pixel8' | 'galaxyS23' | 'xiaomi14') => {
     setIsCreatingQuickDevice(true);
     try {
@@ -90,7 +79,7 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
         name: `${name} #${Math.floor(Math.random() * 900 + 100)}`,
         folder: 'Android Devices',
         tags: ['Android', 'Mobile', deviceModel.toUpperCase()],
-        notes: `Auto-generated cloud mobile profile for ${name}. Includes 5-point touch emulation, ARM Mali WebGL GPU, and mobile viewport.`,
+        notes: `Auto-generated mobile anti-detect profile for ${name}. Includes 5-point touch emulation, ARM Mali WebGL GPU, and mobile viewport.`,
         settings: {
           ...base,
           browser: {
@@ -152,15 +141,15 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
               <span className="p-2 rounded-xl bg-white/20 backdrop-blur-md">
                 <Smartphone className="w-6 h-6 text-emerald-200" />
               </span>
-              <h1 className="text-2xl font-black tracking-tight">Cloud Phone & Android Virtualizer (云手机)</h1>
+              <h1 className="text-2xl font-black tracking-tight">Mobile Anti-Detect Profiles (Android)</h1>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-white/20 text-white backdrop-blur-md">
-                v1.2 Dual-Engine
+                Local Engine
               </span>
             </div>
             <p className="text-emerald-100 text-xs max-w-2xl leading-relaxed">
-              Run real isolated mobile environments identical to GoLogin and MostLogin. Choose between 
-              <span className="font-bold text-white"> Local Mobile Anti-Detect</span> (0 latency, runs on your PC with ARM GPU & touch) 
-              or <span className="font-bold text-white">Cloud Streamed Phone</span> (remote server execution with zero device footprint).
+              Run real isolated Android mobile browser environments locally with zero latency. Includes 
+              <span className="font-bold text-white"> ARM Mali WebGL emulation, 5-point touch events</span>, and 
+              isolated Android Chromium fingerprints on your desktop.
             </p>
           </div>
 
@@ -188,8 +177,8 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
             </span>
           </div>
           <div>
-            <span className="text-emerald-200 text-[11px] block">Cloud Minutes Balance</span>
-            <span className="text-lg font-black text-white">30 Min Included / mo</span>
+            <span className="text-emerald-200 text-[11px] block">Touch &amp; GPU Masking</span>
+            <span className="text-lg font-black text-white">5-Point / ARM Mali</span>
           </div>
           <div>
             <span className="text-emerald-200 text-[11px] block">Stealth Engine</span>
@@ -374,23 +363,14 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
                       {isRunning ? (
                         <>
                           <Square className="w-3 h-3 fill-current" />
-                          <span>Stop Local</span>
+                          <span>Stop Mobile</span>
                         </>
                       ) : (
                         <>
                           <Play className="w-3 h-3 fill-current" />
-                          <span>Start Local</span>
+                          <span>Launch Mobile</span>
                         </>
                       )}
-                    </button>
-
-                    <button type="button"
-                      onClick={() => handleLaunchCloud(p)}
-                      className="py-1.5 px-3 rounded-xl font-semibold text-xs bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 flex items-center space-x-1 transition-all"
-                      title="Run in remote cloud container (WebRTC Stream)"
-                    >
-                      <Cloud className="w-3 h-3" />
-                      <span>Cloud Stream</span>
                     </button>
                   </div>
                 </div>
@@ -400,99 +380,30 @@ export const CloudPhoneManager: React.FC<CloudPhoneManagerProps> = ({ onNavigate
         )}
       </div>
 
-      {/* Comparison: Local Anti-Detect vs Cloud Phone */}
+      {/* Local Mobile Anti-Detect Runtime Overview */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
           <div className="flex items-center space-x-2 text-teal-600 dark:text-teal-400 font-bold mb-2">
             <Cpu className="w-4 h-4" />
-            <span>Mode 1: Local Mobile Anti-Detect (GoLogin Orbita Mode)</span>
+            <span>Local Mobile Anti-Detect Engine</span>
           </div>
           <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-            Runs locally on your computer with Google Chrome engine patched for mobile. Automatically applies 
-            <span className="font-semibold text-slate-700 dark:text-slate-200"> --font-masking-mode=1</span>, 
-            ARM Mali-G710 WebGL GPU emulation, and 5-point touch events. Completely free with unlimited runtime.
+            Runs locally on your workstation with mobile-configured Chromium. Automatically applies{' '}
+            <span className="font-semibold text-slate-700 dark:text-slate-200">--font-masking-mode=1</span>,{' '}
+            ARM Mali-G710 WebGL GPU emulation, and 5-point touch events with unlimited local runtime.
           </p>
         </div>
 
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
-          <div className="flex items-center space-x-2 text-indigo-600 dark:text-indigo-400 font-bold mb-2">
-            <Cloud className="w-4 h-4" />
-            <span>Mode 2: Cloud Phone Virtualizer (MostLogin Mode)</span>
+          <div className="flex items-center space-x-2 text-emerald-600 dark:text-emerald-400 font-bold mb-2">
+            <Smartphone className="w-4 h-4" />
+            <span>Isolated Viewport &amp; 4G/5G Proxy Routing</span>
           </div>
           <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-            Runs in headless Linux cloud containers (Redroid / Chromium). Streams live interactive screencast to your dashboard with zero RAM impact on your PC. Supports remote proxy assignment and team access.
+            Each Android profile preserves separate cookies, session storage, mobile viewport dimensions, and optional proxy or ADB mobile IP rotation settings.
           </p>
         </div>
       </div>
-
-      {/* Cloud Session Streaming Modal */}
-      {selectedProfileForStream && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col">
-            {/* Modal Header */}
-            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50 dark:bg-slate-950">
-              <div className="flex items-center space-x-2">
-                <Smartphone className="w-4 h-4 text-emerald-500" />
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                  {selectedProfileForStream.name}
-                </span>
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/20 text-indigo-500">
-                  Cloud Stream
-                </span>
-              </div>
-              <button type="button"
-                onClick={() => setSelectedProfileForStream(null)}
-                className="text-slate-400 hover:text-slate-200 text-xs px-2 py-1 rounded-lg"
-              >
-                ✕ Close
-              </button>
-            </div>
-
-            {/* Virtual Phone Mockup Viewport */}
-            <div className="p-6 flex flex-col items-center justify-center bg-slate-900/40">
-              <div className="w-[300px] h-[520px] bg-slate-950 rounded-[36px] border-4 border-slate-700 shadow-2xl flex flex-col overflow-hidden relative">
-                {/* Phone Speaker & Camera Notch */}
-                <div className="h-5 bg-slate-900 w-full flex items-center justify-center">
-                  <div className="w-16 h-3 bg-slate-800 rounded-full" />
-                </div>
-
-                {/* Cloud Worker Connection Status */}
-                <div className="flex-1 bg-slate-900 p-4 flex flex-col items-center justify-center text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-amber-500/10 flex items-center justify-center text-amber-400 mb-3">
-                    <Cloud className="w-6 h-6" />
-                  </div>
-                  <h4 className="text-xs font-bold text-slate-100 mb-1">Cloud Phone Worker Not Configured</h4>
-                  <p className="text-[11px] text-slate-400 max-w-[220px]">
-                    No remote Redroid container node is connected for profile {selectedProfileForStream.id.slice(0, 8)}.
-                  </p>
-                  <div className="mt-4 px-3 py-1 rounded-full text-[10px] font-mono bg-slate-800 text-amber-300">
-                    Use local Android Mobile Mode on desktop
-                  </div>
-                </div>
-
-                {/* Phone Bottom Gesture Bar */}
-                <div className="h-6 bg-slate-900 w-full flex items-center justify-center">
-                  <div className="w-24 h-1 bg-slate-600 rounded-full" />
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center justify-between text-xs text-slate-400">
-              <span>Streaming Protocol: WebRTC / CDP Screencast</span>
-              <button type="button"
-                onClick={() => {
-                  setSelectedProfileForStream(null);
-                  showToast({ type: 'info', title: 'Session Detached', message: 'Cloud stream disconnected.' });
-                }}
-                className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 rounded-lg font-bold"
-              >
-                Disconnect Stream
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

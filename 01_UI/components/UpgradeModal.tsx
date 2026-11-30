@@ -1,64 +1,113 @@
 import type React from 'react';
-import { Lock, Sparkles, Check, ArrowRight, X, Users, } from 'lucide-react';
+import { Lock, Sparkles, Check, ArrowRight, X, Users } from 'lucide-react';
 import { useAccountStore } from '../stores/useAccountStore.js';
+import {
+  DEFAULT_PUBLIC_PLAN_SPECS,
+  FREE_PROFILE_LIMIT,
+  getDefaultProfileQuotaForPlan,
+  getPlanDisplaySummary,
+  isPaidPlanId,
+  normalizeLegacyPlanId,
+  type PublicPaidPlanId,
+} from '../../10_CONFIG/shared/plans.js';
+
+export type UpgradePlanRequirement = 'PRO' | 'BUSINESS' | 'ENTERPRISE' | PublicPaidPlanId;
 
 export interface UpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
   featureTitle?: string;
   featureDescription?: string;
-  requiredPlan?: 'PRO' | 'BUSINESS' | 'ENTERPRISE';
+  requiredPlan?: UpgradePlanRequirement;
+}
+
+function resolveTargetPlanId(requiredPlan: UpgradePlanRequirement): PublicPaidPlanId {
+  if (requiredPlan === 'mahi_starter' || requiredPlan === 'mahi_growth' || requiredPlan === 'mahi_ultimate') {
+    return requiredPlan;
+  }
+  if (requiredPlan === 'BUSINESS' || requiredPlan === 'ENTERPRISE') {
+    return 'mahi_ultimate';
+  }
+  return 'mahi_growth';
 }
 
 export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   isOpen,
   onClose,
   featureTitle = 'Premium Feature',
-  featureDescription = 'This advanced capability is available on MAHI PRO and Business plans.',
-  requiredPlan = 'PRO',
+  featureDescription = 'This capability is included in Starter, Growth, and Ultimate plans.',
+  requiredPlan = 'mahi_growth',
 }) => {
   const { openAccountModal, planLimits } = useAccountStore();
 
   if (!isOpen) return null;
 
+  const targetPlanId = resolveTargetPlanId(requiredPlan);
+  const targetSpec = DEFAULT_PUBLIC_PLAN_SPECS[targetPlanId];
+  const isTeamTarget = targetPlanId === 'mahi_ultimate';
+
   const handleUpgradeClick = () => {
     onClose();
-    openAccountModal(requiredPlan);
+    openAccountModal(targetPlanId);
   };
 
-  const isProUser = Boolean(
-    planLimits?.isPro ||
-    planLimits?.plan === 'pro' ||
-    planLimits?.plan === 'trial' ||
-    planLimits?.plan?.startsWith('pro_')
-  );
+  const normalizedCurrent = normalizeLegacyPlanId(planLimits?.plan);
+  const isSingleUserPaid = Boolean(
+    !isTeamTarget &&
+    normalizedCurrent &&
+    normalizedCurrent !== 'free' &&
+    normalizedCurrent !== 'mahi_ultimate' &&
+    isPaidPlanId(normalizedCurrent)
+  ) || Boolean(planLimits?.isPro && planLimits?.tier !== 'BUSINESS');
 
   const freeLimitCount =
     (planLimits as ({ maxProfiles?: number; freeLimit?: number } | null))?.freeLimit ||
     planLimits?.maxProfiles ||
-    15;
+    FREE_PROFILE_LIMIT;
 
-  const proFeatures = [
-    `Up to 100 anti-detect browser profiles (vs ${freeLimitCount} Free)`,
-    'End-to-end encrypted Cloud Sync & Multi-Device sync',
-    'Built-in commercial residential & mobile proxy access',
+  const growthSpec = DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth;
+  const ultimateSpec = DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate;
+  const currentPlanSummary = getPlanDisplaySummary({
+    plan: planLimits?.plan,
+    tier: planLimits?.tier,
+    isPro: planLimits?.isPro,
+  });
+  const currentLimitCount =
+    planLimits?.maxProfiles ?? getDefaultProfileQuotaForPlan(currentPlanSummary.currentPlan);
+  const currentLimitText =
+    currentLimitCount >= 100000 || currentLimitCount === -1
+      ? 'Unlimited Profiles'
+      : `${currentLimitCount} Profiles`;
+
+  const starterFeatures = [
+    `Up to ${DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.profileLimit} isolated browser profiles (vs ${freeLimitCount} Free)`,
+    '25 proxy slots with automated health verification',
+    'Local Chromium & Camoufox anti-detect fingerprint engine',
+    '1 authorized desktop workstation',
+  ];
+
+  const growthFeatures = [
+    `Up to ${growthSpec.profileLimit} anti-detect browser profiles (vs ${freeLimitCount} Free)`,
+    'Encrypted Cloud Sync & Multi-Device Sync (25 cloud backups)',
+    'Unlimited proxy configurations & Mobile 4G/5G IP rotation',
     'Visual RPA Automation & Cookie Warmer execution',
     'Multi-Window CDP Synchronizer Hub',
-    'Real-time automated fingerprint randomization',
   ];
 
-  const businessFeatures = [
+  const ultimateFeatures = [
+    'Unlimited local anti-detect browser profiles',
     'Dedicated Team Workspaces with Multi-User Collaboration',
     'Team Member Seats with Role-Based Access Control (Admin, Manager, Operator)',
-    'Granular Profile Sharing & Centralized Access Delegation',
-    'Expanded Profile Capacity (100 to 300+ Anti-Detect Profiles)',
-    'Organization Audit Logs & Centralized Activity Tracking',
-    'Shared Proxy Device Allocation & Priority Dedicated Support',
+    `Multi-device cloud sync across up to ${ultimateSpec.workspaceLimit} authorized devices`,
+    'Unlimited encrypted Cloud Backups & Organization Audit Logs',
+    'Priority dedicated engineering support',
   ];
 
-  const displayFeatures = requiredPlan === 'BUSINESS' || requiredPlan === 'ENTERPRISE'
-    ? businessFeatures
-    : proFeatures;
+  const displayFeatures = targetPlanId === 'mahi_ultimate'
+    ? ultimateFeatures
+    : targetPlanId === 'mahi_starter'
+      ? starterFeatures
+      : growthFeatures;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in select-none">
@@ -77,10 +126,10 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
               <div className="flex items-center space-x-2">
                 <h3 className="text-base font-bold text-white">{featureTitle}</h3>
                 <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/30">
-                  {requiredPlan}
+                  {targetSpec.name}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">Entitlement Required</p>
+              <p className="text-xs text-slate-400 mt-0.5">Plan Entitlement Required</p>
             </div>
           </div>
           <button type="button"
@@ -100,12 +149,12 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             </p>
           </div>
 
-          {requiredPlan === 'BUSINESS' && isProUser && (
+          {isTeamTarget && isSingleUserPaid && (
             <div className="p-3.5 rounded-2xl bg-indigo-950/40 border border-indigo-800/50 flex items-start space-x-2.5 text-xs text-indigo-200">
               <Users className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                Your current <strong className="text-indigo-300">PRO plan</strong> includes full single-user capabilities (100 profiles, Cloud Sync, and Automation). 
-                Multi-user collaboration, member seats, and team workspaces require a <strong className="text-white">BUSINESS</strong> subscription.
+                Your current <strong className="text-indigo-300">{currentPlanSummary.workspaceBadgeTitle} plan</strong> covers single-user capabilities.
+                Multi-user team collaboration, member roles, and shared workspaces require the <strong className="text-white">{ultimateSpec.name}</strong> plan.
               </p>
             </div>
           )}
@@ -113,7 +162,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           <div>
             <div className="flex items-center space-x-2 text-xs font-bold text-slate-300 mb-3">
               <Sparkles className="w-4 h-4 text-teal-400" />
-              <span>Included in {requiredPlan} Plan</span>
+              <span>Included in {targetSpec.name} Plan</span>
             </div>
             <ul className="space-y-2 text-xs text-slate-300">
               {displayFeatures.map((feat) => (
@@ -129,8 +178,8 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
           <div className="flex items-center justify-between p-3.5 rounded-2xl bg-teal-950/30 border border-teal-800/40 text-xs">
             <span className="text-slate-400">Current Plan:</span>
-            <span className="font-bold text-teal-300 capitalize">
-              {planLimits?.plan || 'Free'} (Max {planLimits?.maxProfiles || 15} Profiles)
+            <span className="font-bold text-teal-300">
+              {currentPlanSummary.workspaceBadgeTitle} ({currentLimitText})
             </span>
           </div>
         </div>
@@ -147,7 +196,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
             onClick={handleUpgradeClick}
             className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-teal-500/20 flex items-center space-x-2 active:scale-95 transition-all"
           >
-            <span>Upgrade to {requiredPlan}</span>
+            <span>Upgrade to {targetSpec.name}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>

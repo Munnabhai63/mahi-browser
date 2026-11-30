@@ -14,7 +14,8 @@ import { useAutomationStore } from '../stores/useAutomationStore.js';
 import { useLogStore } from '../stores/useLogStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { useAccountStore } from '../stores/useAccountStore.js';
-import { StudentWorkspaceDashboard } from '../components/StudentWorkspaceDashboard.js';
+import { getPlanDisplaySummary } from '../../10_CONFIG/shared/plans.js';
+import { WorkspaceOverviewPanel } from '../components/WorkspaceOverviewPanel.js';
 import type { NavigationPage } from '../components/Sidebar.js';
 
 interface DashboardProps {
@@ -28,37 +29,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
   const { logs: _logs, fetchLogs } = useLogStore();
   const { showToast } = useToastStore();
   const { currentUser, planLimits, trialStatus } = useAccountStore();
-  const isPro = Boolean(planLimits?.isPro || (planLimits?.plan && planLimits.plan !== 'free'));
-  const currentPlan = (planLimits?.plan || currentUser?.planName || (isPro ? 'pro' : 'free')).toLowerCase();
 
-  const isBusiness = Boolean(
-    planLimits?.tier === 'BUSINESS' ||  // tier from API (most reliable)
-    currentPlan === 'business' ||
-    currentPlan?.startsWith('business_') ||
-    currentPlan === 'team' ||
-    currentPlan === 'enterprise' ||
-    currentPlan === 'mahi_ultimate' ||
-    currentPlan === 'ultimate'
+  const planSummary = getPlanDisplaySummary({
+    plan: planLimits?.plan,
+    fallbackPlanName: currentUser?.planName,
+    tier: planLimits?.tier,
+    isPro: planLimits?.isPro,
+  });
+  const isTrial = Boolean(
+    planSummary.currentPlan === 'trial' ||
+    (planSummary.currentPlan === 'free' && trialStatus?.isTrialActive)
   );
-  const isProfessional = Boolean(
-    isPro ||
-    currentPlan === 'pro' ||
-    currentPlan?.startsWith('pro_') ||
-    currentPlan?.startsWith('professional_')
-  );
-  const isTrial = Boolean(currentPlan === 'trial' || trialStatus?.isTrialActive);
 
-  const envBadgeLabel = isBusiness
-    ? 'Business Environment'
-    : isProfessional
-    ? 'Pro Environment'
-    : isTrial
-    ? 'Trial Environment'
-    : 'Free Environment';
+  const envBadgeLabel = isTrial && !planSummary.isPaidOrTrial
+    ? '7-Day Trial'
+    : `${planSummary.workspaceBadgeTitle} Workspace`;
 
-  const envBadgeClass = isBusiness
+  const envBadgeClass = planSummary.isBusiness
     ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20'
-    : isProfessional
+    : planSummary.isPaidOrTrial
     ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
     : isTrial
     ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20'
@@ -186,8 +175,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* Render Clean Workspace Dashboard */}
-      <StudentWorkspaceDashboard onNavigate={onNavigate} />
+      {/* Workspace Overview */}
+      <WorkspaceOverviewPanel onNavigate={onNavigate} />
 
       {/* Master Vault Modal (Standardized Shell - GAP-07) */}
       {isVaultModalOpen && (

@@ -8,6 +8,7 @@ export interface QuickCreateModalProps {
   proxies: ProxyItem[];
   isCreating: boolean;
   onClose: () => void;
+  onOpenAdvanced?: () => void;
   onSubmit: (
     data: { name: string; folder: string; proxyId: string; notes: string },
     runImmediately: boolean
@@ -19,6 +20,7 @@ export const QuickCreateModal: React.FC<QuickCreateModalProps> = memo(({
   proxies,
   isCreating,
   onClose,
+  onOpenAdvanced,
   onSubmit,
 }) => {
   const [quickName, setQuickName] = useState(defaultName);
@@ -111,28 +113,44 @@ export const QuickCreateModal: React.FC<QuickCreateModalProps> = memo(({
             />
           </div>
 
-          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end space-x-3">
-            <button type="button" onClick={onClose} className="px-4 py-2 text-slate-400 hover:text-slate-200 font-semibold">
-              Cancel
-            </button>
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div>
+              {onOpenAdvanced && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAdvanced();
+                  }}
+                  className="text-teal-600 dark:text-teal-400 hover:underline font-semibold"
+                >
+                  Open Full Fingerprint Wizard →
+                </button>
+              )}
+            </div>
+            <div className="flex items-center space-x-3">
+              <button type="button" onClick={onClose} className="px-4 py-2 text-slate-400 hover:text-slate-200 font-semibold">
+                Cancel
+              </button>
 
-            <button
-              type="submit"
-              disabled={isCreating}
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold rounded-xl shadow-md shadow-emerald-600/20 active:scale-95 transition-all interactive-control"
-            >
-              {isCreating ? 'Creating...' : 'Create Profile'}
-            </button>
+              <button
+                type="submit"
+                disabled={isCreating}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold rounded-xl shadow-md shadow-emerald-600/20 active:scale-95 transition-all interactive-control"
+              >
+                {isCreating ? 'Creating...' : 'Create Profile'}
+              </button>
 
-            <button
-              type="button"
-              onClick={(e) => submitForm(e, true)}
-              disabled={isCreating}
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold rounded-xl shadow-md shadow-emerald-600/20 active:scale-95 transition-all flex items-center space-x-1.5 interactive-control"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>Create &amp; Run</span>
-            </button>
+              <button
+                type="button"
+                onClick={(e) => submitForm(e, true)}
+                disabled={isCreating}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold rounded-xl shadow-md shadow-emerald-600/20 active:scale-95 transition-all flex items-center space-x-1.5 interactive-control"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Create &amp; Run</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>

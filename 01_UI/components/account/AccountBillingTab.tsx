@@ -434,7 +434,7 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
                   <span>Status: {paymentSubmittedStatus}</span>
                 </div>
                 <p className="text-[11px] text-emerald-400/90 leading-relaxed">
-                  Your {paymentMethod === 'crypto' ? 'TRC-20 transaction hash' : 'UTR'} has been submitted for manual approval. An administrator will verify and activate your PRO entitlement.
+                  Your {paymentMethod === 'crypto' ? 'TRC-20 transaction hash' : 'UTR'} has been submitted for manual approval. An administrator will verify and activate your {activePlanMeta.name} entitlement.
                 </p>
               </div>
             ) : paymentMethod === 'crypto' ? (
@@ -515,7 +515,7 @@ export const AccountBillingTab: React.FC<AccountBillingTabProps> = ({
 
       {/* WhatsApp Support Backup */}
       <a
-        href={`https://wa.me/${waCleanNumber}?text=${encodeURIComponent(`Hi, I need help with MAHI PRO payment. Email: ${accountEmail || ''}`)}`}
+        href={`https://wa.me/${waCleanNumber}?text=${encodeURIComponent(`Hi, I need help with MAHI ${activePlanMeta.name} payment. Email: ${accountEmail || ''}`)}`}
         target="_blank"
         rel="noreferrer"
         className="w-full flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white font-semibold text-xs border border-slate-700/60 transition"

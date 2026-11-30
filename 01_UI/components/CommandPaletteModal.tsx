@@ -179,11 +179,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     },
     {
       id: 'nav-license',
-      title: 'Open Account & Plan Limits (PRO)',
+      title: 'Open Account, Billing & Plan Quotas',
       category: 'Navigation',
       icon: <Key className="w-4 h-4 text-emerald-500" />,
       action: () => {
-        useAccountStore.getState().openAccountModal('PRO');
+        useAccountStore.getState().openAccountModal('mahi_growth');
         onClose();
       },
     },

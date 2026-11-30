@@ -27,6 +27,7 @@ import { useToastStore } from '../stores/useToastStore.js';
 import type { NavigationPage } from './Sidebar.js';
 import { UpgradeModal } from './UpgradeModal.js';
 import type { StarterProfileTemplateSummary } from '../../10_CONFIG/shared/types/profile.js';
+import { DEFAULT_PUBLIC_PLAN_SPECS, FREE_PROFILE_LIMIT } from '../../10_CONFIG/shared/plans.js';
 
 export type StarterTemplate = StarterProfileTemplateSummary;
 
@@ -605,11 +606,15 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
           onClose={() => setQuotaExceededModalOpen(false)}
           featureTitle="Profile Quota Reached"
           featureDescription={
-            planLimits?.isPro || planLimits?.plan === 'pro' || planLimits?.plan?.startsWith('pro_')
-              ? 'Your PRO plan limit (100 profiles) has been reached. Upgrade to MAHI BUSINESS for up to 300+ profiles and Team Workspaces.'
-              : 'Your FREE plan limit (15 profiles) has been reached. Upgrade to MAHI PRO for 100 profiles and full anti-detect capabilities.'
+            planLimits?.isPro || planLimits?.plan === 'pro' || planLimits?.plan?.startsWith('pro_') || planLimits?.plan === 'mahi_growth'
+              ? `Your current plan limit (${planLimits?.maxProfiles || DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.profileLimit} profiles) has been reached. Upgrade to ${DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.name} for unlimited profiles and Team Workspaces.`
+              : `Your Free plan limit (${FREE_PROFILE_LIMIT} profiles) has been reached. Upgrade to ${DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.name} (${DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.profileLimit}) or ${DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.name} (${DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.profileLimit} profiles) to continue.`
           }
-          requiredPlan={planLimits?.isPro || planLimits?.plan === 'pro' || planLimits?.plan?.startsWith('pro_') ? 'BUSINESS' : 'PRO'}
+          requiredPlan={
+            planLimits?.isPro || planLimits?.plan === 'pro' || planLimits?.plan?.startsWith('pro_') || planLimits?.plan === 'mahi_growth'
+              ? 'mahi_ultimate'
+              : 'mahi_growth'
+          }
         />
       )}
     </div>

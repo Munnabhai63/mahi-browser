@@ -172,13 +172,22 @@ export const ImportProfilePage: React.FC<ImportProfileProps> = ({ onNavigate }) 
   return (
     <div className="p-8 max-w-4xl mx-auto h-full flex flex-col justify-between overflow-y-auto custom-scrollbar">
       <div className="space-y-6">
-        <div>
-          <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
-            🔄 Universal Profile & Data Importer
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Restore profiles from `.mahi-profile` archives, Netscape cookies, or import from Dolphin Anty, AdsPower & GoLogin.
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">
+              Universal Profile &amp; Data Importer
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Restore profiles from `.mahi-profile` archives, Netscape cookies, or import from Dolphin Anty, AdsPower &amp; GoLogin.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('export')}
+            className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 transition-colors shrink-0"
+          >
+            Go to Export &amp; Backup →
+          </button>
         </div>
 
         {/* Mode Selector Tabs */}
