@@ -29,6 +29,8 @@
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:linux": "npm run build && electron-builder --linux",
     "dist:all": "npm run build && electron-builder -mwl",
+    "release:prepare": "node 12_SCRIPTS/publish-release.cjs",
+    "release:verify-live": "node 12_SCRIPTS/publish-release.cjs --verify-live",
     "db:generate": "prisma generate",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:push": "prisma db push",

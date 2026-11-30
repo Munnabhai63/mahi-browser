@@ -27,6 +27,11 @@ on:
         type: boolean
         required: false
         default: false
+      require_signing:
+        description: 'Require production Windows/macOS code-signing credentials (fail instead of skipping when unset)'
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -239,11 +244,18 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAHI_REQUIRE_SIGNING: ${{ (inputs.require_signing || vars.STRICT_SIGNING == 'true') && '1' || '' }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CERT_THUMBPRINT: ${{ secrets.CERT_THUMBPRINT }}
           MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           if [ -n "${MAC_CSC_LINK:-}" ]; then
             export CSC_LINK="$MAC_CSC_LINK"
@@ -492,11 +504,16 @@ jobs:
           scp -P "$PORT" "release/SHA256SUMS.txt"                             "$USER@$HOST:/var/www/mahibrowser/releases/"
           scp -P "$PORT" "release/SHA256SUMS.txt"                             "$USER@$HOST:/var/www/mahibrowser/updates/"
 
-          # 2. optional macOS / Linux installers alongside Windows releases
+          # 2. optional macOS / Linux installers + auto-updater zip/AppImage/blockmap binaries
           if [ -d release-all ]; then
             for xf in release-all/MAHI-Browser-*.dmg release-all/MAHI-Browser-*.AppImage release-all/MAHI-Browser-*.deb release-all/SHA256SUMS-*.txt; do
               if [ -f "$xf" ]; then
                 scp -P "$PORT" "$xf" "$USER@$HOST:/var/www/mahibrowser/releases/"
+              fi
+            done
+            for uf in release-all/MAHI-Browser-*-macOS-*.zip release-all/MAHI-Browser-*-macOS-*.zip.blockmap release-all/MAHI-Browser-*-macOS-*.dmg release-all/MAHI-Browser-*-macOS-*.dmg.blockmap release-all/MAHI-Browser-*.AppImage release-all/MAHI-Browser-*.deb; do
+              if [ -f "$uf" ]; then
+                scp -P "$PORT" "$uf" "$USER@$HOST:/var/www/mahibrowser/updates/"
               fi
             done
           fi
@@ -504,7 +521,16 @@ jobs:
           # 3. manifests last, via temp file + atomic rename
           scp -P "$PORT" "release/latest.json" "$USER@$HOST:/var/www/mahibrowser/updates/latest.json.tmp"
           scp -P "$PORT" "release/latest.yml"  "$USER@$HOST:/var/www/mahibrowser/updates/latest.yml.tmp"
-          ssh -p "$PORT" "$USER@$HOST" "mv /var/www/mahibrowser/updates/latest.json.tmp /var/www/mahibrowser/updates/latest.json && mv /var/www/mahibrowser/updates/latest.yml.tmp /var/www/mahibrowser/updates/latest.yml"
+          ACTIVATE_CMD="mv /var/www/mahibrowser/updates/latest.json.tmp /var/www/mahibrowser/updates/latest.json && mv /var/www/mahibrowser/updates/latest.yml.tmp /var/www/mahibrowser/updates/latest.yml"
+          if [ -f release-all/latest-mac.yml ]; then
+            scp -P "$PORT" "release-all/latest-mac.yml" "$USER@$HOST:/var/www/mahibrowser/updates/latest-mac.yml.tmp"
+            ACTIVATE_CMD="${ACTIVATE_CMD} && mv /var/www/mahibrowser/updates/latest-mac.yml.tmp /var/www/mahibrowser/updates/latest-mac.yml"
+          fi
+          if [ -f release-all/latest-linux.yml ]; then
+            scp -P "$PORT" "release-all/latest-linux.yml" "$USER@$HOST:/var/www/mahibrowser/updates/latest-linux.yml.tmp"
+            ACTIVATE_CMD="${ACTIVATE_CMD} && mv /var/www/mahibrowser/updates/latest-linux.yml.tmp /var/www/mahibrowser/updates/latest-linux.yml"
+          fi
+          ssh -p "$PORT" "$USER@$HOST" "${ACTIVATE_CMD}"
 
           # 3. permissions
           ssh -p "$PORT" "$USER@$HOST" "chown -R www-data:www-data /var/www/mahibrowser/updates /var/www/mahibrowser/releases && chmod 755 /var/www/mahibrowser/updates /var/www/mahibrowser/releases && chmod 644 /var/www/mahibrowser/updates/* /var/www/mahibrowser/releases/*"
@@ -527,7 +553,21 @@ jobs:
           JSON_HDR=$(curl -sS -D - -o "$TMP/latest.json" "${BASE}/update/latest.json")
           echo "$JSON_HDR" | grep -qi "^HTTP/.* 200" || { echo "FATAL G1: latest.json not 200"; exit 1; }
           echo "$JSON_HDR" | grep -qi "cache-control:.*no-store" || { echo "FATAL G1: latest.json is cacheable"; exit 1; }
-          echo "G1 PASS: both manifests 200 and no-store"
+          if [ -f release-all/latest-mac.yml ]; then
+            MAC_HDR=$(curl -sS -D - -o "$TMP/latest-mac.yml" "${BASE}/update/latest-mac.yml")
+            echo "$MAC_HDR" | grep -qi "^HTTP/.* 200" || { echo "FATAL G1: latest-mac.yml not 200"; exit 1; }
+            echo "$MAC_HDR" | grep -qi "cache-control:.*no-store" || { echo "FATAL G1: latest-mac.yml is cacheable"; exit 1; }
+            MAC_VER=$(grep -m1 '^version:' "$TMP/latest-mac.yml" | awk '{print $2}' | tr -d '\r')
+            [ "$MAC_VER" = "$VERSION" ] || { echo "FATAL G2: latest-mac.yml version=$MAC_VER expected=$VERSION"; exit 1; }
+          fi
+          if [ -f release-all/latest-linux.yml ]; then
+            LIN_HDR=$(curl -sS -D - -o "$TMP/latest-linux.yml" "${BASE}/update/latest-linux.yml")
+            echo "$LIN_HDR" | grep -qi "^HTTP/.* 200" || { echo "FATAL G1: latest-linux.yml not 200"; exit 1; }
+            echo "$LIN_HDR" | grep -qi "cache-control:.*no-store" || { echo "FATAL G1: latest-linux.yml is cacheable"; exit 1; }
+            LIN_VER=$(grep -m1 '^version:' "$TMP/latest-linux.yml" | awk '{print $2}' | tr -d '\r')
+            [ "$LIN_VER" = "$VERSION" ] || { echo "FATAL G2: latest-linux.yml version=$LIN_VER expected=$VERSION"; exit 1; }
+          fi
+          echo "G1 PASS: manifests 200 and no-store"
 
           # G2 - both manifests must name this exact version
           YML_VER=$(grep -m1 '^version:' "$TMP/latest.yml" | awk '{print $2}' | tr -d '\r')

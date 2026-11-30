@@ -166,6 +166,18 @@ export function validateUpdateManifest(
     return { valid: false, error: 'Manifest missing valid release artifact or cryptographic checksum' };
   }
 
+  for (const file of manifest.files) {
+    if (!file?.url) continue;
+    try {
+      const parsedUrl = new URL(file.url);
+      if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+        return { valid: false, error: `Unsupported release artifact protocol: ${parsedUrl.protocol}` };
+      }
+    } catch {
+      return { valid: false, error: `Malformed release artifact URL in manifest: "${file.url}"` };
+    }
+  }
+
   if (typeof primaryFile.size === 'number' && primaryFile.size <= 0) {
     return { valid: false, error: 'Manifest file size is invalid or zero' };
   }
@@ -202,7 +214,11 @@ export function validateUpdateManifest(
 /**
  * Calculates cryptographic hash (SHA-256 or SHA-512) of a local file.
  */
-export async function calculateFileHash(filePath: string, algorithm: 'sha256' | 'sha512' = 'sha256'): Promise<string> {
+export async function calculateFileHash(
+  filePath: string,
+  algorithm: 'sha256' | 'sha512' = 'sha256',
+  encoding: 'hex' | 'base64' = 'hex'
+): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!fs.existsSync(filePath)) {
       reject(new Error(`File not found: ${filePath}`));
@@ -213,13 +229,18 @@ export async function calculateFileHash(filePath: string, algorithm: 'sha256' | 
     const stream = fs.createReadStream(filePath);
 
     stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('end', () => resolve(hash.digest(encoding)));
     stream.on('error', (err) => reject(err));
   });
 }
 
+function isBase64Sha512Digest(value: string): boolean {
+  return /^[A-Za-z0-9+/]{86}==$/.test(value);
+}
+
 /**
  * Verifies file integrity against expected hash with timing-safe comparison.
+ * Accepts both hex digests (latest.json) and base64 SHA-512 digests (electron-builder latest.yml).
  */
 export async function verifyFileIntegrity(
   filePath: string,
@@ -240,9 +261,11 @@ export async function verifyFileIntegrity(
       };
     }
 
-    const actualHash = await calculateFileHash(filePath, algorithm);
-    const cleanExpected = expectedHash.trim().toLowerCase();
-    const cleanActual = actualHash.trim().toLowerCase();
+    const rawExpected = expectedHash.trim();
+    const useBase64 = algorithm === 'sha512' && isBase64Sha512Digest(rawExpected);
+    const actualHash = await calculateFileHash(filePath, algorithm, useBase64 ? 'base64' : 'hex');
+    const cleanExpected = useBase64 ? rawExpected : rawExpected.toLowerCase();
+    const cleanActual = useBase64 ? actualHash.trim() : actualHash.trim().toLowerCase();
 
     const bufExpected = Buffer.from(cleanExpected, 'utf8');
     const bufActual = Buffer.from(cleanActual, 'utf8');

@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useState, useEffect } from 'react';
-import { RefreshCw, AlertTriangle, DownloadCloud, } from 'lucide-react';
+import { RefreshCw, AlertTriangle, DownloadCloud } from 'lucide-react';
 import type { UpdateStatusEvent } from '../../10_CONFIG/shared/types/updater.js';
 import { BrandLogo } from './BrandLogo.js';
 
@@ -10,6 +10,7 @@ export const UpdateModal: React.FC = () => {
   const [status, setStatus] = useState<UpdateStatusEvent | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [activeProfilesWarning, setActiveProfilesWarning] = useState<string[] | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
 
   useEffect(() => {
@@ -46,6 +47,7 @@ export const UpdateModal: React.FC = () => {
 
   const handleUpdateAndRestart = async (force = false) => {
     setIsUpdating(true);
+    setInstallError(null);
     try {
       const res = await window.mahiAPI.installUpdate({ force });
       if (!res.success && res.reason === 'PROFILES_ACTIVE') {
@@ -53,7 +55,11 @@ export const UpdateModal: React.FC = () => {
         setIsUpdating(false);
         return;
       }
+      if (!res.success) {
+        setInstallError(res.error || 'Unable to apply update automatically. Please restart MAHI Browser.');
+      }
     } catch (err) {
+      setInstallError('Unable to apply update automatically. Please restart MAHI Browser.');
       console.debug('[UpdateModal] installUpdate failed', err);
     } finally {
       setIsUpdating(false);
@@ -62,6 +68,7 @@ export const UpdateModal: React.FC = () => {
 
   const handleLater = () => {
     sessionDismissed = true;
+    setInstallError(null);
     setIsOpen(false);
   };
 
@@ -146,6 +153,13 @@ export const UpdateModal: React.FC = () => {
                 <p className="text-[11px] text-amber-200/90 leading-tight">
                   Running: {activeProfilesWarning.join(', ')}. Please save tabs and close profiles, or choose Force Restart.
                 </p>
+              </div>
+            )}
+
+            {/* Install Error Notice */}
+            {installError && (
+              <div role="alert" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs">
+                {installError}
               </div>
             )}
 

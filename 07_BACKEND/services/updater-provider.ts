@@ -40,10 +40,22 @@ export class GenericHttpUpdateProvider implements UpdateProvider {
 
     const fetchWithRedirect = (currentUrl: string, redirectsLeft: number): Promise<UpdateReleaseManifest | null> =>
       new Promise((resolve, reject) => {
+        let settled = false;
+        const finishResolve = (val: UpdateReleaseManifest | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
+        const finishReject = (err: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
+        };
+
         try {
           const urlObj = new URL(currentUrl);
           if (urlObj.protocol !== 'https:' && urlObj.protocol !== 'http:') {
-            return reject(new Error(`Unsupported update feed protocol: ${urlObj.protocol}`));
+            return finishReject(new Error(`Unsupported update feed protocol: ${urlObj.protocol}`));
           }
           const client = urlObj.protocol === 'https:' ? https : http;
 
@@ -60,47 +72,61 @@ export class GenericHttpUpdateProvider implements UpdateProvider {
               if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
                 res.resume();
                 if (redirectsLeft <= 0) {
-                  return reject(new Error('Too many redirects fetching update manifest'));
+                  return finishReject(new Error('Too many redirects fetching update manifest'));
                 }
                 const nextUrl = new URL(res.headers.location, currentUrl).toString();
-                return fetchWithRedirect(nextUrl, redirectsLeft - 1).then(resolve).catch(reject);
+                return fetchWithRedirect(nextUrl, redirectsLeft - 1).then(finishResolve).catch((e) => {
+                  finishReject(e instanceof Error ? e : new Error(String(e)));
+                });
               }
               if (res.statusCode !== 200) {
                 res.resume(); // Consume stream to free memory
-                reject(new Error(`Failed to fetch update manifest: HTTP ${res.statusCode}`));
+                finishReject(new Error(`Failed to fetch update manifest: HTTP ${res.statusCode}`));
                 return;
               }
 
+              const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+              let receivedBytes = 0;
               let data = '';
               res.setEncoding('utf8');
-              res.on('data', (chunk) => {
+              res.on('data', (chunk: string) => {
+                receivedBytes += Buffer.byteLength(chunk, 'utf8');
+                if (receivedBytes > MAX_MANIFEST_BYTES) {
+                  res.destroy();
+                  finishReject(new Error('Update manifest exceeded maximum allowed size'));
+                  return;
+                }
                 data += chunk;
               });
               res.on('end', () => {
+                if (settled) return;
                 try {
                   const parsed = JSON.parse(data);
-                  resolve(parsed);
+                  finishResolve(parsed);
                 } catch (parseErr: unknown) {
-                  reject(
+                  finishReject(
                     new Error(
                       `Failed to parse update manifest JSON: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`
                     )
                   );
                 }
               });
+              res.on('error', (resErr) => {
+                finishReject(new Error(`Update check stream failure: ${resErr.message}`));
+              });
             }
           );
 
           req.on('timeout', () => {
             req.destroy(new Error('Update check request timed out'));
-            reject(new Error('Update check request timed out'));
+            finishReject(new Error('Update check request timed out'));
           });
 
           req.on('error', (err) => {
-            reject(new Error(`Update check network failure: ${err.message}`));
+            finishReject(new Error(`Update check network failure: ${err.message}`));
           });
         } catch (err: unknown) {
-          reject(err instanceof Error ? err : new Error(String(err)));
+          finishReject(err instanceof Error ? err : new Error(String(err)));
         }
       });
 
@@ -127,6 +153,29 @@ export class GenericHttpUpdateProvider implements UpdateProvider {
           const client = urlObj.protocol === 'https:' ? https : http;
           const tempFile = `${destinationPath}.tmp_${Date.now()}`;
           const fileStream = fs.createWriteStream(tempFile);
+          let settled = false;
+          const cleanupTempFile = () => {
+            try {
+              fileStream.close();
+            } catch {}
+            try {
+              if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile);
+            } catch (unlinkErr) {
+              log.debug('Temp update binary unlink skipped', {
+                tempFile,
+                err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
+              });
+            }
+          };
+          const failDownload = (err: unknown) => {
+            if (settled) return;
+            settled = true;
+            cleanupTempFile();
+            reject(err instanceof Error ? err : new Error(String(err)));
+          };
+          fileStream.on('error', (streamErr) => {
+            failDownload(streamErr);
+          });
 
           const startTime = Date.now();
           let transferred = 0;
@@ -142,45 +191,47 @@ export class GenericHttpUpdateProvider implements UpdateProvider {
             (res) => {
               if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
                 res.resume();
-                fileStream.close();
-                try {
-                  fs.unlinkSync(tempFile);
-                } catch (unlinkErr) {
-                  log.debug('Temp update binary unlink skipped on redirect', {
-                    tempFile,
-                    err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
-                  });
-                }
+                cleanupTempFile();
                 if (redirectsLeft <= 0) {
-                  return reject(new Error('Too many redirects downloading update binary'));
+                  if (!settled) {
+                    settled = true;
+                    reject(new Error('Too many redirects downloading update binary'));
+                  }
+                  return;
                 }
                 const nextUrl = new URL(res.headers.location, currentUrl).toString();
-                return downloadWithRedirect(nextUrl, redirectsLeft - 1).then(resolve).catch(reject);
+                downloadWithRedirect(nextUrl, redirectsLeft - 1)
+                  .then((result) => {
+                    if (!settled) {
+                      settled = true;
+                      resolve(result);
+                    }
+                  })
+                  .catch((redirErr) => {
+                    if (!settled) {
+                      settled = true;
+                      reject(redirErr);
+                    }
+                  });
+                return;
               }
               if (res.statusCode !== 200) {
-                fileStream.close();
-                try {
-                  fs.unlinkSync(tempFile);
-                } catch (unlinkErr) {
-                  log.debug('Temp update binary unlink skipped on HTTP error', {
-                    tempFile,
-                    err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
-                  });
-                }
-                reject(new Error(`Failed to download update binary. HTTP Status: ${res.statusCode}`));
+                res.resume();
+                failDownload(new Error(`Failed to download update binary. HTTP Status: ${res.statusCode}`));
                 return;
               }
 
               const total = parseInt(res.headers['content-length'] || '0', 10);
 
               res.on('data', (chunk: Buffer) => {
+                if (settled) return;
                 transferred += chunk.length;
                 fileStream.write(chunk);
 
                 if (onProgress) {
                   const elapsedSec = Math.max(0.001, (Date.now() - startTime) / 1000);
-                  const bytesPerSecond = Math.round(transferred / elapsedSec);
-                  const percent = total > 0 ? Math.round((transferred / total) * 100) : 0;
+                  const bytesPerSecond = Math.max(0, Math.round(transferred / elapsedSec));
+                  const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((transferred / total) * 100))) : 0;
                   onProgress({
                     bytesPerSecond,
                     percent,
@@ -191,59 +242,35 @@ export class GenericHttpUpdateProvider implements UpdateProvider {
               });
 
               res.on('end', () => {
+                if (settled) return;
                 fileStream.end(() => {
+                  if (settled) return;
                   try {
                     if (fs.existsSync(destinationPath)) {
                       fs.unlinkSync(destinationPath);
                     }
                     fs.renameSync(tempFile, destinationPath);
+                    settled = true;
                     resolve({ path: destinationPath, size: transferred });
                   } catch (err) {
-                    reject(err);
+                    failDownload(err);
                   }
                 });
               });
 
               res.on('error', (err) => {
-                fileStream.close();
-                try {
-                  fs.unlinkSync(tempFile);
-                } catch (unlinkErr) {
-                  log.debug('Temp update binary unlink skipped on response error', {
-                    tempFile,
-                    err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
-                  });
-                }
-                reject(err);
+                failDownload(err);
               });
             }
           );
 
           req.on('timeout', () => {
             req.destroy(new Error('Update download request timed out'));
-            fileStream.close();
-            try {
-              fs.unlinkSync(tempFile);
-            } catch (unlinkErr) {
-              log.debug('Temp update binary unlink skipped on request timeout', {
-                tempFile,
-                err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
-              });
-            }
-            reject(new Error('Update download timed out'));
+            failDownload(new Error('Update download timed out'));
           });
 
           req.on('error', (err) => {
-            fileStream.close();
-            try {
-              fs.unlinkSync(tempFile);
-            } catch (unlinkErr) {
-              log.debug('Temp update binary unlink skipped on request error', {
-                tempFile,
-                err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
-              });
-            }
-            reject(err);
+            failDownload(err);
           });
         } catch (err) {
           reject(err);

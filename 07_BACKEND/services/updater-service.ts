@@ -65,6 +65,57 @@ function getAllowedUpdateFeedHosts(): string[] {
 }
 
 /**
+ * Maps raw Node/Electron/HTTP errors into concise, non-technical messages suitable
+ * for desktop UI banners while leaving full diagnostics inside server/local logs.
+ */
+export function formatFriendlyUpdaterError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const normalized = raw.trim();
+  if (!normalized) {
+    return 'Unable to check for updates right now. Please try again later.';
+  }
+
+  if (
+    /checksum mismatch|corrupted or tampered|integrity verification failed|size mismatch/i.test(normalized)
+  ) {
+    return normalized.includes('Corrupted or tampered')
+      ? normalized
+      : 'Update package verification failed due to a checksum mismatch. Please retry.';
+  }
+
+  if (
+    /enotfound|eai_again|econnrefused|econnreset|etimedout|ehostunreach|enetunreach|err_internet_disconnected|err_name_not_resolved|err_network_changed|network failure|timed out|socket hang up/i.test(
+      normalized
+    )
+  ) {
+    return 'Unable to reach the update server. Check your internet connection and try again.';
+  }
+
+  if (
+    /http(?:\s+status:?)?\s*404\b|cannot find latest|404 not found|latest-mac\.yml|latest-linux\.yml|latest-beta\.json/i.test(
+      normalized
+    )
+  ) {
+    return 'No update manifest is currently published for this channel or platform (HTTP 404). Please try again later.';
+  }
+
+  const httpMatch = normalized.match(/HTTP(?:\s+Status:?)?\s*(\d{3})/i);
+  if (httpMatch?.[1]) {
+    return `Update server returned an unexpected response (HTTP ${httpMatch[1]}). Please try again later.`;
+  }
+
+  if (/signature|codesign|publisher|not signed|untrusted/i.test(normalized)) {
+    return 'Update digital signature verification failed. Please download the latest installer from mahibrowser.com.';
+  }
+
+  if (/parse update manifest|unexpected token|valid json|manifest contains no|missing valid release artifact/i.test(normalized)) {
+    return 'Received an invalid update manifest from the server. Please try again later.';
+  }
+
+  return 'Unable to check or prepare updates right now. Please try again later.';
+}
+
+/**
  * Any feed URL that is not https on the allowed hosts collapses to the production
  * default. This defends against a stale localhost port written by a test run, a
  * tampered updater_config.json, and a compromised renderer.
@@ -146,12 +197,12 @@ export function getSafeAppVersion(): string {
   return APP_VERSION;
 }
 
-interface AutoUpdaterUpdateInfo {
+export interface AutoUpdaterUpdateInfo {
   version: string;
   releaseNotes?: unknown;
 }
 
-interface AutoUpdaterLike {
+export interface AutoUpdaterLike {
   channel: string;
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
@@ -167,6 +218,7 @@ interface AutoUpdaterLike {
 
 const esmRequire = createRequire(import.meta.url);
 let autoUpdaterInstance: AutoUpdaterLike | null = null;
+let autoUpdaterListenersAttached = false;
 
 function getAutoUpdater(): AutoUpdaterLike | null {
   if (autoUpdaterInstance) return autoUpdaterInstance;
@@ -184,6 +236,12 @@ function getAutoUpdater(): AutoUpdaterLike | null {
     log.warn('[UpdaterService] Failed to load autoUpdater:', err);
     return null;
   }
+}
+
+export function setAutoUpdaterForTesting(mockUpdater: AutoUpdaterLike | null): void {
+  autoUpdaterInstance = mockUpdater;
+  autoUpdaterListenersAttached = false;
+  isInitialized = false;
 }
 
 let activeConfig = loadUpdateConfig();
@@ -245,79 +303,84 @@ export function initAutoUpdater(): void {
     autoUpdater.autoDownload = activeConfig.autoDownload;
     autoUpdater.autoInstallOnAppQuit = activeConfig.notifyBeforeRestart === false;
 
-    autoUpdater.on('checking-for-update', () => {
-      if (isManualCheck) {
-        broadcastStatus({
-          state: 'CHECKING',
+    if (!autoUpdaterListenersAttached) {
+      autoUpdaterListenersAttached = true;
+
+      autoUpdater.on('checking-for-update', () => {
+        if (isManualCheck) {
+          broadcastStatus({
+            state: 'CHECKING',
+            currentVersion: getSafeAppVersion(),
+          });
+        }
+      });
+
+      autoUpdater.on('update-available', (info: AutoUpdaterUpdateInfo) => {
+        safeLogActivity('INFO', 'Auto-Updater', `Update available: v${info.version} (Channel: ${activeConfig.channel})`);
+        updateStatus = {
+          state: 'AVAILABLE',
           currentVersion: getSafeAppVersion(),
-        });
-      }
-    });
+          availableVersion: info.version,
+          releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
+        };
+        if (isManualCheck || !activeConfig.autoDownload) {
+          broadcastStatus(updateStatus);
+        }
+      });
 
-    autoUpdater.on('update-available', (info: AutoUpdaterUpdateInfo) => {
-      safeLogActivity('INFO', 'Auto-Updater', `Update available: v${info.version} (Channel: ${activeConfig.channel})`);
-      updateStatus = {
-        state: 'AVAILABLE',
-        currentVersion: getSafeAppVersion(),
-        availableVersion: info.version,
-        releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
-      };
-      if (isManualCheck || !activeConfig.autoDownload) {
+      autoUpdater.on('update-not-available', () => {
+        updateStatus = {
+          state: 'NOT_AVAILABLE',
+          currentVersion: getSafeAppVersion(),
+        };
+        if (isManualCheck) {
+          broadcastStatus(updateStatus);
+        }
+        isManualCheck = false;
+      });
+
+      autoUpdater.on('download-progress', (progressObj: UpdateProgress) => {
+        updateStatus = {
+          state: 'DOWNLOADING',
+          currentVersion: getSafeAppVersion(),
+          availableVersion: updateStatus.availableVersion,
+          progress: {
+            bytesPerSecond: Math.max(0, Math.round(progressObj.bytesPerSecond || 0)),
+            percent: Math.max(0, Math.min(100, Math.round(progressObj.percent || 0))),
+            total: Math.max(0, progressObj.total || 0),
+            transferred: Math.max(0, progressObj.transferred || 0),
+          },
+        };
         broadcastStatus(updateStatus);
-      }
-    });
+      });
 
-    autoUpdater.on('update-not-available', () => {
-      updateStatus = {
-        state: 'NOT_AVAILABLE',
-        currentVersion: getSafeAppVersion(),
-      };
-      if (isManualCheck) {
+      autoUpdater.on('update-downloaded', (info: AutoUpdaterUpdateInfo) => {
+        updateStatus = {
+          state: 'DOWNLOADED',
+          currentVersion: getSafeAppVersion(),
+          availableVersion: info.version,
+          releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
+        };
         broadcastStatus(updateStatus);
-      }
-      isManualCheck = false;
-    });
+        safeLogActivity('INFO', 'Auto-Updater', `Update v${info.version} downloaded and verified. Ready to install.`);
+      });
 
-    autoUpdater.on('download-progress', (progressObj: UpdateProgress) => {
-      updateStatus = {
-        state: 'DOWNLOADING',
-        currentVersion: getSafeAppVersion(),
-        availableVersion: updateStatus.availableVersion,
-        progress: {
-          bytesPerSecond: progressObj.bytesPerSecond,
-          percent: Math.round(progressObj.percent),
-          total: progressObj.total,
-          transferred: progressObj.transferred,
-        },
-      };
-      broadcastStatus(updateStatus);
-    });
+      autoUpdater.on('error', (err: unknown) => {
+        const rawErrorMsg = err instanceof Error ? err.message : String(err);
+        const friendlyMsg = formatFriendlyUpdaterError(err);
+        safeLogActivity('WARNING', 'Auto-Updater', `Update check/download notice: ${rawErrorMsg}`);
 
-    autoUpdater.on('update-downloaded', (info: AutoUpdaterUpdateInfo) => {
-      updateStatus = {
-        state: 'DOWNLOADED',
-        currentVersion: getSafeAppVersion(),
-        availableVersion: info.version,
-        releaseNotes: typeof info.releaseNotes === 'string' ? info.releaseNotes : undefined,
-      };
-      broadcastStatus(updateStatus);
-      safeLogActivity('INFO', 'Auto-Updater', `Update v${info.version} downloaded and verified. Ready to install.`);
-    });
-
-    autoUpdater.on('error', (err: unknown) => {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      safeLogActivity('WARNING', 'Auto-Updater', `Update check/download notice: ${errorMsg}`);
-
-      updateStatus = {
-        state: 'ERROR',
-        currentVersion: getSafeAppVersion(),
-        error: errorMsg,
-      };
-      if (isManualCheck) {
-        broadcastStatus(updateStatus);
-      }
-      isManualCheck = false;
-    });
+        updateStatus = {
+          state: 'ERROR',
+          currentVersion: getSafeAppVersion(),
+          error: friendlyMsg,
+        };
+        if (isManualCheck) {
+          broadcastStatus(updateStatus);
+        }
+        isManualCheck = false;
+      });
+    }
   } catch (initErr) {
     log.warn('[UpdaterService] AutoUpdater initialization warning:', initErr);
   }
@@ -359,19 +422,29 @@ export async function checkForAppUpdates(manual = true, overrideChannel?: Update
       const autoUpdater = getAutoUpdater();
       if (!autoUpdater) return updateStatus;
       autoUpdater.channel = targetChannel === 'BETA' ? 'beta' : 'latest';
+      autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: sanitizeFeedUrl(activeConfig.feedUrl),
+      });
       const checkResult = await autoUpdater.checkForUpdates();
       if (checkResult?.updateInfo) {
         const remoteVersion = checkResult.updateInfo.version;
         const currentVer = getSafeAppVersion();
         const cmp = compareSemVer(remoteVersion, currentVer);
         if (cmp > 0) {
-          updateStatus = {
-            state: 'AVAILABLE',
-            currentVersion: currentVer,
-            availableVersion: remoteVersion,
-            releaseNotes: typeof checkResult.updateInfo.releaseNotes === 'string' ? checkResult.updateInfo.releaseNotes : undefined,
-            channel: targetChannel,
-          };
+          // Preserve DOWNLOADING/DOWNLOADED if autoUpdater already progressed during await checkForUpdates()
+          if (updateStatus.state !== 'DOWNLOADING' && updateStatus.state !== 'DOWNLOADED') {
+            updateStatus = {
+              state: 'AVAILABLE',
+              currentVersion: currentVer,
+              availableVersion: remoteVersion,
+              releaseNotes:
+                typeof checkResult.updateInfo.releaseNotes === 'string'
+                  ? checkResult.updateInfo.releaseNotes
+                  : undefined,
+              channel: targetChannel,
+            };
+          }
         } else {
           updateStatus = {
             state: 'NOT_AVAILABLE',
@@ -380,6 +453,15 @@ export async function checkForAppUpdates(manual = true, overrideChannel?: Update
           };
         }
         broadcastStatus(updateStatus);
+      } else if (updateStatus.state === 'CHECKING' || updateStatus.state === 'IDLE') {
+        updateStatus = {
+          state: 'NOT_AVAILABLE',
+          currentVersion: getSafeAppVersion(),
+          channel: targetChannel,
+        };
+        if (manual) {
+          broadcastStatus(updateStatus);
+        }
       }
       return updateStatus;
     }
@@ -440,17 +522,20 @@ export async function checkForAppUpdates(manual = true, overrideChannel?: Update
 
     return availResult;
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    safeLogActivity('WARNING', 'Auto-Updater', `Update check failed: ${msg}`);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const friendlyMsg = formatFriendlyUpdaterError(err);
+    safeLogActivity('WARNING', 'Auto-Updater', `Update check failed: ${rawMsg}`);
 
     const errorResult: UpdateStatusEvent = {
       state: 'ERROR',
       currentVersion: getSafeAppVersion(),
-      error: msg,
+      error: friendlyMsg,
       channel: targetChannel,
     };
     if (manual) {
       broadcastStatus(errorResult);
+    } else {
+      updateStatus = errorResult;
     }
     return errorResult;
   }
@@ -515,13 +600,20 @@ export async function startDownloadUpdate(): Promise<boolean> {
         state: 'DOWNLOADING',
         currentVersion: getSafeAppVersion(),
         availableVersion: currentPendingManifest?.version,
-        progress: prog,
+        progress: {
+          bytesPerSecond: Math.max(0, Math.round(prog.bytesPerSecond || 0)),
+          percent: Math.max(0, Math.min(100, Math.round(prog.percent || 0))),
+          total: Math.max(0, prog.total || 0),
+          transferred: Math.max(0, prog.transferred || 0),
+        },
       });
     });
 
-    // Cryptographic integrity validation
-    const expectedChecksum = primaryFile.sha256 || currentPendingManifest.sha256 || primaryFile.sha512 || currentPendingManifest.sha512;
-    const algorithm = (primaryFile.sha512 || currentPendingManifest.sha512) ? 'sha512' : 'sha256';
+    // Cryptographic integrity validation (SHA-512 preferred over SHA-256)
+    const expectedSha512 = primaryFile.sha512 || currentPendingManifest.sha512;
+    const expectedSha256 = primaryFile.sha256 || currentPendingManifest.sha256;
+    const expectedChecksum = expectedSha512 || expectedSha256;
+    const algorithm: 'sha512' | 'sha256' = expectedSha512 ? 'sha512' : 'sha256';
 
     if (expectedChecksum) {
       const integrity = await verifyFileIntegrity(destPath, expectedChecksum, algorithm, primaryFile.size);
@@ -534,11 +626,11 @@ export async function startDownloadUpdate(): Promise<boolean> {
             err: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr),
           });
         }
-        logActivity('SYSTEM', 'ERROR', 'Auto-Updater', `Tampered or corrupted update artifact rejected: ${integrity.error}`);
+        safeLogActivity('ERROR', 'Auto-Updater', `Tampered or corrupted update artifact rejected: ${integrity.error}`);
         broadcastStatus({
           state: 'ERROR',
           currentVersion: getSafeAppVersion(),
-          error: `Corrupted or tampered update detected. Download aborted: ${integrity.error}`,
+          error: 'Corrupted or tampered update detected. Download safely discarded.',
         });
         return false;
       }
@@ -554,12 +646,13 @@ export async function startDownloadUpdate(): Promise<boolean> {
 
     return true;
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    safeLogActivity('WARNING', 'Auto-Updater', `Download update failed: ${msg}`);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const friendlyMsg = formatFriendlyUpdaterError(err);
+    safeLogActivity('WARNING', 'Auto-Updater', `Download update failed: ${rawMsg}`);
     broadcastStatus({
       state: 'ERROR',
       currentVersion: getSafeAppVersion(),
-      error: msg,
+      error: friendlyMsg,
     });
     return false;
   }
@@ -650,14 +743,41 @@ export function getUpdateConfig(): UpdateConfig {
   return { ...activeConfig };
 }
 
+function isLoopbackHttpTestFeed(input: unknown): boolean {
+  if (typeof input !== 'string' || !input.trim()) return false;
+  if (!process.env.VITEST) return false;
+  try {
+    if (app?.isPackaged) return false;
+  } catch {
+    return false;
+  }
+  try {
+    const u = new URL(input.trim());
+    return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  } catch {
+    return false;
+  }
+}
+
 export function setUpdateConfig(partial: Partial<UpdateConfig>): UpdateConfig {
+  const sanitizedExisting = sanitizeFeedUrl(activeConfig.feedUrl);
+  let nextFeedUrl = sanitizedExisting;
+  let diskFeedUrl = sanitizedExisting;
+
+  if (partial.feedUrl !== undefined) {
+    diskFeedUrl = sanitizeFeedUrl(partial.feedUrl);
+    nextFeedUrl = isLoopbackHttpTestFeed(partial.feedUrl) ? partial.feedUrl : diskFeedUrl;
+  }
+
   activeConfig = {
     ...activeConfig,
     ...partial,
+    feedUrl: nextFeedUrl,
   };
-  saveUpdateConfig(activeConfig);
+  // Never persist loopback HTTP test feed URLs to updater_config.json on disk
+  saveUpdateConfig({ ...activeConfig, feedUrl: diskFeedUrl });
 
-  // Update live autoUpdater configuration
+  // Update live autoUpdater configuration (packaged autoUpdater always uses sanitized HTTPS feed)
   try {
     const autoUpdater = getAutoUpdater();
     if (autoUpdater) {
@@ -667,10 +787,10 @@ export function setUpdateConfig(partial: Partial<UpdateConfig>): UpdateConfig {
       if (partial.autoDownload !== undefined) {
         autoUpdater.autoDownload = partial.autoDownload;
       }
-      if (partial.feedUrl) {
+      if (partial.feedUrl !== undefined) {
         autoUpdater.setFeedURL({
           provider: 'generic',
-          url: partial.feedUrl,
+          url: diskFeedUrl,
         });
       }
     }
@@ -693,4 +813,5 @@ export function resetUpdaterStateForTesting(): void {
   };
   currentPendingManifest = null;
   isManualCheck = false;
+  autoUpdaterListenersAttached = false;
 }
