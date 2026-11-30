@@ -25,6 +25,7 @@ function parseCliArgs(argv) {
     version: undefined,
     generate: false,
     verifyLive: false,
+    allPlatforms: false,
     notes: undefined,
     feedBaseUrl: 'https://mahibrowser.com',
   };
@@ -43,6 +44,8 @@ function parseCliArgs(argv) {
       args.generate = true;
     } else if (token === '--verify-live') {
       args.verifyLive = true;
+    } else if (token === '--all-platforms') {
+      args.allPlatforms = true;
     }
   }
   return args;
@@ -122,7 +125,7 @@ function buildAtomicVpsSyncPlan({ releaseDir, version, host = 'mahibrowser.com' 
   return { updateBinaries, releaseBinaries, manifestFiles, commands };
 }
 
-async function verifyLiveFeed(baseUrl, expectedVersion) {
+async function verifyLiveFeed(baseUrl, expectedVersion, options = {}) {
   const results = [];
   const checkManifest = async (relPath, required) => {
     const url = `${baseUrl}${relPath}`;
@@ -142,7 +145,8 @@ async function verifyLiveFeed(baseUrl, expectedVersion) {
     }
 
     const noCacheOk = /no-store/i.test(cacheControl) && /no-cache/i.test(cacheControl);
-    const versionOk = !expectedVersion || parsedVersion === expectedVersion;
+    const enforceVersion = required || Boolean(options.allPlatforms);
+    const versionOk = !expectedVersion || !enforceVersion || parsedVersion === expectedVersion;
     const passed = res.ok ? noCacheOk && versionOk : !required;
 
     results.push({
@@ -188,7 +192,9 @@ async function main() {
 
   if (args.verifyLive) {
     console.log(`[ReleasePublish] Probing live update feed at ${args.feedBaseUrl}...`);
-    const report = await verifyLiveFeed(args.feedBaseUrl, args.version);
+    const report = await verifyLiveFeed(args.feedBaseUrl, args.version, {
+      allPlatforms: args.allPlatforms,
+    });
     for (const row of report.results) {
       console.log(
         `  ${row.passed ? 'PASS' : 'FAIL'} ${row.endpoint} -> HTTP ${row.status} | cacheOk=${row.noCacheOk} | detail=${row.version}`

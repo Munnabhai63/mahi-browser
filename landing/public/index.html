@@ -1218,8 +1218,8 @@ a[href*="framer.com?utm_campaign"] {
     // 3. Hero Top Release Pill
     document.querySelectorAll('a').forEach(function(a) {
       var t = (a.innerText || '').trim();
-      if (t.indexOf('MAHI Browser v1.5.2') !== -1 || t.indexOf('Released') !== -1) {
-        a.innerText = 'MAHI Browser v1.5.2 Released • Chromium 138 + Camoufox Dual-Engine →';
+      if (t.indexOf('MAHI Browser v1.5.2') !== -1 || t.indexOf('MAHI Browser v1.6.0') !== -1 || t.indexOf('Released') !== -1) {
+        a.innerText = 'MAHI Browser v1.6.0 Released • Chromium 138 + Camoufox Dual-Engine →';
         a.setAttribute('href', '/blog');
         a.onclick = function(e) {
           e.preventDefault();

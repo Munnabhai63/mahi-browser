@@ -347,6 +347,51 @@ describe('Sprint 4.2 — Auto-Updater & Release Pipeline Verification', () => {
       expect(badReport.valid).toBe(false);
       expect(badReport.errors.some((e: string) => e.includes('mismatch') || e.includes('SHA-512'))).toBe(true);
     });
+
+    it('verifyLiveFeed enforces expectedVersion on required feeds while tolerating lagged optional platform manifests unless allPlatforms=true', async () => {
+      const originalFetch = globalThis.fetch;
+      const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'HEAD') {
+          return new Response(null, {
+            status: 200,
+            headers: {
+              'content-length': '382607098',
+              'cache-control': 'public, max-age=3600',
+            },
+          });
+        }
+        if (url.endsWith('/update/latest.yml')) {
+          return new Response('version: 1.6.0\n', {
+            status: 200,
+            headers: { 'cache-control': 'no-store, no-cache, must-revalidate' },
+          });
+        }
+        if (url.endsWith('/update/latest.json')) {
+          return new Response(JSON.stringify({ version: '1.6.0' }), {
+            status: 200,
+            headers: { 'cache-control': 'no-store, no-cache, must-revalidate' },
+          });
+        }
+        return new Response('version: 1.5.2\n', {
+          status: 200,
+          headers: { 'cache-control': 'no-store, no-cache, must-revalidate' },
+        });
+      });
+      globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+      try {
+        const winOnlyReport = await publishModule.verifyLiveFeed('https://mahibrowser.com', '1.6.0');
+        expect(winOnlyReport.passed).toBe(true);
+
+        const strictAllReport = await publishModule.verifyLiveFeed('https://mahibrowser.com', '1.6.0', {
+          allPlatforms: true,
+        });
+        expect(strictAllReport.passed).toBe(false);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
   });
 
   describe('5. Builder, Workflow & Error UI Contracts', () => {
