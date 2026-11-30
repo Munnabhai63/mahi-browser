@@ -48,6 +48,8 @@
   let cachedPlans = [...DEFAULT_SYNCED_PLANS];
   let initialized = false;
   let adminKeyRefreshTimer = null;
+  let ownerSessionUnlocked = false;
+  let killSwitchState = null;
   const searchDebounceTimers = {};
   const selectedUsers = {};
   const searchUserCache = {};
@@ -157,6 +159,9 @@
 
     const res = await ownerFetch('/api/v1/admin/owner/session');
     if (!res.success) {
+      ownerSessionUnlocked = false;
+      killSwitchState = null;
+      renderKillSwitchLocked();
       verifyBox?.classList.remove('hidden');
       setupBox?.classList.add('hidden');
       activeBox?.classList.add('hidden');
@@ -169,6 +174,9 @@
     }
 
     if (!res.configured) {
+      ownerSessionUnlocked = false;
+      killSwitchState = null;
+      renderKillSwitchLocked();
       verifyBox?.classList.add('hidden');
       setupBox?.classList.remove('hidden');
       activeBox?.classList.add('hidden');
@@ -182,14 +190,19 @@
 
     setupBox?.classList.add('hidden');
     if (res.authenticated) {
+      ownerSessionUnlocked = true;
       verifyBox?.classList.add('hidden');
       activeBox?.classList.remove('hidden');
       setSessionBadge('active', 'Owner Session Active');
       if (desc) {
         desc.textContent =
-          'TOTP step-up verified. All manual grants, revocations, plan changes, and enforcement controls are unlocked.';
+          'TOTP step-up verified. All manual grants, revocations, plan changes, enforcement, and kill-switch controls are unlocked.';
       }
+      await loadKillSwitchStatus();
     } else {
+      ownerSessionUnlocked = false;
+      killSwitchState = null;
+      renderKillSwitchLocked();
       verifyBox?.classList.remove('hidden');
       activeBox?.classList.add('hidden');
       setSessionBadge('locked', 'Locked — TOTP Required');
@@ -655,10 +668,230 @@
     }
   }
 
+  function renderKillSwitchLocked() {
+    const badge = document.getElementById('kill-switch-status-badge');
+    const banner = document.getElementById('kill-switch-banner');
+    const meta = document.getElementById('kill-switch-meta');
+    const envWarning = document.getElementById('kill-switch-env-warning');
+    const confirmBox = document.getElementById('kill-switch-confirm-checkbox');
+    const confirmLabel = document.getElementById('kill-switch-confirm-label');
+    const execBtn = document.getElementById('kill-switch-execute-btn');
+
+    if (badge) {
+      badge.className = 'px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase bg-slate-800 text-slate-300 border border-slate-800';
+      badge.textContent = 'LOCKED';
+    }
+    if (banner) {
+      banner.className = 'p-3.5 rounded-xl mahi-warn-banner text-xs font-semibold';
+      banner.textContent =
+        'Verify your 6-digit Authenticator code above to inspect live status or toggle the Emergency Kill Switch.';
+    }
+    if (meta) {
+      meta.textContent = 'Source: Locked · Waiting for Owner TOTP unlock';
+    }
+    if (envWarning) {
+      envWarning.classList.add('hidden');
+      envWarning.textContent = '';
+    }
+    if (confirmBox) {
+      confirmBox.checked = false;
+      confirmBox.disabled = true;
+    }
+    if (confirmLabel) {
+      confirmLabel.textContent = 'Confirm Emergency Kill Switch state change';
+    }
+    if (execBtn) {
+      execBtn.disabled = true;
+      execBtn.className = 'px-5 py-2.5 rounded-xl text-xs font-bold transition shadow-lg mahi-owner-btn mahi-btn-danger';
+      execBtn.textContent = 'Enable Emergency Kill Switch';
+    }
+  }
+
+  function syncKillSwitchButtonState() {
+    const confirmBox = document.getElementById('kill-switch-confirm-checkbox');
+    const confirmLabel = document.getElementById('kill-switch-confirm-label');
+    const execBtn = document.getElementById('kill-switch-execute-btn');
+    if (!execBtn || !confirmBox) return;
+
+    if (!ownerSessionUnlocked || !killSwitchState) {
+      confirmBox.disabled = true;
+      confirmBox.checked = false;
+      execBtn.disabled = true;
+      return;
+    }
+
+    confirmBox.disabled = false;
+    const nextEnabled = !killSwitchState.dbEnabled;
+    if (confirmLabel) {
+      confirmLabel.textContent = nextEnabled
+        ? 'Confirm: Activate platform-wide Emergency Kill Switch (HTTP 503 Maintenance)'
+        : 'Confirm: Disable Emergency Kill Switch & restore normal gateway traffic';
+    }
+
+    execBtn.className = `px-5 py-2.5 rounded-xl text-xs font-bold transition shadow-lg mahi-owner-btn ${
+      nextEnabled ? 'mahi-btn-danger' : 'mahi-btn-safe'
+    }`;
+    execBtn.textContent = nextEnabled
+      ? 'Enable Emergency Kill Switch'
+      : 'Disable Emergency Kill Switch';
+    execBtn.disabled = !confirmBox.checked;
+  }
+
+  function renderKillSwitchState(state) {
+    const badge = document.getElementById('kill-switch-status-badge');
+    const banner = document.getElementById('kill-switch-banner');
+    const meta = document.getElementById('kill-switch-meta');
+    const envWarning = document.getElementById('kill-switch-env-warning');
+    const reasonInput = document.getElementById('kill-switch-reason');
+    const confirmBox = document.getElementById('kill-switch-confirm-checkbox');
+
+    const isActive = Boolean(state?.enabled);
+    if (badge) {
+      badge.className = isActive
+        ? 'px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase mahi-danger-banner'
+        : 'px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase mahi-safe-banner';
+      badge.textContent = isActive ? 'EMERGENCY FREEZE ACTIVE' : 'NORMAL OPERATIONS';
+    }
+
+    if (banner) {
+      banner.className = isActive
+        ? 'p-3.5 rounded-xl mahi-danger-banner text-xs font-semibold'
+        : 'p-3.5 rounded-xl mahi-safe-banner text-xs font-semibold';
+      banner.textContent = isActive
+        ? `Gateway Freeze ACTIVE — Checkouts, manual/webhook payments, license activations, trials, and cloud sync return HTTP 503.${
+            state.reason ? ` Reason: ${state.reason}` : ''
+          }`
+        : 'All commercial checkout, licensing, trial activation, and cloud sync routes are operating normally.';
+    }
+
+    if (meta) {
+      const updatedTime = state?.updatedAt ? new Date(state.updatedAt).toLocaleString() : 'Never';
+      const updatedBy = state?.updatedBy || 'N/A';
+      const source = String(state?.source || 'default').toUpperCase();
+      meta.textContent = `Source: ${source} · Persisted DB: ${state?.dbEnabled ? 'ENABLED' : 'DISABLED'} · Updated By: ${updatedBy} · Updated At: ${updatedTime}`;
+    }
+
+    if (envWarning) {
+      if (state?.envOverride) {
+        envWarning.classList.remove('hidden');
+        envWarning.textContent =
+          'Environment override EMERGENCY_KILL_SWITCH=true is set on the host. Database toggles still persist, but gateway remains frozen until the host env variable is cleared.';
+      } else {
+        envWarning.classList.add('hidden');
+        envWarning.textContent = '';
+      }
+    }
+
+    if (reasonInput && !reasonInput.value.trim() && state?.reason) {
+      reasonInput.value = state.reason;
+    }
+
+    if (confirmBox) {
+      confirmBox.checked = false;
+    }
+
+    syncKillSwitchButtonState();
+  }
+
+  async function loadKillSwitchStatus() {
+    if (!ownerSessionUnlocked) {
+      renderKillSwitchLocked();
+      return;
+    }
+
+    const msg = document.getElementById('kill-switch-status-msg');
+    const res = await ownerFetch('/api/v1/admin/owner/kill-switch');
+    if (res.success) {
+      killSwitchState = res;
+      renderKillSwitchState(res);
+      if (msg) msg.classList.add('hidden');
+      return;
+    }
+
+    if (String(res.error || '').toLowerCase().includes('totp') || String(res.error || '').toLowerCase().includes('owner session')) {
+      ownerSessionUnlocked = false;
+      killSwitchState = null;
+      renderKillSwitchLocked();
+      return;
+    }
+
+    if (msg) {
+      msg.className = 'text-xs p-3 rounded-xl mahi-danger-banner';
+      msg.textContent = `Failed to load Kill Switch state: ${res.error || 'Unknown error'}`;
+    }
+  }
+
+  async function executeKillSwitchToggle() {
+    const msg = document.getElementById('kill-switch-status-msg');
+    const confirmBox = document.getElementById('kill-switch-confirm-checkbox');
+    const reasonInput = document.getElementById('kill-switch-reason');
+    const execBtn = document.getElementById('kill-switch-execute-btn');
+
+    if (!msg || !confirmBox || !execBtn) return;
+
+    if (!ownerSessionUnlocked || !killSwitchState) {
+      await refreshOwnerSessionStatus();
+      focusTotpPrompt('Owner session is locked. Enter your 6-digit Authenticator code above and retry.');
+      return;
+    }
+
+    if (!confirmBox.checked) {
+      msg.className = 'text-xs p-3 rounded-xl mahi-warn-banner';
+      msg.textContent = 'Check the confirmation box before toggling the Emergency Kill Switch.';
+      return;
+    }
+
+    const nextEnabled = !killSwitchState.dbEnabled;
+    const reason = reasonInput ? reasonInput.value.trim() : '';
+
+    if (nextEnabled && !reason) {
+      msg.className = 'text-xs p-3 rounded-xl mahi-warn-banner';
+      msg.textContent = 'Enter a short incident reason before enabling the Emergency Kill Switch.';
+      reasonInput?.focus();
+      return;
+    }
+
+    execBtn.disabled = true;
+    execBtn.textContent = nextEnabled ? 'Enabling Freeze...' : 'Restoring Traffic...';
+    msg.className = 'text-xs p-3 rounded-xl hidden';
+
+    const res = await ownerFetch('/api/v1/admin/owner/kill-switch', {
+      method: 'POST',
+      body: JSON.stringify({
+        enabled: nextEnabled,
+        reason: reason || 'Normal operations restored via Owner Console',
+      }),
+    });
+
+    if (res.success) {
+      killSwitchState = res;
+      renderKillSwitchState(res);
+      msg.className = nextEnabled
+        ? 'text-xs p-3 rounded-xl mahi-danger-banner'
+        : 'text-xs p-3 rounded-xl mahi-safe-banner';
+      msg.textContent = nextEnabled
+        ? 'Emergency Kill Switch ACTIVATED. New checkouts, activations, trials, and cloud sync now return HTTP 503.'
+        : 'Emergency Kill Switch DISABLED. Normal gateway operations resumed.';
+      return;
+    }
+
+    confirmBox.checked = false;
+    syncKillSwitchButtonState();
+    msg.className = 'text-xs p-3 rounded-xl mahi-danger-banner';
+    msg.textContent = res.error || 'Failed to update Emergency Kill Switch.';
+    if (String(res.error || '').toLowerCase().includes('totp') || String(res.error || '').toLowerCase().includes('owner session')) {
+      await refreshOwnerSessionStatus();
+      focusTotpPrompt('Owner session is locked. Enter your 6-digit Authenticator code above and retry.');
+    }
+  }
+
   function bindEvents() {
     document.getElementById('lock-console-btn')?.addEventListener('click', lockConsole);
     document.getElementById('lock-session-btn')?.addEventListener('click', lockOwnerSessionOnly);
     document.getElementById('refresh-owner-session-btn')?.addEventListener('click', initOwnerConsole);
+    document.getElementById('kill-switch-refresh-btn')?.addEventListener('click', loadKillSwitchStatus);
+    document.getElementById('kill-switch-confirm-checkbox')?.addEventListener('change', syncKillSwitchButtonState);
+    document.getElementById('kill-switch-execute-btn')?.addEventListener('click', executeKillSwitchToggle);
     document.getElementById('verify-btn')?.addEventListener('click', submitVerifyTotp);
     document.getElementById('totp-input')?.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') submitVerifyTotp();

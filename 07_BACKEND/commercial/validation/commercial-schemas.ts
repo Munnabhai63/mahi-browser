@@ -325,6 +325,18 @@ export const AdminFeatureOverridesSchema = z.strictObject({
   adminSecret: optionalTrimmedString,
 });
 
+export const AdminFeatureFlagUpdateSchema = z.strictObject({
+  name: z.string().trim().min(1).max(160).optional(),
+  description: z.string().max(2000).optional(),
+  enabledGlobal: z.boolean().optional(),
+  minPlanTier: z.enum(['free', 'starter', 'pro', 'business', 'enterprise', 'custom']).optional(),
+  rolloutPercentage: z.coerce.number().int().min(0).max(100).optional(),
+  killSwitchActive: z.boolean().optional(),
+  allowedUserIds: z.array(z.string().trim().min(1).max(256)).max(500).optional(),
+  allowedOrgIds: z.array(z.string().trim().min(1).max(256)).max(500).optional(),
+  adminSecret: optionalTrimmedString,
+});
+
 export const AdminResetDevicesSchema = z.strictObject({
   adminSecret: optionalTrimmedString,
 });

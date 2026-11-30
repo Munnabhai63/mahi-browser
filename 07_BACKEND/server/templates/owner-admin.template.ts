@@ -147,7 +147,7 @@ export function getOwnerAdminTemplateHtml(): string {
       </div>
     </section>
 
-    <!-- 4 Action Cards Grid -->
+    <!-- Privileged Action Cards Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
 
       <!-- CARD 1: Grant Premium -->
@@ -352,6 +352,67 @@ export function getOwnerAdminTemplateHtml(): string {
           <div id="enforce-status-msg" class="hidden text-xs p-3 rounded-xl"></div>
         </div>
       </div>
+
+      <!-- CARD 5: Emergency System Kill Switch -->
+      <section id="owner-kill-switch-card" class="md:col-span-2 mahi-danger-card border border-slate-800 rounded-2xl p-6 space-y-4 shadow-xl">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div>
+            <h3 class="text-sm font-bold text-white flex items-center space-x-2">
+              <span class="text-rose-400">🚨</span>
+              <span>Emergency Kill Switch</span>
+            </h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              Immediately freeze new commercial checkouts, payment submissions/webhooks, license activations, trials, and cloud sync (HTTP 503 Maintenance).
+            </p>
+          </div>
+          <div class="flex items-center space-x-2">
+            <span id="kill-switch-status-badge" class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase bg-slate-800 text-slate-300 border border-slate-800">
+              LOCKED
+            </span>
+            <button type="button" id="kill-switch-refresh-btn" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition">
+              ↻ Refresh
+            </button>
+          </div>
+        </div>
+
+        <div id="kill-switch-banner" class="p-3.5 rounded-xl mahi-warn-banner text-xs font-semibold">
+          Verify your 6-digit Authenticator code above to inspect live status or toggle the Emergency Kill Switch.
+        </div>
+
+        <div id="kill-switch-env-warning" class="hidden p-3 rounded-xl mahi-danger-banner text-xs font-semibold"></div>
+
+        <div id="kill-switch-meta" class="text-[11px] text-slate-400 font-mono">
+          Source: Locked · Waiting for Owner TOTP unlock
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
+          <div>
+            <label for="kill-switch-reason" class="block text-[11px] font-semibold text-slate-400 mb-1">
+              Incident Reason / Operational Note
+            </label>
+            <input type="text" id="kill-switch-reason" placeholder="e.g. Payment gateway outage or incident containment"
+              class="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-white outline-none">
+          </div>
+
+          <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+            <label for="kill-switch-confirm-checkbox" class="flex items-center space-x-2.5 text-xs text-slate-200 cursor-pointer">
+              <input type="checkbox" id="kill-switch-confirm-checkbox" disabled class="rounded accent-emerald-600">
+              <span id="kill-switch-confirm-label" class="font-semibold">Confirm Emergency Kill Switch state change</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span class="text-[11px] text-slate-400">
+            Explicit confirmation checkbox is required before every toggle to prevent accidental outages.
+          </span>
+          <button type="button" id="kill-switch-execute-btn" disabled class="px-5 py-2.5 rounded-xl text-xs font-bold transition shadow-lg mahi-owner-btn mahi-btn-danger">
+            Enable Emergency Kill Switch
+          </button>
+        </div>
+
+        <div id="kill-switch-status-msg" class="hidden text-xs p-3 rounded-xl"></div>
+      </section>
 
     </div>
   </main>

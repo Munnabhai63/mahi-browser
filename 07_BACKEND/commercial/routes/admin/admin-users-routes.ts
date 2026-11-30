@@ -9,8 +9,12 @@ import {
   AdminUserPlanSchema,
   AdminBoostQuotaSchema,
   AdminFeatureOverridesSchema,
+  AdminFeatureFlagUpdateSchema,
   AdminPublishVersionSchema,
 } from '../../validation/commercial-schemas.js';
+import type { FeatureFlagDefinition, PlanTierId } from '../../../../10_CONFIG/shared/types/platform.js';
+import { getFeatureFlagsAsync, updateFeatureFlagAsync } from '../../../services/feature-flag-service.js';
+import { logCommercialAuditAsync } from '../../commercial-audit-service.js';
 import {
   adminGetDashboardSummary,
   adminListUsers,
@@ -341,6 +345,85 @@ export async function handleAdminUserManagementRoutes(ctx: AdminRouteContext): P
       sendJSON(res, 201, { success: true, data: version });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });
+    }
+    return true;
+  }
+
+  if (pathname === '/api/v1/admin/feature-flags' && method === 'GET') {
+    const adminGate = await requireAdminAccess(req, res);
+    if (!adminGate.ok) return true;
+    try {
+      const flags = await getFeatureFlagsAsync();
+      sendJSON(res, 200, {
+        success: true,
+        data: flags,
+        flags,
+        source: isPostgresConfigured() ? 'postgres' : 'sqlite',
+      });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 500 });
+    }
+    return true;
+  }
+
+  const featureFlagMatch = pathname.match(/^\/api\/v1\/admin\/feature-flags\/([a-zA-Z0-9_-]+)$/);
+  if (featureFlagMatch && (method === 'PUT' || method === 'POST')) {
+    const rawBody = await parseBody(req);
+    const adminGate = await requireAdminAccess(req, res, rawBody);
+    if (!adminGate.ok) return true;
+    const parsed = validateStrictBody(AdminFeatureFlagUpdateSchema, rawBody, res);
+    if (!parsed.ok) return true;
+
+    const updates: Partial<FeatureFlagDefinition> = {};
+    if (parsed.data.name !== undefined) updates.name = parsed.data.name;
+    if (parsed.data.description !== undefined) updates.description = parsed.data.description;
+    if (parsed.data.enabledGlobal !== undefined) updates.enabledGlobal = parsed.data.enabledGlobal;
+    if (parsed.data.minPlanTier !== undefined) updates.minPlanTier = parsed.data.minPlanTier as PlanTierId;
+    if (parsed.data.rolloutPercentage !== undefined) updates.rolloutPercentage = parsed.data.rolloutPercentage;
+    if (parsed.data.killSwitchActive !== undefined) updates.killSwitchActive = parsed.data.killSwitchActive;
+    if (parsed.data.allowedUserIds !== undefined) updates.allowedUserIds = parsed.data.allowedUserIds;
+    if (parsed.data.allowedOrgIds !== undefined) updates.allowedOrgIds = parsed.data.allowedOrgIds;
+
+    if (Object.keys(updates).length === 0) {
+      sendJSON(res, 400, { success: false, error: 'NO_FEATURE_FLAG_FIELDS_PROVIDED' });
+      return true;
+    }
+
+    const flagKey = featureFlagMatch[1];
+    try {
+      const updated = await updateFeatureFlagAsync(flagKey, updates);
+      if (!updated) {
+        sendJSON(res, 404, { success: false, error: 'FEATURE_FLAG_NOT_FOUND' });
+        return true;
+      }
+
+      await logCommercialAuditAsync({
+        actorId: adminGate.actor.id,
+        actorName: adminGate.actor.name,
+        actorRole: adminGate.actor.role,
+        action:
+          updates.killSwitchActive !== undefined
+            ? updated.killSwitchActive
+              ? 'ADMIN_FEATURE_FLAG_KILL_SWITCH_ENABLED'
+              : 'ADMIN_FEATURE_FLAG_KILL_SWITCH_DISABLED'
+            : 'ADMIN_FEATURE_FLAG_UPDATED',
+        targetType: 'FEATURE_FLAG',
+        targetId: updated.key,
+        details: JSON.stringify({
+          key: updated.key,
+          updatedFields: Object.keys(updates),
+          enabledGlobal: updated.enabledGlobal,
+          killSwitchActive: updated.killSwitchActive,
+          minPlanTier: updated.minPlanTier,
+          rolloutPercentage: updated.rolloutPercentage,
+        }),
+        ipAddress: ctx.clientIp,
+        result: 'SUCCESS',
+      });
+
+      sendJSON(res, 200, { success: true, data: updated, flag: updated });
+    } catch (err: unknown) {
+      sendSafeError(res, err, { fallbackStatus: 500 });
     }
     return true;
   }

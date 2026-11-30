@@ -2,6 +2,7 @@
   let currentPage = 'dashboard';
   let cachedAdminUsers = [];
   let cachedAdminTickets = [];
+  let cachedFeatureFlags = [];
   let initialized = false;
   const currentTicketFilter = { status: '', category: '' };
   let currentReviewStatusFilter = 'PENDING';
@@ -188,6 +189,9 @@
     } else if (currentPage === 'review_claims') {
       title.textContent = 'Trustpilot Review Reward Claims';
       await renderReviewClaims(currentReviewStatusFilter);
+    } else if (currentPage === 'feature_flags') {
+      title.textContent = 'Feature Flags & Remote Config';
+      await renderFeatureFlags();
     }
   }
 
@@ -2430,6 +2434,231 @@
     }
   }
 
+  async function renderFeatureFlags() {
+    const container = document.getElementById('content-container');
+    if (!container) return;
+
+    container.innerHTML =
+      '<div class="bg-white p-6 rounded-2xl border border-slate-200 text-slate-500 text-xs font-semibold animate-pulse">Loading PostgreSQL feature flags...</div>';
+
+    const res = await apiFetch('/api/v1/admin/feature-flags');
+    if (!res.success) {
+      container.innerHTML = `
+        <div class="p-6 bg-rose-50 border border-rose-200 rounded-2xl space-y-3">
+          <div class="text-rose-700 text-xs font-bold">Failed to load feature flags: ${escapeHtml(res.error || 'Authentication or backend error')}</div>
+          <button type="button" data-action="refresh-feature-flags" class="px-3.5 py-1.5 bg-rose-600 text-white rounded-xl text-xs font-bold">
+            Retry
+          </button>
+        </div>
+      `;
+      return;
+    }
+
+    cachedFeatureFlags = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray(res.flags)
+        ? res.flags
+        : [];
+    const navBadge = document.getElementById('nav-feature-flags-count');
+    if (navBadge) navBadge.textContent = String(cachedFeatureFlags.length);
+
+    const enabledCount = cachedFeatureFlags.filter((f) => f.enabledGlobal && !f.killSwitchActive).length;
+    const killSwitchedCount = cachedFeatureFlags.filter((f) => f.killSwitchActive).length;
+    const storeLabel = res.source === 'postgres' ? 'PostgreSQL Authority' : 'Local SQLite';
+    const planTiers = ['free', 'starter', 'pro', 'business', 'enterprise', 'custom'];
+
+    container.innerHTML = `
+      <div class="space-y-4">
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
+          <div class="space-y-1">
+            <div class="flex items-center space-x-2">
+              <h3 class="text-sm font-bold text-slate-900">Remote Feature Flags &amp; Staged Rollouts</h3>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">${escapeHtml(storeLabel)}</span>
+            </div>
+            <p class="text-xs text-slate-500">
+              ${cachedFeatureFlags.length} flags · ${enabledCount} enabled globally · ${killSwitchedCount} kill-switched
+            </p>
+          </div>
+          <button type="button" data-action="refresh-feature-flags" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition">
+            ↻ Refresh Flags
+          </button>
+        </div>
+
+        <div class="space-y-3">
+          ${
+            cachedFeatureFlags.length === 0
+              ? '<div class="bg-white p-8 rounded-2xl border border-slate-200 text-center text-slate-400 text-xs">No feature flags configured.</div>'
+              : cachedFeatureFlags
+                  .map((flag) => {
+                    const keyAttr = escapeHtml(flag.key);
+                    const safeUpdatedAt = flag.updatedAt
+                      ? escapeHtml(new Date(flag.updatedAt).toLocaleString())
+                      : 'Never';
+                    const isEffectiveEnabled = Boolean(flag.enabledGlobal) && !flag.killSwitchActive;
+                    const statusBadge = flag.killSwitchActive
+                      ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200 uppercase">KILL-SWITCHED</span>'
+                      : flag.enabledGlobal
+                        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-200 uppercase">ENABLED</span>'
+                        : '<span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-100 text-slate-600 border border-slate-200 uppercase">DISABLED</span>';
+
+                    return `
+                      <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+                        <div class="flex flex-wrap items-start justify-between gap-4">
+                          <div class="space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <h4 class="text-sm font-bold text-slate-900">${escapeHtml(flag.name || flag.key)}</h4>
+                              <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11px] font-bold">${keyAttr}</span>
+                              ${statusBadge}
+                            </div>
+                            <div class="text-[11px] text-slate-400">
+                              Last Updated: <span class="font-mono text-slate-600">${safeUpdatedAt}</span>
+                            </div>
+                          </div>
+
+                          <div class="flex items-center space-x-3">
+                            <span class="text-xs font-bold ${isEffectiveEnabled ? 'text-emerald-700' : 'text-slate-500'}">
+                              Global Enabled: ${flag.enabledGlobal ? 'ON' : 'OFF'}
+                            </span>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked="${flag.enabledGlobal ? 'true' : 'false'}"
+                              aria-label="Toggle ${keyAttr}"
+                              data-action="toggle-feature-flag"
+                              data-flag-key="${keyAttr}"
+                              data-next-enabled="${flag.enabledGlobal ? 'false' : 'true'}"
+                              class="mahi-toggle ${flag.enabledGlobal ? 'mahi-toggle-on' : 'mahi-toggle-off'}"
+                            >
+                              <span class="mahi-toggle-knob"></span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-3 border-t border-slate-100">
+                          <div class="md:col-span-2">
+                            <label for="flag-desc-${keyAttr}" class="block text-[11px] font-bold text-slate-600 mb-1">Description</label>
+                            <input
+                              type="text"
+                              id="flag-desc-${keyAttr}"
+                              value="${escapeHtml(flag.description || '')}"
+                              class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800 focus:outline-none focus:border-emerald-500 focus:bg-white"
+                            />
+                          </div>
+
+                          <div class="grid grid-cols-2 gap-2">
+                            <div>
+                              <label for="flag-tier-${keyAttr}" class="block text-[11px] font-bold text-slate-600 mb-1">Min Plan Tier</label>
+                              <select
+                                id="flag-tier-${keyAttr}"
+                                class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
+                              >
+                                ${planTiers
+                                  .map(
+                                    (tier) =>
+                                      `<option value="${escapeHtml(tier)}"${flag.minPlanTier === tier ? ' selected' : ''}>${escapeHtml(tier.toUpperCase())}</option>`
+                                  )
+                                  .join('')}
+                              </select>
+                            </div>
+                            <div>
+                              <label for="flag-rollout-${keyAttr}" class="block text-[11px] font-bold text-slate-600 mb-1">Rollout %</label>
+                              <input
+                                type="number"
+                                id="flag-rollout-${keyAttr}"
+                                min="0"
+                                max="100"
+                                value="${Number(flag.rolloutPercentage ?? 100)}"
+                                class="w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+                          <label for="flag-kill-${keyAttr}" class="inline-flex items-center space-x-2 text-xs font-semibold text-rose-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              id="flag-kill-${keyAttr}"
+                              ${flag.killSwitchActive ? 'checked' : ''}
+                              class="rounded accent-emerald-600"
+                            />
+                            <span>Force Feature Kill-Switch Override (Blocks even allowed/paid users)</span>
+                          </label>
+
+                          <button
+                            type="button"
+                            data-action="save-feature-flag"
+                            data-flag-key="${keyAttr}"
+                            class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-xs transition"
+                          >
+                            Save Config
+                          </button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  async function toggleFeatureFlag(flagKey, nextEnabled, triggerEl) {
+    if (triggerEl) triggerEl.disabled = true;
+    const res = await apiFetch(`/api/v1/admin/feature-flags/${encodeURIComponent(flagKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabledGlobal: nextEnabled }),
+    });
+    if (res.success) {
+      showToast(`Feature flag "${flagKey}" ${nextEnabled ? 'enabled' : 'disabled'}.`);
+      await renderFeatureFlags();
+    } else {
+      if (triggerEl) triggerEl.disabled = false;
+      showToast(`Failed to toggle "${flagKey}": ${res.error || 'Unknown error'}`, 'error');
+    }
+  }
+
+  async function saveFeatureFlagConfig(flagKey, triggerEl) {
+    const descEl = document.getElementById(`flag-desc-${flagKey}`);
+    const tierEl = document.getElementById(`flag-tier-${flagKey}`);
+    const rolloutEl = document.getElementById(`flag-rollout-${flagKey}`);
+    const killEl = document.getElementById(`flag-kill-${flagKey}`);
+
+    const parsedRollout = Number.parseInt(rolloutEl ? rolloutEl.value : '100', 10);
+    if (Number.isNaN(parsedRollout) || parsedRollout < 0 || parsedRollout > 100) {
+      showToast('Rollout percentage must be a whole number between 0 and 100.', 'error');
+      return;
+    }
+
+    const origText = triggerEl ? triggerEl.textContent : '';
+    if (triggerEl) {
+      triggerEl.disabled = true;
+      triggerEl.textContent = 'Saving...';
+    }
+
+    const res = await apiFetch(`/api/v1/admin/feature-flags/${encodeURIComponent(flagKey)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        description: descEl ? descEl.value.trim() : '',
+        minPlanTier: tierEl ? tierEl.value : 'free',
+        rolloutPercentage: parsedRollout,
+        killSwitchActive: Boolean(killEl?.checked),
+      }),
+    });
+
+    if (res.success) {
+      showToast(`Updated configuration for "${flagKey}".`);
+      await renderFeatureFlags();
+    } else {
+      if (triggerEl) {
+        triggerEl.disabled = false;
+        triggerEl.textContent = origText || 'Save Config';
+      }
+      showToast(`Failed to save "${flagKey}": ${res.error || 'Unknown error'}`, 'error');
+    }
+  }
+
   async function approvePayment(id) {
     if (!confirm('Approve this payment and immediately activate the user subscription?')) return;
     const res = await apiFetch(`/api/v1/admin/payments/${encodeURIComponent(id)}/approve`, { method: 'POST' });
@@ -2608,6 +2837,20 @@
       case 'reject-review-claim': {
         const claimId = actionEl.getAttribute('data-claim-id');
         if (claimId) rejectReviewClaimAdmin(claimId);
+        break;
+      }
+      case 'refresh-feature-flags':
+        renderFeatureFlags();
+        break;
+      case 'toggle-feature-flag': {
+        const flagKey = actionEl.getAttribute('data-flag-key');
+        const nextEnabled = actionEl.getAttribute('data-next-enabled') === 'true';
+        if (flagKey) toggleFeatureFlag(flagKey, nextEnabled, actionEl);
+        break;
+      }
+      case 'save-feature-flag': {
+        const flagKey = actionEl.getAttribute('data-flag-key');
+        if (flagKey) saveFeatureFlagConfig(flagKey, actionEl);
         break;
       }
       default:

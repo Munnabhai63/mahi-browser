@@ -1,5 +1,10 @@
 # Decisions Log
 
+## 2026-11-30 - Layer 4 Sprint 4.1: Admin Feature Flags & Owner Emergency Kill Switch UI
+- **Decisions**:
+  - **Commercial Admin Feature Flags Endpoint & Zero-Rollout Preservation (`07_BACKEND/commercial/routes/admin/admin-users-routes.ts`, `feature-flag-service.ts`, `commercial-schemas.ts`)**: Added strict Zod-validated `GET /api/v1/admin/feature-flags` and `PUT`/`POST /api/v1/admin/feature-flags/:key` behind `requireAdminAccess()`, explicitly whitelisted editable fields so `adminSecret` is never persisted into flag objects, fixed `r.rollout_percentage ?? 100` in `feature-flag-service.ts` so `0%` staged rollouts do not coerce to `100%`, and wrote dual audit trails to both `audit_logs` and `commercial_audit_logs` (`ADMIN_FEATURE_FLAG_UPDATED` / `ADMIN_FEATURE_FLAG_KILL_SWITCH_*`).
+  - **CSP-Compliant Admin UI & Owner Kill Switch Safeguards (`web-admin.template.ts`, `web-admin.js`, `owner-admin.template.ts`, `owner-admin.js`, `admin.css`)**: Added externalized event bindings (`data-action` delegation and DOM `addEventListener`, zero inline scripts/handlers) compatible with `script-src 'self'`, dedicated `.mahi-toggle`/`.mahi-danger-*` styles in `admin.css` alongside verified Tailwind classes, and guarded Owner Kill Switch toggles behind an active TOTP session, mandatory confirmation checkbox (resetting after every toggle), and non-empty incident reason validation when enabling maintenance freeze.
+
 ## 2026-11-30 - Layer 3 Sprint 3.2: UI Stub Removal, Plan Copy Alignment, ConfirmModal Consolidation & Fallback Hardening
 - **Decisions**:
   - **Retained `'cloud-phone'` Route ID While Removing Cloud Phone Stream Stub (`01_UI/pages/CloudPhoneManager.tsx`, `Header.tsx`, `Sidebar.tsx`)**: Preserved `'cloud-phone'` as the `NavigationPage` union key so bookmarks, quick actions, and tests never break, while updating visible labels to `Mobile Profiles (Android)` / `Mobile Anti-Detect (Android)` and removing the unbacked `"Cloud Stream"` button, `"30 Min Included / mo"` counter, `"Mode 2: Cloud Phone Virtualizer"`, and `"Cloud Phone Worker Not Configured"` modal cleanly alongside dead `_cycleTheme` in `Header.tsx`.
