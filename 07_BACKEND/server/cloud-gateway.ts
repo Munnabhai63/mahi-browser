@@ -149,6 +149,7 @@ const portalAndDownloadPlugin: FastifyPluginAsync = async (app) => {
   const portalGetRoutes = [
     '/',
     '/admin',
+    '/admin/owner',
     '/web',
     '/super-admin',
     '/root-admin',

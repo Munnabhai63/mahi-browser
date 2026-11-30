@@ -378,6 +378,10 @@ export async function handlePortalAndStaticRoutes(
   }
 
   // 0. Secret Super Admin Console & Owner Zone
+  if (cleanPath === '/admin/owner' && method === 'GET') {
+    sendHTML(res, 200, getOwnerAdminHtml());
+    return true;
+  }
   if (cleanPath === '/super-admin' && method === 'GET') {
     if (isLocalSuperAdminEnabled() && !process.env.MAHI_IS_GATEWAY && !isPostgresConfigured()) {
       sendHTML(res, 200, getSuperAdminHtml());

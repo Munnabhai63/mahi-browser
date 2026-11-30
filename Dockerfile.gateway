@@ -23,7 +23,7 @@ RUN npx prisma generate
 
 # Copy project source files
 COPY . .
-RUN chmod +x 12_SCRIPTS/docker-entrypoint.sh
+RUN sed -i 's/\r$//' 12_SCRIPTS/*.sh && chmod +x 12_SCRIPTS/*.sh
 
 # Set default production environment
 ENV NODE_ENV=production

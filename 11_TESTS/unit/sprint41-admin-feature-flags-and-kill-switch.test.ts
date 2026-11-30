@@ -9,6 +9,7 @@ import { closeDatabase, getDatabase, setCustomDatabasePath } from '../../06_DATA
 import { setPrismaClientForTest } from '../../06_DATABASE/prisma-client.js';
 import { initializeDatabase } from '../../06_DATABASE/schema.js';
 import { handleCommercialAPIRequest } from '../../07_BACKEND/commercial/commercial-api-router.js';
+import { createFastifyCloudGateway } from '../../07_BACKEND/server/cloud-gateway.js';
 import { getOwnerAdminHtml, getWebAdminHtml } from '../../07_BACKEND/server/web-admin-html.js';
 import {
   getFeatureFlagsAsync,
@@ -417,6 +418,24 @@ describe('Layer 4 Sprint 4.1: Admin Feature Flags & Owner Emergency Kill Switch 
       expect(postDisable.status).toBe(200);
       const disableJson = (await postDisable.json()) as { enabled: boolean };
       expect(disableJson.enabled).toBe(false);
+    });
+
+    it('serves /health, /admin, and /admin/owner with HTTP 200 on Fastify Cloud Gateway', async () => {
+      const gateway = await createFastifyCloudGateway();
+      try {
+        const healthRes = await gateway.inject({ method: 'GET', url: '/health' });
+        expect(healthRes.statusCode).toBe(200);
+
+        const adminRes = await gateway.inject({ method: 'GET', url: '/admin' });
+        expect(adminRes.statusCode).toBe(200);
+        expect(adminRes.body).toContain('data-page="feature_flags"');
+
+        const ownerRes = await gateway.inject({ method: 'GET', url: '/admin/owner' });
+        expect(ownerRes.statusCode).toBe(200);
+        expect(ownerRes.body).toContain('id="owner-kill-switch-card"');
+      } finally {
+        await gateway.close();
+      }
     });
   });
 });
