@@ -135,8 +135,6 @@ export function registerBrowserDataIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('extensions:getStore', async () => []);
-
   ipcMain.handle('extensions:install', async (_event, dto) => {
     try {
       const activeOwnerId = getActiveOwnerId();
@@ -145,32 +143,6 @@ export function registerBrowserDataIpcHandlers(): void {
         if (!p) throw new Error(`Profile ${dto.profileId} not found or access denied`);
       }
       return installExtension(dto);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('extensions:installFromStore', async (_event, profileId?: string, _storeExtensionId?: string) => {
-    try {
-      if (profileId) {
-        const activeOwnerId = getActiveOwnerId();
-        const p = getProfileById(profileId, activeOwnerId);
-        if (!p) throw new Error(`Profile ${profileId} not found or access denied`);
-      }
-      throw new Error('Curated store feature has been deprecated. Please install via Chrome Web Store URL.');
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('extensions:installBatch', async (_event, dto?: { profileId?: string; extensionIds?: string[] }) => {
-    try {
-      if (dto?.profileId) {
-        const activeOwnerId = getActiveOwnerId();
-        const p = getProfileById(dto.profileId, activeOwnerId);
-        if (!p) throw new Error(`Profile ${dto.profileId} not found or access denied`);
-      }
-      return { installedCount: 0, extensions: [] };
     } catch (err) {
       throw new Error(sanitizeError(err));
     }

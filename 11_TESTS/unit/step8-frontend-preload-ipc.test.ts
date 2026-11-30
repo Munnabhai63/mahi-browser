@@ -210,10 +210,6 @@ describe('Step 8: Frontend, Preload, IPC Contract & Build-Rewrite Remediation', 
     const cap = await fallbackMahiAPI.checkCapability('anything');
     expect(cap.entitled).toBe(false);
     expect(cap.reason).toBe('DESKTOP_OR_LICENSE_REQUIRED');
-
-    const shortcutRes = await fallbackMahiAPI.createProfileShortcut('p-1', 'Profile 1');
-    expect(shortcutRes.success).toBe(false);
-    expect(shortcutRes.path).toBe('');
   });
 
   it('useAccountStore unified logout clears auth, commercial state and never partialize raw tokens', async () => {

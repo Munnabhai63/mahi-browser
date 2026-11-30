@@ -315,8 +315,7 @@ function broadcastNotification(title: string, message: string, type: 'error' | '
     const windows = BrowserWindow.getAllWindows();
     for (const win of windows) {
       if (!win.isDestroyed()) {
-        win.webContents.send('license:statusToast', { title, message, type });
-        win.webContents.send('license:statusChanged', getOnlineStatusSummary());
+        win.webContents.send('toast:show', { title, message, type });
       }
     }
 

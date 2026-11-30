@@ -1,6 +1,5 @@
 import type { OpenDialogOptions } from 'electron';
 import { app, dialog, ipcMain, shell } from '../../../08_SECURITY/electron-bridge.js';
-import { detectSystemBrowsers } from '../../../02_BROWSER/detector.js';
 import {
   ensureManagedEngineInstalled,
   getManagedEngineCurrentProgress,
@@ -8,12 +7,6 @@ import {
   isManagedEngineInstalled,
   repairManagedEngine,
 } from '../../../02_BROWSER/managed-engine.js';
-import {
-  createProfileShortcut,
-  fixDesktopShortcuts,
-  getDistributionInfo,
-  openDistributionFolder,
-} from '../../../03_HARDWARE/distribution-service.js';
 import {
   checkPublicIp,
   clearRotationHistory,
@@ -102,10 +95,6 @@ export function registerSystemIpcHandlers(): void {
   });
 
   // SYSTEM & DIALOGS
-  ipcMain.handle('system:getBrowsers', async () => {
-    return detectSystemBrowsers();
-  });
-
   ipcMain.handle('dialog:openFile', async (_event, options) => {
     const res = await dialog.showOpenDialog({
       title: options?.title || 'Open File',
@@ -351,39 +340,6 @@ export function registerSystemIpcHandlers(): void {
   ipcMain.handle('apiKeys:revoke', async (_event, keyId: string) => {
     try {
       return revokeApiKey(keyId);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  // Distribution & Shortcuts Management
-  ipcMain.handle('distribution:getInfo', async () => {
-    try {
-      return getDistributionInfo();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('distribution:openFolder', async () => {
-    try {
-      return await openDistributionFolder();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('distribution:fixShortcuts', async () => {
-    try {
-      return await fixDesktopShortcuts();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('distribution:createProfileShortcut', async (_event, profileId: string, profileName: string) => {
-    try {
-      return await createProfileShortcut(profileId, profileName);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }

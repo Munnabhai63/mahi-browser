@@ -3,14 +3,12 @@ import { getProfileById } from '../../../02_BROWSER/services/profile-service.js'
 import {
   detectAndParseAccountData,
   executeBulkImport,
-  parseNetscapeCookies,
 } from '../../../02_BROWSER/services/universal-importer-service.js';
 import { auditProfileFingerprint, autoFixProfileFingerprint } from '../../../03_HARDWARE/diagnostics-service.js';
 import { assertCapability } from '../../../08_SECURITY/freemium-guard.js';
 import { sanitizeError } from '../../../08_SECURITY/sanitizer.js';
 import {
   deleteWorkflow,
-  getWorkflowById,
   getWorkflowLogs,
   getWorkflows,
   runWorkflow,
@@ -28,14 +26,6 @@ export function registerAutomationIpcHandlers(): void {
   ipcMain.handle('automation:getWorkflows', async () => {
     try {
       return getWorkflows();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('automation:getById', async (_event, id: string) => {
-    try {
-      return getWorkflowById(id);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
@@ -130,15 +120,6 @@ export function registerAutomationIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('mahi:generate-statistical-fingerprint', async (_event, options) => {
-    try {
-      const { generateStatisticalProfileSettings } = await import('../../../03_HARDWARE/fingerprint-generator-service.js');
-      return generateStatisticalProfileSettings(options);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
   // CAPTCHA SOLVER ENGINE
   ipcMain.handle('captcha:getConfig', async () => {
     try {
@@ -189,14 +170,6 @@ export function registerAutomationIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('importer:parseNetscape', async (_event, rawText: string) => {
-    try {
-      return parseNetscapeCookies(rawText);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
   // SYNCHRONIZER HANDLERS
   ipcMain.handle('synchronizer:start', async (_event, masterProfileId?: string, activeProfiles?: string[], config?: Partial<SynchronizerConfig>) => {
     try {
@@ -223,11 +196,4 @@ export function registerAutomationIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('synchronizer:updateConfig', async (_event, config) => {
-    try {
-      return synchronizerHub.updateConfig(config);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
 }

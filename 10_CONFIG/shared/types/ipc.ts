@@ -38,16 +38,13 @@ import type { HistoryItem, HistoryFilterOptions } from './history.js';
 
 import type {
   ExtensionItem,
-  StoreExtension,
   InstallExtensionDTO,
-  BatchInstallExtensionDTO,
 } from './extension.js';
 import type {
   ProfileFolder,
   ProfileLock,
   FeatureFlagDefinition,
   PlanTierId,
-  DistributionInfo,
   DeviceRecord,
   FleetTelemetry,
   ApiKeyRecord,
@@ -87,7 +84,6 @@ import type {
 import type {
   CommercialUser,
   CommercialDevice,
-  CommercialPlan,
   CommercialEntitlements,
   RegisterUserDTO,
   CommercialLoginIPCRequest,
@@ -130,10 +126,7 @@ import type {
 import type {
   Workspace,
   TeamMember,
-  MemberRole,
   CreateWorkspaceDTO,
-  CreateMemberDTO,
-  WorkspaceBundleExportOptions,
   TeamWorkspace,
   TeamWorkspaceMember,
   TeamRole,
@@ -157,22 +150,9 @@ import type {
   CreateLicenseResponse,
   ActivateLicenseDTO,
   LicenseValidationResult,
-  OnlineLicenseStatus,
   ExtendLicenseDTO,
   ActivatedDevice,
 } from './license.js';
-
-
-export interface DashboardMetrics {
-  totalProfiles: number;
-  runningProfiles: number;
-  stoppedProfiles: number;
-  totalProxies: number;
-  activeProxies: number;
-  totalWorkflows: number;
-  recentActivity: ActivityLogItem[];
-  recentProfiles: Profile[];
-}
 
 export interface AppDiagnostics {
   version: string;
@@ -212,7 +192,6 @@ export interface StartProfileResult {
 export interface MahiBrowserAPI {
   // Profiles
   getProfiles: (filter?: ProfileFilterOptions) => Promise<Profile[]>;
-  getProfileById: (id: string) => Promise<Profile | null>;
   createProfile: (dto: CreateProfileDTO) => Promise<Profile>;
   bulkCreateProfiles: (dto: { count: number; namePrefix?: string; folder?: string; tags?: string[]; proxyId?: string; osType?: 'windows' | 'mac' | 'random' }) => Promise<Profile[]>;
   bulkStartProfiles: (profileIds: string[], delayMs?: number) => Promise<{ results: { profileId: string; success: boolean; pid?: number; error?: string }[] }>;
@@ -235,12 +214,8 @@ export interface MahiBrowserAPI {
   startProfile: (id: string) => Promise<StartProfileResult>;
   stopProfile: (id: string) => Promise<{ success: boolean; error?: string }>;
   quickSwitchProfile: (number: number) => Promise<{ success: boolean; action?: 'FOCUSED' | 'LAUNCHED'; profile?: Profile; error?: string }>;
-  getProfileStatus: (id: string) => Promise<{ status: string; pid?: number }>;
-  getRunningProfiles: () => Promise<string[]>;
   previewProfileCacheCleanup: () => Promise<ProfileCacheCleanupResult>;
   applyProfileCacheCleanup: () => Promise<ProfileCacheCleanupResult>;
-
-  getProfileStats: (id: string) => Promise<{ totalSessions: number; totalUptimeSeconds: number; lastSessionStartedAt: string | null; lastSessionStoppedAt: string | null } | null>;
   getTotalProfileLaunchCount: () => Promise<{ totalLaunches: number }>;
   warmProfile: (id: string, options?: CookieWarmProfileOptions) => Promise<CookieWarmProfileResult>;
   warmBulkProfiles: (ids: string[], options?: CookieWarmProfileOptions) => Promise<CookieWarmBulkProfilesResult>;
@@ -248,11 +223,8 @@ export interface MahiBrowserAPI {
 
   // Dashboard
 
-  getDashboardMetrics: () => Promise<DashboardMetrics>;
-
   // Proxies (BYOP)
   getProxies: () => Promise<ProxyItem[]>;
-  getProxyById: (id: string) => Promise<ProxyItem | null>;
   createProxy: (dto: CreateProxyDTO) => Promise<ProxyItem>;
   parseAndCreateProxy: (rawString: string, customName?: string) => Promise<{ proxy: ProxyItem; testResult: ProxyTestResult }>;
   updateProxy: (id: string, dto: UpdateProxyDTO) => Promise<ProxyItem>;
@@ -283,10 +255,7 @@ export interface MahiBrowserAPI {
 
   // Extensions
   getExtensions: (profileId: string) => Promise<ExtensionItem[]>;
-  getStoreExtensions?: () => Promise<StoreExtension[]>;
   installExtension: (dto: InstallExtensionDTO) => Promise<ExtensionItem>;
-  installExtensionFromStore?: (profileId: string, storeExtensionId: string) => Promise<ExtensionItem>;
-  installExtensionBatch?: (dto: BatchInstallExtensionDTO) => Promise<{ installedCount: number; extensions: ExtensionItem[] }>;
   installFromWebStoreUrl: (profileId: string, webStoreUrl: string) => Promise<ExtensionItem>;
   toggleExtension: (profileId: string, extensionId: string, enabled: boolean) => Promise<boolean>;
   removeExtension: (profileId: string, extensionId: string) => Promise<boolean>;
@@ -294,7 +263,6 @@ export interface MahiBrowserAPI {
 
   // Automation
   getWorkflows: () => Promise<AutomationWorkflow[]>;
-  getWorkflowById: (id: string) => Promise<AutomationWorkflow | null>;
   saveWorkflow: (workflow: Partial<AutomationWorkflow>) => Promise<AutomationWorkflow>;
   deleteWorkflow: (id: string) => Promise<boolean>;
   runWorkflow: (dto: RunWorkflowDTO) => Promise<WorkflowExecutionLog>;
@@ -313,14 +281,9 @@ export interface MahiBrowserAPI {
 
 
   // Licensing & MAHI Pro
-  getDynamicPrice: () => Promise<number>;
   getLicenseStatus: () => Promise<LicenseValidationResult>;
   getMyLicense?: () => Promise<MyLicenseSummary | null>;
-  getOnlineLicenseStatus: () => Promise<{ verified: boolean; revoked: boolean; graceExpired: boolean; offlineDaysLeft: number; statusText: string }>;
-  checkOnlineLicenseNow: () => Promise<{ success: boolean; status?: string; error?: string }>;
   activateLicense: (dto: ActivateLicenseDTO) => Promise<{ success: boolean; status: LicenseStatus; license?: LicenseRecord; message?: string }>;
-  getHwid: () => Promise<string>;
-  getPlanLimits: () => Promise<{ isPro: boolean; currentCount: number; maxAllowed: number; remaining: number; expiresAt?: string | null }>;
   adminCreateLicense: (dto: CreateLicenseDTO, adminSecret: string) => Promise<CreateLicenseResponse>;
   adminGetLicenses: (adminSecret: string, filter?: { status?: string; searchQuery?: string }) => Promise<LicenseRecord[]>;
   adminRevokeLicense: (licenseId: string, adminSecret: string, reason?: string) => Promise<boolean>;
@@ -345,7 +308,6 @@ export interface MahiBrowserAPI {
   openExternalUrl: (url: string) => Promise<{ success: boolean; error?: string }>;
   openFileDialog: (options?: { title?: string; filters?: { name: string; extensions: string[] }[]; properties?: string[] }) => Promise<string[] | null>;
   openSaveDialog: (options?: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => Promise<string | null>;
-  getSystemBrowsers: () => Promise<{ name: string; path: string; engine: string }[]>;
 
   // Mobile IP Rotator
   mobileRotatorCheckIp: () => Promise<MobileRotatorIpInfo>;
@@ -361,13 +323,11 @@ export interface MahiBrowserAPI {
   // Universal Bulk Importer
   importerParsePreview: (rawText: string) => Promise<ParsedAccountImportItem[]>;
   importerExecuteBulkImport: (accounts: ParsedAccountImportItem[], options?: AccountBulkImportOptions) => Promise<AccountBulkImportResult>;
-  importerParseNetscape: (rawText: string) => Promise<CookieItem[]>;
 
   // Multi-Window Synchronizer
   synchronizerStart: (masterProfileId?: string, activeProfiles?: string[], config?: Partial<SynchronizerConfigState>) => Promise<SynchronizerStatusState>;
   synchronizerStop: () => Promise<SynchronizerStatusState>;
   synchronizerGetStatus: () => Promise<SynchronizerStatusState>;
-  synchronizerUpdateConfig: (config: Partial<SynchronizerConfigState>) => Promise<SynchronizerConfigState>;
 
   // Fingerprint Diagnostics & Stealth Auditor
   diagnosticsAudit: (profileId: string) => Promise<ProfileAuditReport>;
@@ -382,19 +342,10 @@ export interface MahiBrowserAPI {
 
   // Workspaces & Team Collaboration
   workspaceGetAll: () => Promise<Workspace[]>;
-  workspaceGetById: (id: string) => Promise<Workspace | null>;
   workspaceCreate: (dto: CreateWorkspaceDTO) => Promise<Workspace>;
-  workspaceUpdate: (id: string, dto: Partial<CreateWorkspaceDTO>) => Promise<Workspace>;
-  workspaceDelete: (id: string) => Promise<boolean>;
   workspaceGetActive: () => Promise<string>;
   workspaceSetActive: (id: string) => Promise<boolean>;
   workspaceGetMembers: (workspaceId: string) => Promise<TeamMember[]>;
-  workspaceAddMember: (dto: CreateMemberDTO) => Promise<TeamMember>;
-  workspaceUpdateMemberRole: (memberId: string, role: MemberRole) => Promise<boolean>;
-  workspaceDeleteMember: (memberId: string) => Promise<boolean>;
-  workspaceAssignProfile: (profileId: string, workspaceId: string, memberId: string | null) => Promise<boolean>;
-  workspaceExportBundle: (options: WorkspaceBundleExportOptions) => Promise<string>;
-  workspaceImportBundle: (bundleJson: string, targetWorkspaceId?: string) => Promise<{ importedProfilesCount: number; workspaceId: string }>;
 
   // Phase 3 Multi-User Team Workspaces & RBAC
   teamWorkspaceList: () => Promise<TeamWorkspace[]>;
@@ -456,12 +407,6 @@ export interface MahiBrowserAPI {
   generateApiKey: (name: string, userId?: string, scopes?: string[]) => Promise<{ keyRecord: ApiKeyRecord; secretKey: string }>;
   revokeApiKey: (keyId: string) => Promise<boolean>;
 
-  // Distribution & Shortcuts Management
-  getDistributionInfo: () => Promise<DistributionInfo>;
-  openDistributionFolder: () => Promise<boolean>;
-  fixDesktopShortcuts: () => Promise<{ success: boolean; message: string; shortcuts: string[] }>;
-  createProfileShortcut: (profileId: string, profileName: string) => Promise<{ success: boolean; path: string }>;
-
   // Commercial Architecture APIs
   commercialRegister: (dto: RegisterUserDTO) => Promise<{ success: boolean; user?: CommercialUser; token?: string; error?: string }>;
   commercialLogin: (dto: CommercialLoginIPCRequest) => Promise<CommercialLoginIPCResponse>;
@@ -469,13 +414,10 @@ export interface MahiBrowserAPI {
   commercialGetEntitlements: (userId: string, deviceId?: string) => Promise<CommercialEntitlements | null>;
   commercialGetDevices: (userId: string) => Promise<CommercialDevice[]>;
   commercialRevokeDevice: (deviceId: string, userId: string) => Promise<boolean>;
-  commercialGetPlans: () => Promise<CommercialPlan[]>;
   commercialActivateKey: (userId: string, rawKey: string) => Promise<CommercialActivateKeyResponse>;
 
   // Starter / Demo Profiles (New User Clean Onboarding)
   getStarterTemplates: () => Promise<StarterProfileTemplateSummary[]>;
-  getStarterTemplateById: (id: string) => Promise<StarterProfileTemplateSummary | null>;
-  isUserNew: (ownerId?: string) => Promise<boolean>;
   createProfileFromStarter: (templateId: string, options?: CreateProfileFromStarterOptions) => Promise<Profile>;
 
   // Central Entitlements & Capabilities
@@ -509,7 +451,6 @@ export interface MahiBrowserAPI {
   accountLogin: (dto: { email: string; password: string }) => Promise<AccountAuthActionResponse>;
   accountLoginWithToken: (dto: { token: string } | string) => Promise<AccountAuthActionResponse>;
   accountLogout: () => Promise<{ success: boolean }>;
-  accountGetStatus: () => Promise<AccountStatusSummary>;
   accountSwitchDevice: () => Promise<{ success: boolean; message: string }>;
   accountGetPaymentInfo: () => Promise<AccountPaymentInfo>;
   accountGetBillingGateways?: () => Promise<{ success: boolean; gateways?: AccountBillingGatewayInfo[]; error?: string }>;
@@ -521,7 +462,6 @@ export interface MahiBrowserAPI {
   accountGetPaymentStatus?: () => Promise<{ success: boolean; payments?: AccountPaymentRecord[]; error?: string }>;
   accountGetSession: () => Promise<AccountSession | null>;
   accountGetPlanLimits: (dto?: { force?: boolean; skipServer?: boolean }) => Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }>;
-  accountRefreshPlanLimits: () => Promise<{ isPro: boolean; plan: string; maxProfiles: number; expiresAt: string | null }>;
 
   accountVerifyEmail: (dto: { token: string }) => Promise<{ success: boolean; error?: string }>;
   accountResendVerification: (dto: { email: string }) => Promise<{ success: boolean; error?: string }>;
@@ -530,7 +470,6 @@ export interface MahiBrowserAPI {
   accountListSessions: () => Promise<{ success: boolean; sessions?: AccountActiveSessionRecord[]; error?: string }>;
   accountRevokeSession: (dto: { sessionId: string }) => Promise<{ success: boolean; error?: string }>;
   accountRevokeAllSessions: (dto?: { keepCurrent?: boolean }) => Promise<{ success: boolean; error?: string }>;
-  accountRefreshToken: () => Promise<{ success: boolean; token?: string; error?: string }>;
   accountStartDesktopOAuth?: (planId?: string) => Promise<{ success: boolean; ticket: string; authUrl: string; error?: string }>;
   accountExchangeDesktopCode?: (dto: { ticket: string; code: string } | string, code?: string) => Promise<AccountAuthActionResponse>;
   accountActivateTrial?: (planId?: string) => Promise<{ success: boolean; error?: string; trialStatus?: AccountTrialStatus; entitlements?: CommercialEntitlements; message?: string }>;
@@ -547,8 +486,6 @@ export interface MahiBrowserAPI {
   onFleetResourceUsage: (callback: (summary: FleetResourceSummary) => void) => () => void;
   onEngineDownloadProgress: (callback: (status: ManagedEngineStatus) => void) => () => void;
   onCamoufoxDownloadProgress: (callback: (status: CamoufoxProgressEvent) => void) => () => void;
-  onLicenseStatusChanged: (callback: (status: OnlineLicenseStatus) => void) => () => void;
-  onLicenseStatusToast: (callback: (toast: { title: string; message: string; type: string }) => void) => () => void;
   onToastShow: (callback: (toast: { type: 'info' | 'warning' | 'error' | 'success'; title: string; message: string }) => void) => () => void;
   onProfileTimezoneMismatch?: (callback: (data: { profileId: string; profileName: string; profileTimezone: string; proxyTimezone: string; suggestedLanguage?: string; suggestedLanguagesList?: string[] }) => void) => () => void;
   isDesktop?: boolean;

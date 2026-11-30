@@ -2,20 +2,11 @@ import { ipcMain } from '../../../08_SECURITY/electron-bridge.js';
 import { createFolder, deleteFolder, getFolders, updateFolder } from '../../../02_BROWSER/services/folder-service.js';
 import { acquireProfileLock, getProfileLock, releaseProfileLock } from '../../../02_BROWSER/services/profile-lock-service.js';
 import {
-  addWorkspaceMember,
-  assignProfileToMember,
   createWorkspace,
-  deleteWorkspace,
-  deleteWorkspaceMember,
-  exportWorkspaceBundle,
   getActiveWorkspaceId,
-  getWorkspaceById,
   getWorkspaceMembers,
   getWorkspaces,
-  importWorkspaceBundle,
   setActiveWorkspaceId,
-  updateMemberRole,
-  updateWorkspace,
 } from '../../../02_BROWSER/services/workspace-service.js';
 import { getAccountSession } from '../../../08_SECURITY/account-service.js';
 import { assertCapability } from '../../../08_SECURITY/freemium-guard.js';
@@ -51,33 +42,9 @@ export function registerWorkspaceIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('workspace:getById', async (_event, id: string) => {
-    try {
-      return getWorkspaceById(id);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
   ipcMain.handle('workspace:create', async (_event, dto) => {
     try {
       return createWorkspace(dto);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:update', async (_event, id: string, dto) => {
-    try {
-      return updateWorkspace(id, dto);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:delete', async (_event, id: string) => {
-    try {
-      return deleteWorkspace(id);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
@@ -102,54 +69,6 @@ export function registerWorkspaceIpcHandlers(): void {
   ipcMain.handle('workspace:getMembers', async (_event, workspaceId: string) => {
     try {
       return getWorkspaceMembers(workspaceId);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:addMember', async (_event, dto) => {
-    try {
-      return addWorkspaceMember(dto);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:updateMemberRole', async (_event, memberId: string, role) => {
-    try {
-      return updateMemberRole(memberId, role);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:deleteMember', async (_event, memberId: string) => {
-    try {
-      return deleteWorkspaceMember(memberId);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:assignProfile', async (_event, profileId: string, workspaceId: string, memberId: string | null) => {
-    try {
-      return assignProfileToMember(profileId, workspaceId, memberId);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:exportBundle', async (_event, options) => {
-    try {
-      return await exportWorkspaceBundle(options);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('workspace:importBundle', async (_event, bundleJson: string, targetWorkspaceId?: string) => {
-    try {
-      return await importWorkspaceBundle(bundleJson, targetWorkspaceId);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }

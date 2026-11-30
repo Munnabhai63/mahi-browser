@@ -3,7 +3,6 @@ import {
   createProxy,
   deleteProxy,
   getProxies,
-  getProxyById,
   parseAndCreateProxy,
   updateProxy,
 } from '../../../02_BROWSER/services/proxy-service.js';
@@ -19,14 +18,6 @@ export function registerProxyIpcHandlers(
   ipcMain.handle('proxies:getAll', async () => {
     try {
       return getProxies();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('proxies:getById', async (_event, id: string) => {
-    try {
-      return getProxyById(id);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }

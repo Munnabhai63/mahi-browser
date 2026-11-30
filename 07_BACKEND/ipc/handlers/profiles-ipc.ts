@@ -18,25 +18,19 @@ import {
   softDeleteProfile,
   updateProfile,
 } from '../../../02_BROWSER/services/profile-service.js';
-import { getProxies } from '../../../02_BROWSER/services/proxy-service.js';
 import {
   createProfileFromStarter,
-  getStarterTemplateById,
   getStarterTemplates,
-  isUserNew,
 } from '../../../02_BROWSER/services/starter-profiles-service.js';
 import { getAccountSession } from '../../../08_SECURITY/account-service.js';
 import { assertCanCreateProfile, assertCapability } from '../../../08_SECURITY/freemium-guard.js';
 import { sanitizeError } from '../../../08_SECURITY/sanitizer.js';
-import { getWorkflows } from '../../../09_AUTOMATION/automation-engine.js';
 import { warmBulkProfiles, warmProfile } from '../../../09_AUTOMATION/cookie-warmer-service.js';
 import type { CookieWarmProfileOptions } from '../../../10_CONFIG/shared/types/automation.js';
-import type { DashboardMetrics } from '../../../10_CONFIG/shared/types/ipc.js';
 import type { CreateProfileFromStarterOptions } from '../../../10_CONFIG/shared/types/profile.js';
 import { CloneProfileDTOSchema, CreateProfileDTOSchema, UpdateProfileDTOSchema } from '../../../10_CONFIG/shared/validation/schemas.js';
 import { getActiveUserId } from '../../commercial/session-context.js';
-import { getActivityLogs } from '../../services/audit-service.js';
-import { getProfileStats, getTotalProfileLaunchCount } from '../../services/stats-service.js';
+import { getTotalProfileLaunchCount } from '../../services/stats-service.js';
 import { createLogger } from '../../utils/logger.js';
 import { getActiveOwnerId } from './ipc-shared.js';
 
@@ -54,19 +48,6 @@ export function registerProfileIpcHandlers(): void {
         ownerId: activeOwnerId,
       };
       return getProfiles(effectiveFilter);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('profiles:getById', async (_event, id: string) => {
-    try {
-      const activeOwnerId = getActiveOwnerId();
-      const profile = getProfileById(id, activeOwnerId);
-      if (!profile) {
-        throw new Error(`Profile ${id} not found or access denied`);
-      }
-      return profile;
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
@@ -279,39 +260,11 @@ export function registerProfileIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('profiles:getStatus', async (_event, id: string) => {
-    const activeOwnerId = getActiveOwnerId();
-    const existing = getProfileById(id, activeOwnerId);
-    if (!existing) {
-      return { status: 'STOPPED', pid: undefined, error: 'Access denied' };
-    }
-    const isRunning = processManager.isRunning(id);
-    const pid = processManager.getActivePid(id);
-    return { status: isRunning ? 'RUNNING' : 'STOPPED', pid };
-  });
-
-  ipcMain.handle('profiles:getRunningProfiles', async () => {
-    return processManager.getRunningProfileIds();
-  });
-
   ipcMain.handle('profiles:quickSwitch', async (_event, num: number) => {
     try {
       return await processManager.quickSwitchProfile(num);
     } catch (err) {
       return { success: false, error: sanitizeError(err) };
-    }
-  });
-
-  ipcMain.handle('profiles:getStats', async (_event, id: string) => {
-    try {
-      const activeOwnerId = getActiveOwnerId();
-      const existing = getProfileById(id, activeOwnerId);
-      if (!existing) {
-        throw new Error(`Profile ${id} not found or access denied`);
-      }
-      return getProfileStats(id);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
     }
   });
 
@@ -368,50 +321,10 @@ export function registerProfileIpcHandlers(): void {
     }
   });
 
-  // DASHBOARD METRICS
-  ipcMain.handle('dashboard:getMetrics', async (): Promise<DashboardMetrics> => {
-    const activeOwnerId = getActiveOwnerId();
-    const allProfiles = getProfiles({ ownerId: activeOwnerId });
-    const runningCount = processManager.getRunningCount();
-    const stoppedCount = Math.max(0, allProfiles.length - runningCount);
-    const proxies = getProxies();
-    const workflows = getWorkflows();
-    const recentLogs = getActivityLogs({ limit: 10 });
-    const recentProfiles = allProfiles.slice(0, 5);
-
-    return {
-      totalProfiles: allProfiles.length,
-      runningProfiles: runningCount,
-      stoppedProfiles: stoppedCount,
-      totalProxies: proxies.length,
-      activeProxies: proxies.filter((p) => p.status === 'CONNECTED').length,
-      totalWorkflows: workflows.length,
-      recentActivity: recentLogs,
-      recentProfiles,
-    };
-  });
-
   // Starter / Demo Profiles (New User Clean Onboarding)
   ipcMain.handle('starterProfiles:getTemplates', async () => {
     try {
       return getStarterTemplates();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('starterProfiles:getTemplateById', async (_event, id: string) => {
-    try {
-      return getStarterTemplateById(id);
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('starterProfiles:isUserNew', async (_event, ownerId?: string) => {
-    try {
-      const uid = ownerId || getActiveUserId() || getAccountSession()?.account_id;
-      return isUserNew(uid);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }

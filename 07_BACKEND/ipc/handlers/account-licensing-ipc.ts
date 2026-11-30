@@ -15,7 +15,6 @@ import {
   createCheckoutSessionFromServer,
   createDesktopOAuthRequest,
   exchangeDesktopAuthCode,
-  fetchAndCacheStatus as accountFetchStatus,
   fetchBillingGatewaysFromServer,
   fetchMyLicenseFromServer,
   fetchPaymentStatusFromServer,
@@ -30,7 +29,6 @@ import {
   loginWithToken as accountLoginWithToken,
   logout as accountLogout,
   refreshAccountPlanLimits,
-  refreshAccountToken,
   resendVerificationEmail as accountResendVerificationEmail,
   resetPassword as accountResetPassword,
   revokeAllSessions as accountRevokeAllSessions,
@@ -60,10 +58,9 @@ import {
   syncAllProfilesAsync,
   uploadProfileToCloud,
 } from '../../../08_SECURITY/cloud-sync-service.js';
-import { assertCanCreateProfile, assertCapability, getPlanLimitsInfo } from '../../../08_SECURITY/freemium-guard.js';
-import { getHWID, verifyLicense } from '../../../08_SECURITY/license-service.js';
-import { checkLicenseStatusOnline, getOnlineStatusSummary, isGraceExpired, isOnlineRevoked } from '../../../08_SECURITY/license-status-service.js';
-import { getDynamicPrice } from '../../../08_SECURITY/price-service.js';
+import { assertCanCreateProfile, assertCapability } from '../../../08_SECURITY/freemium-guard.js';
+import { verifyLicense } from '../../../08_SECURITY/license-service.js';
+import { isGraceExpired, isOnlineRevoked } from '../../../08_SECURITY/license-status-service.js';
 import { sanitizeError } from '../../../08_SECURITY/sanitizer.js';
 import type {
   AccountCheckoutPayload,
@@ -77,7 +74,6 @@ import type { CloudSyncConfig, CloudSyncConflictResolution, CloudSyncRestoreOpti
 import { loginUser, registerUser } from '../../commercial/commercial-auth-service.js';
 import { getUserDevices, revokeCommercialDevice } from '../../commercial/commercial-device-service.js';
 import { activateCommercialLicenseForUser, checkCapability, evaluateUserEntitlements, activateUserTrial, getUserTrialStatus } from '../../commercial/commercial-entitlement-service.js';
-import { getCommercialPlans } from '../../commercial/commercial-plan-service.js';
 import { paymentService } from '../../commercial/payment-service.js';
 import { buildPlanCatalog, buildPlanCatalogAsync } from '../../commercial/pricing-admin-service.js';
 import { getReviewClaimStatusForUser, submitReviewClaim } from '../../commercial/review-reward-service.js';
@@ -218,30 +214,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('license:getOnlineStatus', async () => {
-    try {
-      return getOnlineStatusSummary();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('license:checkOnlineNow', async () => {
-    try {
-      return await checkLicenseStatusOnline();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
-  ipcMain.handle('app:getDynamicPrice', async () => {
-    try {
-      return getDynamicPrice();
-    } catch (_err) {
-      return 599;
-    }
-  });
-
   ipcMain.handle('license:activate', async (_event, dto) => {
     try {
       const rawKey = dto?.licenseKey?.trim();
@@ -272,10 +244,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
-  });
-
-  ipcMain.handle('license:getLimits', async () => {
-    return getPlanLimitsInfo(getActiveOwnerId());
   });
 
   ipcMain.handle('admin:createLicense', async (_event, _dto, _adminSecret: string) => {
@@ -356,8 +324,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
       throw new Error(sanitizeError(err));
     }
   });
-
-  ipcMain.handle('commercial:getHwid', async () => getHWID());
 
   ipcMain.handle('commercial:login', async (_event, dto) => {
     try {
@@ -478,14 +444,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('commercial:getPlans', async () => {
-    try {
-      return getCommercialPlans();
-    } catch (err) {
-      throw new Error(sanitizeError(err));
-    }
-  });
-
   ipcMain.handle('commercial:activateKey', async (_event, userId: string, rawKey: string) => {
     try {
       return activateCommercialLicenseForUser(userId, rawKey);
@@ -551,9 +509,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   ipcMain.handle('account:logout', async () => {
     clearActiveSession();
     return accountLogout();
-  });
-  ipcMain.handle('account:getStatus', async () => {
-    return accountFetchStatus();
   });
   ipcMain.handle('account:switchDevice', async () => {
     return accountSwitchDevice();
@@ -776,9 +731,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   ipcMain.handle('account:getPlanLimits', async (_e, dto?: { force?: boolean; skipServer?: boolean }) => {
     return refreshAccountPlanLimits(Boolean(dto?.force), Boolean(dto?.skipServer));
   });
-  ipcMain.handle('account:refreshPlanLimits', async () => {
-    return refreshAccountPlanLimits(true);
-  });
   ipcMain.handle('account:verifyEmail', async (_e, dto: { token: string }) => {
     return accountVerifyEmail(dto.token);
   });
@@ -799,9 +751,6 @@ export function registerAccountAndLicensingIpcHandlers(): void {
   });
   ipcMain.handle('account:revokeAllSessions', async (_e, dto?: { keepCurrent?: boolean }) => {
     return accountRevokeAllSessions(dto?.keepCurrent ?? true);
-  });
-  ipcMain.handle('account:refreshToken', async () => {
-    return refreshAccountToken();
   });
   ipcMain.handle('account:startDesktopOAuth', async (_e, planId?: string) => {
     return createDesktopOAuthRequest(planId);

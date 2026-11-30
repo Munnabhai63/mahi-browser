@@ -12,7 +12,6 @@ function subscribeIpc<T>(channel: string, callback: (payload: T) => void): () =>
 const api: MahiBrowserAPI = {
   // Profiles
   getProfiles: (filter) => ipcRenderer.invoke('profiles:getAll', filter),
-  getProfileById: (id) => ipcRenderer.invoke('profiles:getById', id),
   createProfile: (dto) => ipcRenderer.invoke('profiles:create', dto),
   bulkCreateProfiles: (dto) => ipcRenderer.invoke('profiles:bulkCreate', dto),
   bulkStartProfiles: (profileIds, delayMs) => ipcRenderer.invoke('profiles:bulkStart', profileIds, delayMs),
@@ -35,24 +34,16 @@ const api: MahiBrowserAPI = {
   startProfile: (id) => ipcRenderer.invoke('profiles:start', id),
   stopProfile: (id) => ipcRenderer.invoke('profiles:stop', id),
   quickSwitchProfile: (number) => ipcRenderer.invoke('profiles:quickSwitch', number),
-  getProfileStatus: (id) => ipcRenderer.invoke('profiles:getStatus', id),
-  getRunningProfiles: () => ipcRenderer.invoke('profiles:getRunningProfiles'),
   previewProfileCacheCleanup: () => ipcRenderer.invoke('profiles:previewCacheCleanup'),
   applyProfileCacheCleanup: () => ipcRenderer.invoke('profiles:applyCacheCleanup'),
 
 
-  getProfileStats: (id) => ipcRenderer.invoke('profiles:getStats', id),
   getTotalProfileLaunchCount: () => ipcRenderer.invoke('profiles:getTotalLaunchCount'),
   warmProfile: (id, options) => ipcRenderer.invoke('profiles:warm', id, options),
   warmBulkProfiles: (ids, options) => ipcRenderer.invoke('profiles:warmBulk', ids, options),
 
-  // Dashboard
-
-  getDashboardMetrics: () => ipcRenderer.invoke('dashboard:getMetrics'),
-
   // Proxies
   getProxies: () => ipcRenderer.invoke('proxies:getAll'),
-  getProxyById: (id) => ipcRenderer.invoke('proxies:getById', id),
   createProxy: (dto) => ipcRenderer.invoke('proxies:create', dto),
   parseAndCreateProxy: (raw, name) => ipcRenderer.invoke('proxies:parseAndCreate', raw, name),
   updateProxy: (id, dto) => ipcRenderer.invoke('proxies:update', id, dto),
@@ -83,10 +74,7 @@ const api: MahiBrowserAPI = {
 
   // Extensions
   getExtensions: (profileId) => ipcRenderer.invoke('extensions:get', profileId),
-  getStoreExtensions: () => ipcRenderer.invoke('extensions:getStore'),
   installExtension: (dto) => ipcRenderer.invoke('extensions:install', dto),
-  installExtensionFromStore: (profileId, storeExtensionId) => ipcRenderer.invoke('extensions:installFromStore', profileId, storeExtensionId),
-  installExtensionBatch: (dto) => ipcRenderer.invoke('extensions:installBatch', dto),
   installFromWebStoreUrl: (profileId, webStoreUrl) => ipcRenderer.invoke('extensions:installFromWebStore', profileId, webStoreUrl),
   toggleExtension: (profileId, extensionId, enabled) => ipcRenderer.invoke('extensions:toggle', profileId, extensionId, enabled),
   removeExtension: (profileId, extensionId) => ipcRenderer.invoke('extensions:remove', profileId, extensionId),
@@ -94,7 +82,6 @@ const api: MahiBrowserAPI = {
 
   // Automation
   getWorkflows: () => ipcRenderer.invoke('automation:getWorkflows'),
-  getWorkflowById: (id) => ipcRenderer.invoke('automation:getById', id),
   saveWorkflow: (workflow) => ipcRenderer.invoke('automation:saveWorkflow', workflow),
   deleteWorkflow: (id) => ipcRenderer.invoke('automation:deleteWorkflow', id),
   runWorkflow: (dto) => ipcRenderer.invoke('automation:runWorkflow', dto),
@@ -113,14 +100,9 @@ const api: MahiBrowserAPI = {
 
 
   // Licensing & MAHI Pro
-  getDynamicPrice: () => ipcRenderer.invoke('app:getDynamicPrice'),
   getLicenseStatus: () => ipcRenderer.invoke('license:getStatus'),
   getMyLicense: () => ipcRenderer.invoke('license:getMyLicense'),
-  getOnlineLicenseStatus: () => ipcRenderer.invoke('license:getOnlineStatus'),
-  checkOnlineLicenseNow: () => ipcRenderer.invoke('license:checkOnlineNow'),
   activateLicense: (dto) => ipcRenderer.invoke('license:activate', dto),
-  getHwid: () => ipcRenderer.invoke('commercial:getHwid'),
-  getPlanLimits: () => ipcRenderer.invoke('license:getLimits'),
   adminCreateLicense: (dto, adminSecret) => ipcRenderer.invoke('admin:createLicense', dto, adminSecret),
   adminGetLicenses: (adminSecret, filter) => ipcRenderer.invoke('admin:getLicenses', adminSecret, filter),
   adminRevokeLicense: (licenseId, adminSecret, reason) => ipcRenderer.invoke('admin:revokeLicense', licenseId, adminSecret, reason),
@@ -143,7 +125,6 @@ const api: MahiBrowserAPI = {
 
   // System
   openExternalUrl: (url) => ipcRenderer.invoke('system:openExternalUrl', url),
-  getSystemBrowsers: () => ipcRenderer.invoke('system:getBrowsers'),
   openFileDialog: (options) => ipcRenderer.invoke('dialog:openFile', options),
   openSaveDialog: (options) => ipcRenderer.invoke('dialog:openSave', options),
 
@@ -161,13 +142,11 @@ const api: MahiBrowserAPI = {
   // Universal Bulk Importer
   importerParsePreview: (rawText) => ipcRenderer.invoke('importer:parsePreview', rawText),
   importerExecuteBulkImport: (accounts, options) => ipcRenderer.invoke('importer:executeBulkImport', accounts, options),
-  importerParseNetscape: (rawText) => ipcRenderer.invoke('importer:parseNetscape', rawText),
 
   // Multi-Window Synchronizer
   synchronizerStart: (masterProfileId, activeProfiles, config) => ipcRenderer.invoke('synchronizer:start', masterProfileId, activeProfiles, config),
   synchronizerStop: () => ipcRenderer.invoke('synchronizer:stop'),
   synchronizerGetStatus: () => ipcRenderer.invoke('synchronizer:getStatus'),
-  synchronizerUpdateConfig: (config) => ipcRenderer.invoke('synchronizer:updateConfig', config),
 
   // Fingerprint Diagnostics & Stealth Auditor
   diagnosticsAudit: (profileId) => ipcRenderer.invoke('diagnostics:audit', profileId),
@@ -182,19 +161,10 @@ const api: MahiBrowserAPI = {
 
   // Workspaces & Team Collaboration
   workspaceGetAll: () => ipcRenderer.invoke('workspace:getAll'),
-  workspaceGetById: (id) => ipcRenderer.invoke('workspace:getById', id),
   workspaceCreate: (dto) => ipcRenderer.invoke('workspace:create', dto),
-  workspaceUpdate: (id, dto) => ipcRenderer.invoke('workspace:update', id, dto),
-  workspaceDelete: (id) => ipcRenderer.invoke('workspace:delete', id),
   workspaceGetActive: () => ipcRenderer.invoke('workspace:getActive'),
   workspaceSetActive: (id) => ipcRenderer.invoke('workspace:setActive', id),
   workspaceGetMembers: (workspaceId) => ipcRenderer.invoke('workspace:getMembers', workspaceId),
-  workspaceAddMember: (dto) => ipcRenderer.invoke('workspace:addMember', dto),
-  workspaceUpdateMemberRole: (memberId, role) => ipcRenderer.invoke('workspace:updateMemberRole', memberId, role),
-  workspaceDeleteMember: (memberId) => ipcRenderer.invoke('workspace:deleteMember', memberId),
-  workspaceAssignProfile: (profileId, workspaceId, memberId) => ipcRenderer.invoke('workspace:assignProfile', profileId, workspaceId, memberId),
-  workspaceExportBundle: (options) => ipcRenderer.invoke('workspace:exportBundle', options),
-  workspaceImportBundle: (bundleJson, targetWorkspaceId) => ipcRenderer.invoke('workspace:importBundle', bundleJson, targetWorkspaceId),
 
   // Phase 3 Multi-User Team Workspaces
   teamWorkspaceList: () => ipcRenderer.invoke('teamWorkspace:list'),
@@ -238,8 +208,6 @@ const api: MahiBrowserAPI = {
   onProfileStatusChanged: (callback) => subscribeIpc('profile:statusChanged', callback),
   onActivityLogAdded: (callback) => subscribeIpc('activity:logAdded', callback),
   onUpdateStatusChanged: (callback) => subscribeIpc('updater:statusChanged', callback),
-  onLicenseStatusChanged: (callback) => subscribeIpc('license:statusChanged', callback),
-  onLicenseStatusToast: (callback) => subscribeIpc('license:statusToast', callback),
   onFleetResourceUsage: (callback) => subscribeIpc('resources:fleetUsage', callback),
   onToastShow: (callback) => subscribeIpc('toast:show', callback),
   onProfileTimezoneMismatch: (callback) => subscribeIpc('profile:timezoneMismatch', callback),
@@ -266,12 +234,6 @@ const api: MahiBrowserAPI = {
   generateApiKey: (name, userId, scopes) => ipcRenderer.invoke('apiKeys:generate', name, userId, scopes),
   revokeApiKey: (keyId) => ipcRenderer.invoke('apiKeys:revoke', keyId),
 
-  // Distribution & Shortcuts
-  getDistributionInfo: () => ipcRenderer.invoke('distribution:getInfo'),
-  openDistributionFolder: () => ipcRenderer.invoke('distribution:openFolder'),
-  fixDesktopShortcuts: () => ipcRenderer.invoke('distribution:fixShortcuts'),
-  createProfileShortcut: (profileId, profileName) => ipcRenderer.invoke('distribution:createProfileShortcut', profileId, profileName),
-
   // Commercial APIs
   commercialRegister: (dto) => ipcRenderer.invoke('commercial:register', dto),
   commercialLogin: (dto) => ipcRenderer.invoke('commercial:login', dto),
@@ -279,13 +241,10 @@ const api: MahiBrowserAPI = {
   commercialGetEntitlements: (userId, deviceId) => ipcRenderer.invoke('commercial:getEntitlements', userId, deviceId),
   commercialGetDevices: (userId) => ipcRenderer.invoke('commercial:getDevices', userId),
   commercialRevokeDevice: (deviceId, userId) => ipcRenderer.invoke('commercial:revokeDevice', deviceId, userId),
-  commercialGetPlans: () => ipcRenderer.invoke('commercial:getPlans'),
   commercialActivateKey: (userId, rawKey) => ipcRenderer.invoke('commercial:activateKey', userId, rawKey),
 
   // Starter / Demo Profiles (New User Clean Onboarding)
   getStarterTemplates: () => ipcRenderer.invoke('starterProfiles:getTemplates'),
-  getStarterTemplateById: (id) => ipcRenderer.invoke('starterProfiles:getTemplateById', id),
-  isUserNew: (ownerId) => ipcRenderer.invoke('starterProfiles:isUserNew', ownerId),
   createProfileFromStarter: (templateId, options) => ipcRenderer.invoke('starterProfiles:createFromTemplate', templateId, options),
 
   // Central Entitlements & Capabilities
@@ -321,7 +280,6 @@ const api: MahiBrowserAPI = {
   accountLogin: (dto) => ipcRenderer.invoke('account:login', dto),
   accountLoginWithToken: (dto) => ipcRenderer.invoke('account:loginWithToken', dto),
   accountLogout: () => ipcRenderer.invoke('account:logout'),
-  accountGetStatus: () => ipcRenderer.invoke('account:getStatus'),
   accountSwitchDevice: () => ipcRenderer.invoke('account:switchDevice'),
   accountGetPaymentInfo: () => ipcRenderer.invoke('account:getPaymentInfo'),
   accountGetBillingGateways: () => ipcRenderer.invoke('account:getBillingGateways'),
@@ -333,7 +291,6 @@ const api: MahiBrowserAPI = {
   accountGetPaymentStatus: () => ipcRenderer.invoke('account:getPaymentStatus'),
   accountGetSession: () => ipcRenderer.invoke('account:getSession'),
   accountGetPlanLimits: (dto) => ipcRenderer.invoke('account:getPlanLimits', dto),
-  accountRefreshPlanLimits: () => ipcRenderer.invoke('account:refreshPlanLimits'),
 
   accountVerifyEmail: (dto) => ipcRenderer.invoke('account:verifyEmail', dto),
   accountResendVerification: (dto) => ipcRenderer.invoke('account:resendVerification', dto),
@@ -342,7 +299,6 @@ const api: MahiBrowserAPI = {
   accountListSessions: () => ipcRenderer.invoke('account:listSessions'),
   accountRevokeSession: (dto) => ipcRenderer.invoke('account:revokeSession', dto),
   accountRevokeAllSessions: (dto) => ipcRenderer.invoke('account:revokeAllSessions', dto),
-  accountRefreshToken: () => ipcRenderer.invoke('account:refreshToken'),
   accountStartDesktopOAuth: (planId) => ipcRenderer.invoke('account:startDesktopOAuth', planId),
   accountExchangeDesktopCode: (dto, code) => {
     const payload = typeof dto === 'string' ? { ticket: dto, code: code || '' } : dto;

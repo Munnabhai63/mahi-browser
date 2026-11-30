@@ -10,6 +10,7 @@ import type { ExtensionItem } from '../10_CONFIG/shared/types/extension.js';
 import type { Profile } from '../10_CONFIG/shared/types/profile.js';
 import type { AppSettings } from '../10_CONFIG/shared/types/settings.js';
 import type { CloudSyncConfig } from '../10_CONFIG/shared/types/sync.js';
+import { generateConsistentEnvironmentSettings } from '../10_CONFIG/shared/constants/defaults.js';
 import { APP_VERSION } from '../10_CONFIG/shared/version.js';
 import { CONTACT_CONFIG } from '../10_CONFIG/contact-config.js';
 import { getSiteConfig } from '../10_CONFIG/shared/site-config.js';
@@ -136,12 +137,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
         return Array.isArray(r) ? r : (r.data || r.profiles || []);
       } catch { return []; }
     },
-    getProfileById: async (id) => {
-      try {
-        const r = await apiGet(`/profiles/${id}`);
-        return r.data || r;
-      } catch { return null; }
-    },
     createProfile: async (dto) => {
       const r = await apiPost('/profiles', dto);
       return r.data || r;
@@ -252,12 +247,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     quickSwitchProfile: async (number) => {
       return await apiPost('/profiles/quick-switch', { number });
     },
-    getProfileStats: async (id) => {
-      try {
-        const r = await apiGet(`/profiles/${id}/stats`);
-        return r.data || r;
-      } catch { return null; }
-    },
     getTotalProfileLaunchCount: async () => {
       try {
         const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('mahi_review_launch_count') : null;
@@ -274,17 +263,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     warmBulkProfiles: async (ids, options) => {
       const r = await apiPost('/profiles/warm-bulk', { profileIds: ids, ...(options || {}) });
       return r.data || r;
-    },
-    getProfileStatus: async (id) => {
-      try {
-        return await apiGet(`/profiles/${id}/status`);
-      } catch { return { profileId: id, status: 'STOPPED' }; }
-    },
-    getRunningProfiles: async () => {
-      try {
-        const r = await apiGet('/sync/running-profiles');
-        return Array.isArray(r) ? r : (r.runningProfileIds || []);
-      } catch { return []; }
     },
     previewProfileCacheCleanup: async () => ({
       dryRun: true,
@@ -314,16 +292,8 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     }),
 
 
-    // Dashboard
-    getDashboardMetrics: async () => {
-      try { return await apiGet('/dashboard'); } catch {
-        return { totalProfiles: 0, runningProfiles: 0, stoppedProfiles: 0, totalProxies: 0, activeProxies: 0, totalWorkflows: 0, totalCookies: 0, diskUsageBytes: 0, recentActivity: [], recentProfiles: [] };
-      }
-    },
-
     // Proxies
     getProxies: async () => { try { const r = await apiGet('/proxies'); return Array.isArray(r) ? r : (r.data || []); } catch { return []; } },
-    getProxyById: async (id) => { try { const r = await apiGet(`/proxies/${id}`); return r.data || r; } catch { return null; } },
     createProxy: async (dto) => { const r = await apiPost('/proxies', dto); return r.data || r; },
     parseAndCreateProxy: async (rawString, customName) => {
       const r = await apiPost('/proxies/parse', { rawString, customName });
@@ -348,10 +318,7 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
 
     // Extensions
     getExtensions: async (profileId) => { try { const r = await apiGet(`/extensions/${profileId}`); return Array.isArray(r) ? r : (r.data || []); } catch { return []; } },
-    getStoreExtensions: async () => [],
     installExtension: async (dto) => { const r = await apiPost('/extensions', dto); return r.data || r; },
-    installExtensionFromStore: async () => ({} as unknown as ExtensionItem),
-    installExtensionBatch: async () => ({ installedCount: 0, extensions: [] }),
     installFromWebStoreUrl: async () => ({} as unknown as ExtensionItem),
     toggleExtension: async (profileId, extensionId, enabled) => { await apiPut(`/extensions/${profileId}/${extensionId}`, { enabled }); return true; },
     removeExtension: async (profileId, extensionId) => { await apiDelete(`/extensions/${profileId}/${extensionId}`); return true; },
@@ -359,7 +326,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
 
     // Automation
     getWorkflows: async () => { try { const r = await apiGet('/workflows'); return Array.isArray(r) ? r : (r.data || []); } catch { return []; } },
-    getWorkflowById: async (id) => { try { const r = await apiGet(`/workflows/${id}`); return r.data || r; } catch { return null; } },
     saveWorkflow: async (w) => { const r = await apiPost('/workflows', w); return r.data || r; },
     deleteWorkflow: async (id) => { await apiDelete(`/workflows/${id}`); return true; },
     runWorkflow: async (dto) => { return await apiPost('/workflows/run', dto); },
@@ -378,20 +344,11 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
 
 
     // Licensing & MAHI Pro
-    getDynamicPrice: async () => 599,
     getLicenseStatus: async () => {
       try { return await apiGet('/license/status'); } catch {
         return { isValid: false, status: 'NOT_ACTIVATED' as const, message: 'License server unreachable' };
       }
     },
-    getOnlineLicenseStatus: async () => ({
-      verified: true,
-      revoked: false,
-      graceExpired: false,
-      offlineDaysLeft: 7,
-      statusText: 'Verified ✓'
-    }),
-    checkOnlineLicenseNow: async () => ({ success: true, status: 'active' }),
     activateLicense: async (dto) => {
       try { return await apiPost('/license/activate', dto); } catch (e: unknown) {
         return { success: false, status: 'NOT_ACTIVATED' as const, message: toErrorMessage(e, 'Activation failed') };
@@ -448,7 +405,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     setAppPin: async () => true,
     getActivityLogs: async () => { try { const r = await apiGet('/logs'); return Array.isArray(r) ? r : (r.data || []); } catch { return []; } },
     clearActivityLogs: async () => { try { await apiDelete('/logs'); } catch (err) { console.debug('[api-fallback] clearActivityLogs fallback skipped', err); } return true; },
-    getSystemBrowsers: async () => { try { return await apiGet('/system/browsers'); } catch { return [{ name: 'chrome', path: 'Default', engine: 'chrome' }]; } },
     openExternalUrl: async (rawUrl) => {
       try {
         const parsed = new URL(String(rawUrl || '').trim());
@@ -481,27 +437,11 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     // Universal Bulk Importer
     importerParsePreview: async (rawText) => { try { return (await apiPost('/importer/preview', { rawText })).data || []; } catch { return []; } },
     importerExecuteBulkImport: async (accounts, options) => { try { return (await apiPost('/importer/execute', { accounts, options })).data || {}; } catch { return { success: false, totalImported: 0, failedCount: 0, createdProfileIds: [], createdProfiles: [], errors: [], durationMs: 0 }; } },
-    importerParseNetscape: async (rawText) => { try { return (await apiPost('/importer/netscape', { rawText })).data || []; } catch { return []; } },
 
     // Multi-Window Synchronizer
     synchronizerStart: async (masterId, active, config) => { try { return (await apiPost('/synchronizer/start', { masterId, active, config })).data || {}; } catch { return { enabled: true }; } },
     synchronizerStop: async () => { try { return (await apiPost('/synchronizer/stop', {})).data || {}; } catch { return { enabled: false }; } },
     synchronizerGetStatus: async () => { try { return await apiGet('/synchronizer/status'); } catch { return { enabled: false, config: {} }; } },
-    synchronizerUpdateConfig: async (config) => {
-      try {
-        return (await apiPut('/synchronizer/config', config)).data || {};
-      } catch {
-        return {
-          syncClicks: true,
-          syncTyping: true,
-          syncScroll: true,
-          syncNavigation: true,
-          humanDelayMinMs: 0,
-          humanDelayMaxMs: 0,
-          ...config,
-        };
-      }
-    },
 
     // Diagnostics
     diagnosticsAudit: async (profileId: string) => {
@@ -534,6 +474,7 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
         } satisfies ProfileAuditReport;
       }
     },
+    generateStatisticalFingerprint: async (options) => generateConsistentEnvironmentSettings(options),
 
     // Captcha
     captchaGetConfig: async () => {
@@ -561,22 +502,11 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
         return [{ id: 'default-ws', name: 'Personal Workspace', description: 'Default workspace', color: '#14b8a6', isDefault: true, memberCount: 1, profileCount: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }];
       }
     },
-    workspaceGetById: async (id: string) => {
-      try { return await apiGet(`/workspaces/${id}`); } catch {
-        return { id, name: 'Personal Workspace', description: 'Default workspace', color: '#14b8a6', isDefault: true, memberCount: 1, profileCount: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      }
-    },
     workspaceCreate: async (dto) => {
       try { return await apiPost('/workspaces', dto); } catch {
         return { id: 'new-ws', name: dto.name, description: dto.description || '', color: dto.color || '#14b8a6', isDefault: false, memberCount: 1, profileCount: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
       }
     },
-    workspaceUpdate: async (id: string, dto) => {
-      try { return await apiPost(`/workspaces/${id}`, dto); } catch {
-        return { id, name: dto.name || 'Workspace', isDefault: false, memberCount: 1, profileCount: 0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      }
-    },
-    workspaceDelete: async () => true,
     workspaceGetActive: async () => 'default-ws',
     workspaceSetActive: async () => true,
     workspaceGetMembers: async (workspaceId: string) => {
@@ -584,12 +514,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
         return [{ id: 'm-1', workspaceId, name: 'Workspace Owner', email: 'owner@mahibrowser.local', role: 'ADMIN', status: 'ACTIVE', assignedProfileIds: [], createdAt: new Date().toISOString() }];
       }
     },
-    workspaceAddMember: async (dto) => ({ id: 'm-new', workspaceId: dto.workspaceId, name: dto.name, email: dto.email, role: dto.role, status: 'ACTIVE', assignedProfileIds: [], createdAt: new Date().toISOString() }),
-    workspaceUpdateMemberRole: async () => true,
-    workspaceDeleteMember: async () => true,
-    workspaceAssignProfile: async () => true,
-    workspaceExportBundle: async () => JSON.stringify({ format: 'MAHI_WORKSPACE_BUNDLE_V1' }),
-    workspaceImportBundle: async () => ({ importedProfilesCount: 0, workspaceId: 'default-ws' }),
 
     // Phase 3 Multi-User Team Workspaces & RBAC
     teamWorkspaceList: async () => {
@@ -680,40 +604,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     generateApiKey: async (name: string) => ({ keyRecord: { id: 'k-1', userId: 'owner', name, keyPrefix: 'mahi_live_test', keyHash: 'hash', scopes: [], rateLimitPerMin: 60, requestsCountMonth: 0, createdAt: new Date().toISOString() }, secretKey: 'mahi_live_test_key' }),
     revokeApiKey: async () => true,
 
-    // Distribution & Shortcuts Management
-    getDistributionInfo: async () => {
-      try {
-        const r = await apiGet('/distribution/info');
-        return r.data || r;
-      } catch {
-        return {
-          localIps: ['127.0.0.1'],
-          port: DEFAULT_LOCAL_DAEMON_PORT,
-          downloadUrl: `${getLocalDaemonBaseUrl()}/download`,
-          networkDownloadUrls: [`${getLocalDaemonBaseUrl()}/download`],
-          setupAvailable: true,
-          portableAvailable: true,
-          setupFileName: `MAHI-Browser-Setup-${APP_VERSION}.exe`,
-          portableFileName: `MAHI-Browser-Portable-${APP_VERSION}.exe`,
-          setupPath: `release/MAHI-Browser-Setup-${APP_VERSION}.exe`,
-          portablePath: `release/MAHI-Browser-Portable-${APP_VERSION}.exe`,
-          setupSizeMB: 92.1,
-          portableSizeMB: 91.9,
-          version: APP_VERSION,
-        };
-      }
-    },
-    openDistributionFolder: async () => true,
-    fixDesktopShortcuts: async () => {
-      try {
-        const r = await apiPost('/system/fix-shortcuts', {});
-        return r;
-      } catch {
-        return { success: true, message: 'Shortcuts refreshed (fallback)', shortcuts: ['MAHI BROWSER.lnk'] };
-      }
-    },
-    createProfileShortcut: async () => ({ success: false, path: '' }),
-
     // Commercial APIs Fallback
     commercialRegister: async (dto) => {
       try {
@@ -752,14 +642,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
         return false;
       }
     },
-    commercialGetPlans: async () => {
-      try {
-        const r = await apiGet('/plans');
-        return Array.isArray(r) ? r : (r.data || []);
-      } catch {
-        return [];
-      }
-    },
     commercialActivateKey: async (_userId: string, rawKey: string) => {
       try {
         return await apiPost('/entitlements/activate-key', { licenseKey: rawKey });
@@ -772,8 +654,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     },
     // Starter / Demo Profiles (New User Clean Onboarding)
     getStarterTemplates: async () => [],
-    getStarterTemplateById: async () => null,
-    isUserNew: async () => false,
     createProfileFromStarter: async () => {
       throw new Error(
         'DESKTOP_REQUIRED: Real antidetect browser profiles require the MAHI Browser Desktop Application. Please open MAHI Browser from desktop or run Run_MAHI_BROWSER.bat.'
@@ -784,22 +664,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     getMyLicense: async () => fetchMyLicense(),
     getEntitlements: async () => null,
     checkCapability: async () => ({ entitled: false, reason: 'DESKTOP_OR_LICENSE_REQUIRED' }),
-    getHwid: async () => {
-      try {
-        const r = await apiGet('/license/status');
-        return r.hwid || 'MAHI-FALLBACK-HWID';
-      } catch {
-        return 'MAHI-FALLBACK-HWID';
-      }
-    },
-    getPlanLimits: async () => {
-      try {
-        const r = await apiGet('/license/limits');
-        return r.data || { isPro: false, currentCount: 0, maxAllowed: 15, remaining: 15 };
-      } catch {
-        return { isPro: false, currentCount: 0, maxAllowed: 15, remaining: 15 };
-      }
-    },
 
     onProfileStatusChanged: () => () => {},
     onActivityLogAdded: () => () => {},
@@ -820,8 +684,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     repairManagedEngine: async () => ({ success: true, path: 'Default' }),
     onEngineDownloadProgress: () => () => {},
     onCamoufoxDownloadProgress: () => () => {},
-    onLicenseStatusChanged: () => () => {},
-    onLicenseStatusToast: () => () => {},
 
     // Cloud Profile Sync (GoLogin-style)
     getCloudSyncAllowed: async () => ({ allowed: true }),
@@ -845,7 +707,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     accountLogin: async () => ({ success: false, error: 'DESKTOP_REQUIRED: Account login requires native desktop runtime.' }),
     accountLoginWithToken: async () => ({ success: false, error: 'DESKTOP_REQUIRED: Token login requires native desktop runtime.' }),
     accountLogout: async () => ({ success: true }),
-    accountGetStatus: async () => ({ plan: 'free', profile_limit: 15, sync_allowed: false }),
     accountSwitchDevice: async () => ({ success: true, message: 'Device rebound' }),
     accountGetSession: async () => null,
     accountGetPaymentInfo: async () => ({
@@ -1006,7 +867,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
       error: 'DESKTOP_OR_SERVER_REQUIRED: Payment status unavailable offline.',
     }),
     accountGetPlanLimits: async (_dto?: { force?: boolean }) => ({ isPro: false, plan: 'free', maxProfiles: 1, expiresAt: null }),
-    accountRefreshPlanLimits: async () => ({ isPro: false, plan: 'free', maxProfiles: 1, expiresAt: null }),
     accountVerifyEmail: async () => ({ success: false, error: 'SERVER_UNAVAILABLE: Email verification requires live auth server.' }),
     accountResendVerification: async () => ({ success: false, error: 'SERVER_UNAVAILABLE: Verification resend requires live auth server.' }),
     accountForgotPassword: async () => ({ success: false, message: 'Password reset requires live auth server or desktop connection.' }),
@@ -1014,7 +874,6 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     accountListSessions: async () => ({ success: false, sessions: [], error: 'SERVER_UNAVAILABLE: Active sessions require live auth server.' }),
     accountRevokeSession: async () => ({ success: false, error: 'SERVER_UNAVAILABLE: Session revocation requires live auth server.' }),
     accountRevokeAllSessions: async () => ({ success: false, error: 'SERVER_UNAVAILABLE: Session revocation requires live auth server.' }),
-    accountRefreshToken: async () => ({ success: false, error: 'NO_SESSION: No active account session to refresh.' }),
     accountStartDesktopOAuth: async () => ({ success: false, ticket: '', authUrl: '', error: 'DESKTOP_REQUIRED: Desktop OAuth requires native desktop runtime.' }),
     accountExchangeDesktopCode: async () => ({ success: false, error: 'DESKTOP_REQUIRED: Code exchange requires native desktop runtime.' }),
     accountActivateTrial: async () => ({ success: false, message: 'DESKTOP_REQUIRED: Trial activation requires native desktop runtime.' }),
