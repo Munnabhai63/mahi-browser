@@ -375,8 +375,14 @@ describe('STEP 3 MISSION — Onboarding, 7-Day Trial, Secure Handoff & Guest Cla
   // SUB-SUITE 4: NEXT.JS LANDING AUTH & DEEPLINK CONSISTENCY
   // =========================================================================
   describe('4. Next.js Landing Auth & Deeplink Consistency', () => {
-    const signupSource = fs.readFileSync(path.join(process.cwd(), 'landing', 'app', 'signup', 'page.tsx'), 'utf8');
-    const loginSource = fs.readFileSync(path.join(process.cwd(), 'landing', 'app', 'login', 'page.tsx'), 'utf8');
+    const signupSource = fs.readFileSync(
+      path.join(process.cwd(), 'landing', 'components', 'auth', 'SignupClient.tsx'),
+      'utf8'
+    );
+    const loginSource = fs.readFileSync(
+      path.join(process.cwd(), 'landing', 'components', 'auth', 'LoginClient.tsx'),
+      'utf8'
+    );
     const downloadComponent = fs.readFileSync(
       path.join(process.cwd(), 'landing', 'components', 'DownloadButtons.tsx'),
       'utf8'

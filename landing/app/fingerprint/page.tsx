@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import CanonicalRedirect from '../../components/CanonicalRedirect';
 
 export const metadata: Metadata = {
-  title: 'Fingerprint Protection — MAHI Browser',
+  title: 'Fingerprint Protection',
   alternates: { canonical: '/fingerprints' },
   robots: { index: false, follow: true },
 };

@@ -1,19 +1,29 @@
 ---
 title: "Automation API & Visual RPA Studio"
-description: "Control profiles programmatically via Puppeteer, Playwright, rebrowser-playwright-core, local API on port 32123, and the built-in Cookie Warmer."
+description: "Programmatically launch and automate profiles via Local HTTP API (port 32123), Playwright, rebrowser-playwright-core, Puppeteer, Window Synchronizer, and Cookie Warmer."
 order: 4
 section: "Automation & Developer Tools"
 ---
 
 # Automation API & Visual RPA Studio
 
-MAHI Browser provides dual-layer automation support: developers can control browser instances via standard code frameworks (Puppeteer, Playwright, Selenium) or use the no-code Visual RPA Studio.
+MAHI Browser supports both code-first engineering pipelines (**Playwright**, **`rebrowser-playwright-core`**, **Puppeteer**, Python/Node scripts) and no-code operational tools (**Visual RPA Studio**, **Cookie Warmer**, and **Multi-Window Synchronizer**).
 
-## 1. Local Profile Launch API (Port 32123)
+## 1. Local Control Plane HTTP API (Port `32123`)
 
-When MAHI Browser is running on your machine, it exposes an authenticated local HTTP daemon on port `32123`:
+While MAHI Browser Desktop is open on your machine, an authenticated local automation daemon listens on loopback interface `127.0.0.1:32123`. Requests require your workspace local API key header (`X-MAHI-Key`).
 
-### Launch Profile via REST API
+### Endpoint Summary
+
+| Method & Path | Purpose | Key Parameters / Response |
+| :--- | :--- | :--- |
+| **`GET /api/v1/profiles`** | List local profiles | Returns array of profile IDs, names, engine types, and lock statuses |
+| **`POST /api/v1/profile/start`** | Launch isolated browser profile | Accepts `{ profileId, coreType?, webrtcPolicy? }`; returns `{ debugPort, wsEndpoint, coreType }` |
+| **`POST /api/v1/profile/stop`** | Graceful shutdown & lock release | Flushes local SQLite cookies and releases distributed Redis lease (if shared) |
+| **`GET /api/v1/profile/status/:id`** | Inspect running state | Reports live active PID, debug port, and lock lease status |
+
+### Launch a Profile via `curl`
+
 ```bash
 curl -X POST http://127.0.0.1:32123/api/v1/profile/start \
   -H "Content-Type: application/json" \
@@ -21,7 +31,8 @@ curl -X POST http://127.0.0.1:32123/api/v1/profile/start \
   -d '{"profileId": "f47ac10b-58cc-4372-a567-0e02b2c3d479"}'
 ```
 
-**Response:**
+**Success Response Payload:**
+
 ```json
 {
   "success": true,
@@ -32,24 +43,129 @@ curl -X POST http://127.0.0.1:32123/api/v1/profile/start \
 }
 ```
 
-### Connect with Playwright (`rebrowser-playwright-core`)
-```javascript
+## 2. Connecting `rebrowser-playwright-core` (Zero CDP Leaks)
+
+Standard `playwright` calls CDP `Runtime.enable` globally on attach, triggering Turnstile and DataDome console inspection traps. Pair MAHI's Chromium 138 core cleanly with `rebrowser-playwright-core` so commands execute over isolated `addBinding` microtask worlds:
+
+```typescript
 import { chromium } from 'rebrowser-playwright-core';
 
-// Connect over CDP with zero automation leak
-const browser = await chromium.connectOverCDP('http://127.0.0.1:34123');
-const context = browser.contexts()[0];
-const page = await context.newPage();
+async function runAutomation(profileId: string, apiKey: string) {
+  const startRes = await fetch('http://127.0.0.1:32123/api/v1/profile/start', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-MAHI-Key': apiKey,
+    },
+    body: JSON.stringify({ profileId }),
+  });
 
-await page.goto('https://nowsecure.nl');
-console.log(await page.title());
+  if (!startRes.ok) {
+    throw new Error(`Failed to launch profile: ${startRes.status}`);
+  }
+
+  const { wsEndpoint } = (await startRes.json()) as { wsEndpoint: string };
+  const browser = await chromium.connectOverCDP(wsEndpoint);
+  const context = browser.contexts()[0];
+  const page = context.pages()[0] ?? (await context.newPage());
+
+  await page.goto('https://nowsecure.nl', { waitUntil: 'domcontentloaded' });
+  console.log('Verified Page Title:', await page.title());
+
+  await browser.close();
+  await fetch('http://127.0.0.1:32123/api/v1/profile/stop', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-MAHI-Key': apiKey },
+    body: JSON.stringify({ profileId }),
+  });
+}
 ```
 
-## 2. Built-in Cookie Warmer & Session Healer
+### Automating with Python Playwright
 
-The integrated Cookie Warmer automatically nurtures fresh profiles before launching media campaigns:
+Python scraping engineers can query the same loopback API using `requests` or `httpx` and connect `sync_playwright().chromium.connect_over_cdp(f"http://127.0.0.1:{debug_port}")` with full proxy and fingerprint state automatically applied.
 
-1. Select a profile in the dashboard and click **Warm Cookies**.
-2. Choose a site pack (Search Engines, News, Tech, E-commerce, Social Media).
-3. The warmer launches the profile in an isolated headless mode with natural Bezier curves, visits weighted domains, and accumulates legitimate first-party cookies.
-4. All session cookies are safely encrypted directly into the profile's SQLite database without ever exposing plaintext tokens to logs.
+## 3. Built-In Visual RPA Studio, Cookie Warmer & Synchronizer
+
+Not every workflow needs external Node/Python scripts. **Growth** (`₹999 / $15` per 6 months) and **Ultimate** (`₹1,499 / $24` per 1 year) unlock native GUI automation inside MAHI Browser:
+
+- **Cookie Warmer & Session Healer:** Select one or multiple fresh profiles, choose weighted publisher packs (Search, News, Retail, Tech), and nurture natural first-party cookie state using randomized scroll depths and **Bézier mouse curves** before logging into target ad portals.
+- **Visual RPA Flow Builder:** Chain drag-and-drop navigation steps, randomized human keystroke intervals, element waits, and multi-tab routines cleanly with zero code.
+- **Multi-Window Synchronizer:** Bind one master profile window to mirror pointer clicks, scrolls, keyboard shortcuts, and text inputs selectively across sibling windows—ideal for Web3 quest verification, e-commerce inventory checks, and simultaneous warmups.
+
+## 4. Plan Entitlements for Automation
+
+| Capability | Free (`₹0` / `$0`) | Starter (`₹599` / `$9` 1M) | Growth (`₹999` / `$15` 6M) | Ultimate (`₹1,499` / `$24` 1Y) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Local Profiles Included** | `15` Forever | `25` Air-Gapped | `100` Profiles | **Unlimited** |
+| **Simultaneous Windows** | Standard | `3` Windows | `10` Windows | `25` Windows |
+| **Cookie Warmer** | — | — | Included | Included |
+| **Playwright / Remote API** | — | — | Included | Included |
+
+Read our deep technical teardown on CDP leaks in [Eliminating CDP Runtime.enable Leaks in Playwright & Puppeteer](/blog/undetectable-automation-rebrowser-patches-chromium-138) or browse [Web Scraping Blueprint](/use-cases/web-scraping-automation).
+
+
+## 5. Error Codes & Troubleshooting Guide for API Automation
+
+| HTTP Status | Error Code | Typical Trigger | Resolution |
+| :--- | :--- | :--- | :--- |
+| **`401 Unauthorized`** | `INVALID_LOCAL_API_KEY` | Missing or incorrect `X-MAHI-Key` request header | Copy active key from Workspace -> Automation Settings cleanly |
+| **`404 Not Found`** | `PROFILE_NOT_FOUND` | Wrong `profileId` UUID or profile stored in un-restored remote team share | Query `GET /api/v1/profiles` first or restore cloud profile in Desktop UI |
+| **`409 Conflict`** | `PROFILE_ALREADY_RUNNING` | Calling `/profile/start` on a locally active browser instance | Connect cleanly to existing `wsEndpoint` via `/profile/status/:id` or call `/profile/stop` first |
+| **`423 Locked`** | `PROFILE_LOCKED` | Teammate currently holds distributed Redis concurrency lease on shared profile | Wait until remote session exits cleanly (`20s` heartbeat / `60s` lease expiry) |
+
+## 6. Best Practices for Headless Scraping Clusters
+
+1. **Always Release Profiles Gracefully on Exception:** Wrap Playwright workflows inside `try { ... } finally { await browser.close(); await stopProfile(id); }` so cached SQLite cookies save cleanly and team Redis locks release immediately rather than waiting for 60s timeout expiry.
+2. **Respect Human Timing Cadences:** Combine leak-free `rebrowser-patches` transport (`REBROWSER_PATCHES_RUNTIME_FIX_MODE=addBinding`) with randomized DOM read intervals and Bézier scroll behaviors rather than instantaneous zero-delay clicks.
+3. **Escalate Challenging Endpoints to Camoufox C++:** Pass `"coreType": "camoufox"` for routes enforcing strict Chromium V8 or Turnstile behavioral scripts.
+
+Read our full engineering guide in [Eliminating CDP Runtime.enable Leaks in Playwright & Puppeteer](/blog/undetectable-automation-rebrowser-patches-chromium-138) or open [Web Scraping Blueprint](/use-cases/web-scraping-automation).
+
+
+## 7. Complete Node.js Batch Orchestration Example
+
+Below is a minimal clean queue pattern showing how engineering teams cycle through isolated local profile IDs sequentially cleanly while ensuring `profile/stop` executes reliably after each scrape:
+
+```typescript
+import { chromium } from 'rebrowser-playwright-core';
+
+const MAHI_API = 'http://127.0.0.1:32123/api/v1';
+const HEADERS = {
+  'Content-Type': 'application/json',
+  'X-MAHI-Key': process.env.MAHI_LOCAL_API_KEY ?? '',
+};
+
+export async function runProfileBatch(profileIds: string[], targetUrl: string) {
+  for (const profileId of profileIds) {
+    const startRes = await fetch(`${MAHI_API}/profile/start`, {
+      method: 'POST',
+      headers: HEADERS,
+      body: JSON.stringify({ profileId }),
+    });
+    if (!startRes.ok) {
+      throw new Error(`Profile ${profileId} unavailable (${startRes.status})`);
+    }
+    const { wsEndpoint } = (await startRes.json()) as { wsEndpoint: string };
+    const browser = await chromium.connectOverCDP(wsEndpoint);
+    try {
+      const page = browser.contexts()[0].pages()[0];
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
+      console.log(profileId, await page.title());
+    } finally {
+      await browser.close();
+      await fetch(`${MAHI_API}/profile/stop`, {
+        method: 'POST',
+        headers: HEADERS,
+        body: JSON.stringify({ profileId }),
+      });
+    }
+  }
+}
+```
+
+
+### Important Local API Notes
+
+- Bind your Playwright script strictly to `http://127.0.0.1:32123` (`localhost` IPv4 loopback) with a valid `X-MAHI-Key` token generated in Desktop Settings.
+- Enable **Cookie Warmer** routines prior to high-value automation runs so fresh profiles accumulate realistic referrer headers and publisher cookies automatically before navigating to protected target forms or login portals.

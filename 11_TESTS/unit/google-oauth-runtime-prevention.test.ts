@@ -56,13 +56,13 @@ describe('Google OAuth SSO Runtime & "https is not defined" Regression Preventio
   });
 
   it('guarantees Next.js signup and login pages route through backend /api/v1/auth/google/start without Node https in browser', () => {
-    const signupPath = path.resolve('landing/app/signup/page.tsx');
+    const signupPath = path.resolve('landing/components/auth/SignupClient.tsx');
     const signupContent = fs.readFileSync(signupPath, 'utf8');
     expect(signupContent).not.toMatch(/https\.request\(/);
     expect(signupContent).not.toMatch(/require\(['"]https['"]\)/);
     expect(signupContent).toContain('/api/v1/auth/google/start');
 
-    const loginPath = path.resolve('landing/app/login/page.tsx');
+    const loginPath = path.resolve('landing/components/auth/LoginClient.tsx');
     const loginContent = fs.readFileSync(loginPath, 'utf8');
     expect(loginContent).not.toMatch(/https\.request\(/);
     expect(loginContent).not.toMatch(/require\(['"]https['"]\)/);

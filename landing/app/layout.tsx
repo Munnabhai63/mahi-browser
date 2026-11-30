@@ -3,7 +3,9 @@ import { Inter, Spectral } from 'next/font/google';
 import './globals.css';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import JsonLd from '../components/JsonLd';
 import { BRAND } from '../lib/brand';
+import { buildRootGraphSchema } from '../lib/schema';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -65,10 +67,10 @@ export const metadata: Metadata = {
       'Undetectable Chromium 138 with JS-layer MV3 stealth + on-demand Camoufox C++ Gecko engine, distributed Redis concurrency locks, and local SQLite offline operation.',
     images: [
       {
-        url: BRAND.assets.logo,
-        width: 512,
-        height: 512,
-        alt: 'MAHI Browser Enterprise Anti-Detect Logo',
+        url: BRAND.assets.ogImage,
+        width: 1200,
+        height: 630,
+        alt: 'MAHI Browser — Enterprise Dual-Engine Anti-Detect Browser',
       },
     ],
   },
@@ -77,7 +79,7 @@ export const metadata: Metadata = {
     title: 'MAHI Browser — Enterprise Dual-Engine Anti-Detect',
     description:
       'Undetectable Chromium 138 with JS-layer MV3 stealth + on-demand Camoufox C++ Gecko engine, distributed Redis locks, and local SQLite storage.',
-    images: [BRAND.assets.logo],
+    images: [BRAND.assets.ogImage],
   },
   robots: {
     index: true,
@@ -97,64 +99,13 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const structuredData = {
-    '@context': 'https://schema.org',
-    '@graph': [
-      {
-        '@type': 'WebSite',
-        '@id': `${BRAND.website}/#website`,
-        url: BRAND.website,
-        name: BRAND.name,
-        description:
-          'Enterprise Anti-Detect Browser with Chromium 138 JavaScript MV3 Stealth Injection, On-Demand Camoufox C++ Hardened Gecko, and Instant 0% Fee UPI Settlements.',
-        publisher: { '@id': `${BRAND.website}/#organization` },
-      },
-      {
-        '@type': 'Organization',
-        '@id': `${BRAND.website}/#organization`,
-        name: BRAND.name,
-        legalName: BRAND.legalName,
-        url: BRAND.website,
-        logo: `${BRAND.website}${BRAND.assets.logo}`,
-        email: 'support@mahibrowser.com',
-        founder: {
-          '@type': 'Person',
-          name: BRAND.creator,
-        },
-        sameAs: [
-          'https://github.com/Munnabhai63/mahi-browser',
-          'https://x.com/MunaBhai63',
-          'https://www.linkedin.com/in/mahipal-choudhary-153ba83b1',
-        ],
-      },
-      {
-        '@type': 'SoftwareApplication',
-        '@id': `${BRAND.website}/#software`,
-        name: BRAND.name,
-        operatingSystem: 'Windows 10, Windows 11',
-        applicationCategory: 'SecurityApplication, BrowserApplication, BusinessApplication',
-        softwareVersion: BRAND.version,
-        downloadUrl: `${BRAND.website}/download`,
-        offers: {
-          '@type': 'AggregateOffer',
-          priceCurrency: 'INR',
-          lowPrice: '0',
-          highPrice: '1499',
-          offerCount: '4',
-        },
-      },
-    ],
-  };
+  const structuredData = buildRootGraphSchema();
 
   return (
     <html lang="en" className={`dark scroll-smooth ${inter.variable} ${spectral.variable}`}>
       <head>
         <link rel="stylesheet" href="/assets/css/framer-theme.css" />
-        <script
-          type="application/ld+json"
-          // biome-ignore lint/security/noDangerouslySetInnerHtml: JSON-LD structured data script with '<' escaped
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData).replace(/</g, '\\u003c') }}
-        />
+        <JsonLd data={structuredData} />
       </head>
       <body className={`${inter.className} min-h-screen flex flex-col bg-[#030303] text-[#ededed] antialiased selection:bg-white selection:text-black`}>
         <Navbar />

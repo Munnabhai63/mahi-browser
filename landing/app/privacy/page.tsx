@@ -2,8 +2,14 @@ import type { Metadata } from 'next';
 import { BRAND } from '../../lib/brand';
 
 export const metadata: Metadata = {
-  title: 'Privacy Policy — MAHI Browser',
+  title: 'Privacy Policy',
   description: 'Privacy Policy, local-first data protection guarantees, and compliance disclosures of MAHI Browser.',
+  alternates: { canonical: '/privacy' },
+  openGraph: {
+    title: 'Privacy Policy | MAHI Browser',
+    description: 'Privacy Policy, local-first data protection guarantees, and compliance disclosures of MAHI Browser.',
+    images: [BRAND.assets.ogImage],
+  },
 };
 
 export default function PrivacyPolicyPage() {

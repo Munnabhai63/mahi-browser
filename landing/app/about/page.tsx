@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import CanonicalRedirect from '../../components/CanonicalRedirect';
 
 export const metadata: Metadata = {
-  title: 'About MAHI Browser — Company & Leadership',
+  title: 'About Company & Leadership',
   alternates: { canonical: '/company' },
   robots: { index: false, follow: true },
 };

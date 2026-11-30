@@ -2,8 +2,14 @@ import type { Metadata } from 'next';
 import { BRAND } from '../../lib/brand';
 
 export const metadata: Metadata = {
-  title: 'Terms of Service — MAHI Browser',
+  title: 'Terms of Service',
   description: 'Terms of Service, licensing conditions, and usage policies for MAHI Browser.',
+  alternates: { canonical: '/terms' },
+  openGraph: {
+    title: 'Terms of Service | MAHI Browser',
+    description: 'Terms of Service, licensing conditions, and usage policies for MAHI Browser.',
+    images: [BRAND.assets.ogImage],
+  },
 };
 
 export default function TermsOfServicePage() {

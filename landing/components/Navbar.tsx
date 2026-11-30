@@ -84,7 +84,7 @@ export default function Navbar() {
 
         {/* NAVIGATION LINKS (CENTER: COMPACT NO-WRAP) */}
         <nav
-          className={`hidden md:flex items-center gap-4 lg:gap-6 xl:gap-8 text-[13px] lg:text-[14px] font-normal whitespace-nowrap ${
+          className={`hidden md:flex items-center gap-3.5 lg:gap-5 xl:gap-7 text-[13px] lg:text-[14px] font-normal whitespace-nowrap ${
             isLight ? 'text-zinc-600' : 'text-zinc-300'
           }`}
         >
@@ -109,14 +109,14 @@ export default function Navbar() {
             Fingerprints
           </Link>
           <Link
-            href="/customers"
+            href="/use-cases"
             className={`transition-colors ${
-              pathname === '/customers'
+              pathname === '/use-cases' || (pathname ? pathname.startsWith('/use-cases') : false)
                 ? isLight ? 'text-black font-semibold' : 'text-white font-semibold'
                 : isLight ? 'hover:text-black' : 'hover:text-white'
             }`}
           >
-            Customers
+            Use Cases
           </Link>
           <Link
             href="/compare"
@@ -126,7 +126,7 @@ export default function Navbar() {
                 : isLight ? 'hover:text-black' : 'hover:text-white'
             }`}
           >
-            vs GoLogin
+            Compare
           </Link>
           <Link
             href="/pricing"
@@ -139,14 +139,14 @@ export default function Navbar() {
             Pricing
           </Link>
           <Link
-            href="/company"
+            href="/docs"
             className={`transition-colors ${
-              pathname === '/company' || pathname === '/about'
+              pathname === '/docs' || (pathname ? pathname.startsWith('/docs') : false)
                 ? isLight ? 'text-black font-semibold' : 'text-white font-semibold'
                 : isLight ? 'hover:text-black' : 'hover:text-white'
             }`}
           >
-            Company
+            Docs
           </Link>
           <Link
             href="/blog"
@@ -236,18 +236,32 @@ export default function Navbar() {
             Fingerprints
           </Link>
           <Link
-            href="/customers"
+            href="/use-cases"
             onClick={() => setMobileMenuOpen(false)}
             className="block text-sm py-2 font-medium"
           >
-            Customers
+            Use Cases
           </Link>
           <Link
             href="/compare"
             onClick={() => setMobileMenuOpen(false)}
             className="block text-sm py-2 font-medium"
           >
-            vs GoLogin
+            Compare Browsers
+          </Link>
+          <Link
+            href="/customers"
+            onClick={() => setMobileMenuOpen(false)}
+            className="block text-sm py-2 hover:opacity-75"
+          >
+            Customers
+          </Link>
+          <Link
+            href="/docs"
+            onClick={() => setMobileMenuOpen(false)}
+            className="block text-sm py-2 hover:opacity-75"
+          >
+            Docs
           </Link>
           <Link
             href="/pricing"

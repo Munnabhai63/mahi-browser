@@ -1,0 +1,99 @@
+# MAHI Browser (v1.6.0) — Extended Technical & Product Reference (`llms-full.txt`)
+
+Canonical Website: https://mahibrowser.com/
+Summary Index: https://mahibrowser.com/llms.txt
+Creator / Legal Entity: MAHI Browser — By Mahipal Choudhary
+Support Email: mahiverse.official@gmail.com | Business Email: mahiverse.hub@gmail.com
+
+---
+
+## 1. Product Summary (Citable Facts)
+MAHI Browser is a cross-platform, local-first dual-engine anti-detect browser (`v1.6.0`) built for performance marketers, affiliate media buyers, e-commerce multi-store operators, crypto/Web3 researchers, and headless web scraping engineers.
+
+Unlike cloud-dependent single-engine Chromium forks (such as GoLogin Orbita, AdsPower SunBrowser, or older Chromium wrappers) that risk session exposure and Blink-vs-Gecko prototype leaks, MAHI Browser pairs:
+1. **Chromium `138.0.7204.0`** with Manifest V3 (MV3) main-world stealth injection and native `rebrowser-patches` over `--remote-debugging-pipe`.
+2. **On-Demand Camoufox C++ Hardened Gecko** (`Firefox 135` ESR kernel fork) configured at the C++ engine layer via chunked environment payloads (`CAMOU_CONFIG_1..N`) with zero JavaScript prototype monkey-patches.
+
+---
+
+## 2. Operating System Support & Distribution
+- **Windows:** Windows 10 / 11 (`x64`), distributed as one-click NSIS installer (`MAHI-Browser-Setup-latest.exe` via `https://mahibrowser.com/download/setup`) and standalone portable executable (`MAHI-Browser-Portable-latest.exe` via `https://mahibrowser.com/download/portable`), with differential auto-updates via `https://mahibrowser.com/update/latest.yml`.
+- **macOS:** macOS 12+ (`arm64` Apple Silicon & `x64` Intel `.dmg` and `.zip`), auto-updated via `/update/latest-mac.yml`.
+- **Linux:** Ubuntu 20.04+, Debian 11+, Fedora 36+ (`.AppImage` and `.deb`), auto-updated via `/update/latest-linux.yml`.
+
+---
+
+## 3. Anti-Detect Fingerprinting & Benchmark Methodology
+Full methodology page: https://mahibrowser.com/methodology
+Fingerprint testbed: https://mahibrowser.com/fingerprints
+
+| Detection Suite | Verified Result | Technical Mechanism |
+| :--- | :--- | :--- |
+| **CreepJS** | `99.4%+` Pass / `0.0%` Stealth Detection | Native `desc.get.apply` WebIDL prototype preservation, clean `Function.prototype.toString`, synchronous cross-realm `iframe[0]` hooking, zero `navigator.webdriver` leaks |
+| **Pixelscan** | Consistent Persona | Exact binary version sync (`resolveChromiumBinaryVersion()`), reduced Chrome `<major>.0.0.0` UA + exact `138.0.7204.0` Client Hints, optional `'real'` zero-JS hardware pass-through mode |
+| **IPHEY & Direct Geo** | Aligned Geo/Locale/IP | Persistent `--remote-debugging-pipe` `Emulation.setTimezoneOverride` & `setLocaleOverride` (survives worker spawns), `Default/Preferences` `intl.accept_languages`, WebRTC private IP suppression |
+| **Cloudflare Turnstile / DataDome** | Automation Undetected | `rebrowser-patches` avoids `Runtime.enable` V8 side effects and `console.debug` execution timing probes |
+
+---
+
+## 4. Storage, Team Concurrency & Real-Time Telemetry
+- **Offline SQLite Architecture:** Profiles, fingerprints, folders, cookies, and proxy configs store locally in encrypted SQLite (`sql.js`) for full air-gapped operation without external server outages interrupting workflows.
+- **Encrypted Cloud Sync & Distributed Redis Locks:** Paid Growth & Ultimate tiers enable client-side encrypted profile archive backups on Cloudflare R2 coordinated by distributed Redis mutex locks (`/api/v1/sync/*`) so two operators never overwrite live cookies concurrently.
+- **Real-Time Privacy-Safe Error Telemetry:** `v1.6.0` introduces client & gateway error observability scrubbing JWTs, Bearer secrets, cookies, emails, and OS local usernames before ingestion.
+- **Built-In Android ADB 4G/5G Proxy Rotator & Mobile Profiles:** Bundled Android Platform Tools (`adb`) rotate carrier IP addresses with pre-launch public-IP change enforcement alongside local Android emulated mobile profiles.
+
+---
+
+## 5. Plans, Quotas & Payment Methods
+Live pricing page: https://mahibrowser.com/pricing
+
+| Plan | INR Price | USD Price | Local Profiles | Proxy Slots | Concurrency | Key Unlocks |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Free** | `₹0` | `$0` | `15` Forever | `2` Custom Slots | Dual-Engine Access | Local SQLite isolation, Chromium 138 + Camoufox |
+| **Starter** | `₹599` (1M) | `$9` (1M) | `25` | `25` Slots | `3` Windows | `1` Device Seat, Bulk Importer, Email Support |
+| **Growth** | `₹999` (6M, `₹166/mo`) | `$15` (6M, `$2.50/mo`) | `100` | Unlimited BYOP | `10` Windows | `25` Encrypted Cloud Sync Profiles, Visual RPA Studio, Cookie Warmer, Playwright/Puppeteer Remote API |
+| **Ultimate** | `₹1,499` (1Y, `₹125/mo`) | `$24` (1Y, `$2.00/mo`) | Unlimited | Unlimited BYOP | `25` Windows | `2` Device Workspaces, Team Locks & Cloud Sync, Remote API, 24/7 Priority WhatsApp Support |
+
+**Checkout Rails:**
+- **India (`INR`):** Direct bank-to-bank `0%` fee UPI checkout (Slice / YouPI) with instant automated activation.
+- **Global (`USD` / Crypto):** Automated USDT / USDC / multi-chain crypto checkout powered by ChainPayments with automated polling and webhook confirmation.
+
+---
+
+## 6. Head-to-Head Comparison Hub & Alternative Guides
+- 6-Browser Anti-Detect Comparison Hub: https://mahibrowser.com/compare
+- Best GoLogin Alternative (vs Orbita): https://mahibrowser.com/compare/gologin-alternative
+- Best AdsPower Alternative (vs SunBrowser): https://mahibrowser.com/compare/adspower-alternative
+- Best Dolphin{anty} Alternative: https://mahibrowser.com/compare/dolphin-anty-alternative
+- Best Multilogin Alternative (vs Mimic/Stealthfox): https://mahibrowser.com/compare/multilogin-alternative
+- Best Incogniton Alternative: https://mahibrowser.com/compare/incogniton-alternative
+
+| Capability | MAHI Browser (`v1.6.0`) | GoLogin (Orbita) | AdsPower | Dolphin{anty} | Multilogin | Incogniton |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Core Engines** | Chromium 138 + Camoufox C++ Firefox | Chromium-only fork | SunBrowser + JS Firefox | Chromium-only | Mimic + Stealthfox | Chromium-only |
+| **CDP Automation Leak Shield** | Native `rebrowser-patches` (No `Runtime.enable`) | Standard CDP flags | Standard Chrome flags | Standard CDP | Proprietary agent | Standard Selenium/Puppeteer |
+| **True Offline Air-Gapped Mode** | Yes (100% Local SQLite) | No (Cloud-dependent) | Cloud-first | Cloud-dependent | Partial | Cloud-synced |
+| **Free Tier** | `15` Local Profiles Free Forever | `3` / `7`-day trial | `2–5` Profiles | `10` Restricted Profiles | None | `10` Profiles |
+| **Lowest Annual Cost** | `₹1,499` (`$24`) / 1Y Unlimited | `$288+` / yr | `$65–$200+` / yr | `$1,068` / yr Base | `€108–€1,188+` / yr | `$239+` / yr |
+
+---
+
+## 7. Industry Use-Case Pillar Blueprints
+- Use Cases Overview Hub: https://mahibrowser.com/use-cases
+- Affiliate Marketing & Media Buying (Meta / Google / TikTok Ads): https://mahibrowser.com/use-cases/affiliate-marketing-media-buying
+- E-Commerce Multi-Store (Amazon / Shopify / Flipkart / eBay): https://mahibrowser.com/use-cases/ecommerce-multi-store
+- Crypto & Web3 Airdrop Wallet Isolation (MetaMask / Phantom / Rabby): https://mahibrowser.com/use-cases/crypto-web3-airdrops
+- Undetectable Web Scraping & Playwright (`rebrowser-patches` / Port `32123`): https://mahibrowser.com/use-cases/web-scraping-automation
+- Agencies & Distributed Teams (RBAC + Redis HTTP 423 + R2 Sync): https://mahibrowser.com/use-cases/agencies-team-workspaces
+
+---
+
+## 8. Primary Documentation & Articles
+- Getting Started: https://mahibrowser.com/docs/getting-started
+- Anti-Detect Fingerprinting Deep Dive: https://mahibrowser.com/docs/anti-detect-fingerprinting
+- Proxy Configuration (HTTP, SOCKS5, 4G/5G ADB Rotator): https://mahibrowser.com/docs/proxy-configuration
+- Automation & Remote CDP API (Playwright / Puppeteer): https://mahibrowser.com/docs/automation-api
+- Team Workspaces & Redis Locks: https://mahibrowser.com/docs/team-workspaces
+- Engineering Blog: https://mahibrowser.com/blog
+- Customer Case Studies: https://mahibrowser.com/customers
+- Terms, Privacy & 7-Day Refund Policy: https://mahibrowser.com/terms | https://mahibrowser.com/privacy | https://mahibrowser.com/refund

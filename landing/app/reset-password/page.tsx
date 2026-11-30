@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { ResetPasswordForm } from '../../components/auth/ResetPasswordForm';
 
 export const metadata: Metadata = {
-  title: 'Reset Password — MAHI Browser',
+  title: 'Reset Password',
   description: 'Set a new password for your MAHI Cloud account.',
   robots: { index: false, follow: false },
 };

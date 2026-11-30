@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import CanonicalRedirect from '../../components/CanonicalRedirect';
 
 export const metadata: Metadata = {
-  title: 'Careers at MAHI Browser — Engineering & Security Research',
+  title: 'Careers — Engineering & Security Research',
   alternates: { canonical: '/company#careers' },
   robots: { index: false, follow: true },
 };

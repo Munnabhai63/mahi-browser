@@ -2,7 +2,10 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getAllDocs, getDocBySlug } from '../../../lib/mdx';
 import DocsSidebar from '../../../components/DocsSidebar';
+import JsonLd from '../../../components/JsonLd';
 import MarkdownView from '../../../components/MarkdownView';
+import { BRAND } from '../../../lib/brand';
+import { buildBreadcrumbSchema, buildTechArticleSchema } from '../../../lib/schema';
 
 interface DocPageProps {
   params: Promise<{
@@ -21,11 +24,35 @@ export async function generateMetadata({ params }: DocPageProps): Promise<Metada
   const { slug } = await params;
   const doc = getDocBySlug(slug);
   if (!doc) {
-    return { title: 'Documentation Guide | MAHI Browser' };
+    return { title: 'Documentation Guide' };
   }
   return {
-    title: `${doc.title} — MAHI Browser Docs`,
+    title: doc.title.includes('MAHI Browser')
+      ? { absolute: `${doc.title} — Docs` }
+      : doc.title,
     description: doc.description,
+    alternates: {
+      canonical: `/docs/${doc.slug}`,
+    },
+    openGraph: {
+      title: `${doc.title} | MAHI Browser Docs`,
+      description: doc.description,
+      url: `${BRAND.website}/docs/${doc.slug}`,
+      images: [
+        {
+          url: BRAND.assets.ogImage,
+          width: 1200,
+          height: 630,
+          alt: doc.title,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `${doc.title} | MAHI Browser Docs`,
+      description: doc.description,
+      images: [BRAND.assets.ogImage],
+    },
   };
 }
 
@@ -40,6 +67,21 @@ export default async function SingleDocPage({ params }: DocPageProps) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
+      <JsonLd
+        data={[
+          buildTechArticleSchema({
+            path: `/docs/${doc.slug}`,
+            title: doc.title,
+            description: doc.description,
+            section: doc.section,
+          }),
+          buildBreadcrumbSchema([
+            { name: 'Home', path: '/' },
+            { name: 'Docs', path: '/docs' },
+            { name: doc.title, path: `/docs/${doc.slug}` },
+          ]),
+        ]}
+      />
       <div className="flex flex-col md:flex-row gap-8 lg:gap-12">
         <DocsSidebar docs={docs} currentSlug={doc.slug} />
 
@@ -56,7 +98,7 @@ export default async function SingleDocPage({ params }: DocPageProps) {
             </p>
           </div>
 
-          <MarkdownView content={doc.content} />
+          <MarkdownView content={doc.content} suppressLeadingH1 />
         </article>
       </div>
     </div>

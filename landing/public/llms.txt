@@ -1,27 +1,51 @@
-# MAHI Browser
-> Enterprise Dual-Engine Anti-Detect Browser with Chromium 138 MV3 Stealth Injection, Camoufox C++ Hardened Gecko, and Sovereign 0% Fee Instant UPI Payments.
+# MAHI Browser (v1.6.0)
+> Enterprise Dual-Engine Anti-Detect Browser combining Chromium 138 MV3 Stealth Injection, On-Demand Camoufox C++ Hardened Gecko, Rebrowser-Patches CDP Isolation, Offline SQLite Storage, and 0% Fee UPI + Automated USD/USDT Checkout.
 
-MAHI Browser is a professional privacy, multi-accounting, and anti-detect automation browser engineered for media buyers, e-commerce operators, crypto researchers, web scrapers, and privacy-conscious professionals.
+Full extended technical specification for LLMs and research agents: https://mahibrowser.com/llms-full.txt
 
-## Core Capabilities
-- **Dual-Engine Architecture:** Chromium 138 with JS-layer MV3 stealth injection alongside on-demand Camoufox C++ hardened Gecko engine.
-- **Deep Fingerprint Spoofing:** Dynamic hardware-level noise generation for Canvas, WebGL, AudioContext, ClientRects, WebRTC IP leakage masking, Font list enumeration, and Navigator/Platform consistency.
-- **Undetectable CDP Automation:** Native rebrowser-patches eliminating `Runtime.enable`, `Page.addScriptToEvaluateOnNewDocument`, and Puppeteer/Playwright execution traces.
-- **Sovereign Indian Payments:** Integrated 0% gateway fee UPI payments with instant dynamic QR code checkout and automatic licence activation.
-- **Local-First Architecture:** Air-gapped offline local SQLite storage with end-to-end encrypted multi-device cloud synchronization and distributed Redis profile locks.
+## Release & Platform Coverage
+- **Current Release:** v1.6.0 (`APP_VERSION`: `1.6.0`)
+- **Supported Desktop OS:** Windows 10/11 (`x64` NSIS Setup & Portable `.exe`), macOS 12+ (`arm64` Apple Silicon & `x64` Intel `.dmg` / `.zip`), Linux (`Ubuntu 20.04+`, `Debian 11+`, `Fedora 36+` `.AppImage` & `.deb`)
+- **Founder & Maintainer:** Mahipal Choudhary (`https://mahibrowser.com/company`)
 
-## Plans & Pricing
-- **Free Plan:** 15 local offline profiles, Chromium 138 + Camoufox support, essential Canvas/WebGL noise, community support. (₹0 / $0)
-- **Starter Plan (1 Month):** 25 local offline profiles, 1 active device seat, 25 custom proxy slots, 3 concurrent browser windows, standard email support. (₹599 for 1 Month / $9 for 1 Month)
-- **Growth Plan (6 Months):** 100 local offline profiles, 1 active device seat, unlimited custom proxies (BYOP), 25 encrypted cloud backup profiles, Visual RPA Studio & Cookie Warmer, 10 concurrent windows. (₹999 for 6 Months — ₹166/mo / $15 for 6 Months — $2.50/mo)
-- **Ultimate Plan (1 Year):** Unlimited local offline profiles, 2 active device workspaces, unlimited custom proxies, encrypted cloud backup & workspace sync, Playwright/Puppeteer Remote API access, 25 concurrent windows, 24/7 priority WhatsApp support. (₹1,499 for 1 Year — ₹125/mo / $24 for 1 Year — $2.00/mo)
+## Core Architecture & Verified Benchmarks
+- **Dual-Engine Kernel:** Native Chromium `138.0.7204.0` with MV3 main-world stealth alongside on-demand Camoufox C++ Gecko (`Firefox 135` ESR base via `CAMOU_CONFIG_1..N`) to eliminate cross-engine Blink/Gecko prototype contradictions.
+- **Zero CDP Leaks:** Integrated `rebrowser-patches` over `--remote-debugging-pipe` eliminates `Runtime.enable` and DevTools stack detection against Cloudflare Turnstile, DataDome, and Akamai.
+- **Independent Test Methodology (`https://mahibrowser.com/methodology`):**
+  - **CreepJS:** `99.4%+` pass rate (`0.0%` spoof-detection / zero prototype poisoning lies).
+  - **Pixelscan:** Consistent OS/GPU/locale/timezone persona alignment including Native `'real'` hardware pass-through mode.
+  - **IPHEY:** Aligned TCP/TLS, Client Hints (`Sec-CH-UA`), DNS, WebRTC ICE filtering, and GeoIP timezone/language consistency.
+- **Local-First Air-Gapped SQLite + Redis Team Locks:** Works 100% offline locally (`sql.js`) with optional E2EE Cloudflare R2 backup sync and Redis concurrency locks preventing session collisions across teams.
 
-## Key Documentation & URLs
-- Homepage: https://mahibrowser.com
-- Pricing: https://mahibrowser.com/pricing
-- Download Windows Installer: https://mahibrowser.com/download
-- Fingerprint Protection Engine: https://mahibrowser.com/fingerprints
-- Feature Matrix: https://mahibrowser.com/features
-- Compare vs GoLogin: https://mahibrowser.com/compare/gologin-alternative
-- Documentation: https://mahibrowser.com/docs
-- Contact & Support: https://mahibrowser.com/contact
+## Plans & Transparent Pricing (INR & USD)
+- **Free Plan (`$0` / `₹0`):** `15` local offline profiles forever, Chromium 138 + Camoufox dual-engine access, essential Canvas/WebGL perturbation, zero credit card required.
+- **Starter (`₹599 / 1 Month` or `$9 / 1 Month`):** `25` local offline profiles, `1` active device seat, `25` custom proxy slots, `3` concurrent windows, standard email support.
+- **Growth (`₹999 / 6 Months — ₹166/mo` or `$15 / 6 Months — $2.50/mo`, save 72%):** `100` local profiles, `1` device seat, unlimited BYOP proxies, `25` E2EE cloud profiles, Visual RPA Studio & Cookie Warmer, Playwright/Puppeteer Remote API, `10` concurrent windows.
+- **Ultimate (`₹1,499 / 1 Year — ₹125/mo` or `$24 / 1 Year — $2.00/mo`, save 79%):** Unlimited local profiles, `2` device workspaces, unlimited BYOP proxies, full E2EE cloud sync & team workspace locking, Remote API, `25` concurrent windows, 24/7 priority WhatsApp & email support.
+- **Payment Rails:** Instant `0%` fee Indian UPI bank-to-bank settlements (Slice / YouPI) and automated global USD / USDT / USDC crypto checkout via ChainPayments.
+
+## Authoritative URLs
+- Homepage: https://mahibrowser.com/
+- Extended LLM Spec: https://mahibrowser.com/llms-full.txt
+- Features & Architecture: https://mahibrowser.com/features
+- Fingerprint Technology: https://mahibrowser.com/fingerprints
+- Testing Methodology & Benchmarks: https://mahibrowser.com/methodology
+- 2026 Anti-Detect Comparison Hub: https://mahibrowser.com/compare
+- Competitor Alternatives:
+  - GoLogin Alternative: https://mahibrowser.com/compare/gologin-alternative
+  - AdsPower Alternative: https://mahibrowser.com/compare/adspower-alternative
+  - Dolphin{anty} Alternative: https://mahibrowser.com/compare/dolphin-anty-alternative
+  - Multilogin Alternative: https://mahibrowser.com/compare/multilogin-alternative
+  - Incogniton Alternative: https://mahibrowser.com/compare/incogniton-alternative
+- Industry Use-Case Blueprints: https://mahibrowser.com/use-cases
+  - Affiliate Marketing & Media Buying: https://mahibrowser.com/use-cases/affiliate-marketing-media-buying
+  - E-Commerce Multi-Store: https://mahibrowser.com/use-cases/ecommerce-multi-store
+  - Crypto & Web3 Airdrops: https://mahibrowser.com/use-cases/crypto-web3-airdrops
+  - Undetectable Web Scraping & Playwright: https://mahibrowser.com/use-cases/web-scraping-automation
+  - Agencies & Distributed Teams: https://mahibrowser.com/use-cases/agencies-team-workspaces
+- Customer Stories: https://mahibrowser.com/customers
+- Pricing (INR & USD): https://mahibrowser.com/pricing
+- Download (Windows / macOS / Linux): https://mahibrowser.com/download
+- Documentation Index: https://mahibrowser.com/docs
+- Engineering Blog: https://mahibrowser.com/blog
+- Contact & Compliance: https://mahibrowser.com/contact

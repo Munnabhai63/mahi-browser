@@ -1,7 +1,12 @@
 'use client';
 
+import { useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import {
+  COMPETITOR_ALTERNATIVES,
+  COMPETITOR_LIST,
+} from '../lib/compare-data';
 import GoLoginComparisonTable from './GoLoginComparisonTable';
 
 const PLATFORM_LOGOS = [
@@ -16,6 +21,12 @@ const PLATFORM_LOGOS = [
 ];
 
 export default function CompareView() {
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const gologinData = COMPETITOR_ALTERNATIVES['gologin-alternative'];
+  const otherAlternatives = COMPETITOR_LIST.filter(
+    (c) => c.slug !== 'gologin-alternative'
+  );
+
   const trackDownload = () => {
     try {
       if (typeof window !== 'undefined' && process.env.NODE_ENV === 'production' && navigator.sendBeacon) {
@@ -100,6 +111,87 @@ export default function CompareView() {
       <section id="matrix" className="w-full py-16 scroll-mt-24 bg-[#f9f9f9]">
         <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-10 lg:px-16">
           <GoLoginComparisonTable />
+        </div>
+      </section>
+
+      {/* ========================================================================= */}
+      {/* 2B. STATIC-DOM FAQS + SIBLING ALTERNATIVE LINKS                           */}
+      {/* ========================================================================= */}
+      <section className="w-full py-12 bg-[#f9f9f9]">
+        <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-10 lg:px-16 space-y-12">
+          <div className="rounded-xl border border-black/10 bg-white p-6 space-y-2 max-w-4xl">
+            <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-red-700 font-semibold">
+              Direct Verdict: GoLogin Orbita vs MAHI Browser
+            </div>
+            <p className="text-sm sm:text-[15px] text-zinc-800 leading-relaxed">
+              {gologinData.quickAnswer}
+            </p>
+          </div>
+
+          <div className="max-w-4xl space-y-4">
+            <h2 className="font-['Spectral',serif] text-3xl font-light text-[#080808]">
+              GoLogin Migration FAQs
+            </h2>
+            <div className="divide-y divide-[#e6e3e3] border-y border-[#e6e3e3]">
+              {gologinData.faqs.map((faq, idx) => {
+                const isOpen = openFaq === idx;
+                return (
+                  <div key={faq.question} className="py-4">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaq(isOpen ? null : idx)}
+                      className="w-full flex items-center justify-between text-left py-2 gap-4 group"
+                    >
+                      <span className="text-base font-medium text-[#080808] group-hover:text-zinc-600 transition-colors">
+                        {faq.question}
+                      </span>
+                      <span className="text-xl font-light text-zinc-500 shrink-0">
+                        {isOpen ? '−' : '+'}
+                      </span>
+                    </button>
+                    <div
+                      className={
+                        isOpen
+                          ? 'pt-2 pb-3 text-sm text-[#555555] leading-relaxed'
+                          : 'hidden'
+                      }
+                      aria-hidden={!isOpen}
+                    >
+                      {faq.answer}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <h2 className="font-['Spectral',serif] text-2xl font-light text-[#080808]">
+                More Anti-Detect Comparisons
+              </h2>
+              <Link href="/compare" className="text-xs sm:text-sm font-medium text-[#080808] underline">
+                Full 6-Browser Hub &rarr;
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {otherAlternatives.map((item) => (
+                <Link
+                  key={item.slug}
+                  href={`/compare/${item.slug}`}
+                  className="rounded-xl border border-zinc-200 bg-white p-4 hover:border-black transition-colors"
+                >
+                  <div className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                    Alternative Guide
+                  </div>
+                  <div className="text-sm font-semibold text-[#080808] mt-1">
+                    MAHI vs {item.competitorName} &rarr;
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 

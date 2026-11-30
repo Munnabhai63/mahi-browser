@@ -1,46 +1,100 @@
 ---
 title: "Getting Started with MAHI Browser"
-description: "Step-by-step guide to installing MAHI Browser, creating your first stealth profile, and linking Google SSO with desktop deep handoff."
+description: "Complete step-by-step installation guide for Windows, macOS, and Linux, creating your first Chromium 138 or Camoufox profile, Google SSO deep handoff, and offline SQLite operation."
 order: 1
 section: "Core Foundations"
 ---
 
 # Getting Started with MAHI Browser
 
-Welcome to **MAHI Browser**, the enterprise dual-engine anti-detect browser designed for secure multi-accounting, affiliate management, web automation, and team collaboration.
+Welcome to **MAHI Browser (v1.6.0)**, the enterprise dual-engine anti-detect browser engineered for ban-free affiliate media buying, e-commerce multi-store isolation, Web3 wallet safety, Playwright/Puppeteer stealth automation, and collaborative agency teams.
 
-## 1. System Requirements & Installation
+Unlike cloud-locked browsers that require remote servers just to view or launch a profile, MAHI Browser runs **Local-First on encrypted SQLite (`sql.js`)** while giving you genuine **Chromium 138** and on-demand **Camoufox C++ Hardened Firefox (`135 ESR`)** inside a single workstation.
 
-MAHI Browser runs natively across Windows, macOS, and Linux:
+## 1. System Requirements & Supported Platforms
 
-- **Windows:** Windows 10/11 (64-bit). Both installer (`MAHI-Browser-Setup-1.1.9.exe`) and portable standalone builds are available.
-- **macOS:** macOS Monterey 12.0 or higher (`arm64` Apple Silicon & `x64` Intel).
-- **Linux:** Ubuntu 20.04+, Debian 11+, Fedora 36+ (`.AppImage` & `.deb`).
+MAHI Browser v1.6.0 ships native binaries across desktop operating systems without requiring Docker containers or sluggish remote VMs:
 
-### Download Links
-You can download verified builds directly from the [Download Portal](/download) or use our fast direct triggers:
-- Windows Setup: `/download/setup`
-- Windows Portable: `/download/portable`
+| Operating System | Supported Releases | Package Formats | Hardware Baseline |
+| :--- | :--- | :--- | :--- |
+| **Windows (`x64`)** | Windows 10 (1909+) & Windows 11 | NSIS Setup Installer (`MAHI-Browser-Setup-latest.exe`) & Portable `.exe` | 4 GB RAM min (8+ GB recommended), 2 GB free disk |
+| **macOS** | macOS Monterey 12.0 or higher | Universal / Apple Silicon (`arm64`) & Intel (`x64`) `.dmg` / `.zip` | M1/M2/M3/M4 or Intel x64 Mac |
+| **Linux (`x64`)** | Ubuntu 20.04+, Debian 11+, Fedora 36+ | `.AppImage` & `.deb` packages | `libnss3` / `libgbm1` standard desktop libs |
 
-## 2. Creating Your First Anti-Detect Profile
+### Direct Verified Downloads
 
-1. Open MAHI Browser desktop application.
-2. Click **Create Profile** in the top navigation bar.
-3. Select your target browser engine:
-   - **Chromium 138 Engine:** Best for Google Ads, Facebook Ads, TikTok Ads, and sites requiring modern Chromium Chrome features. Powered by `rebrowser-patches` to eliminate CDP `Runtime.enable` leak vectors.
-   - **Camoufox Engine (Firefox C++):** Best for Cloudflare Turnstile, DataDome, and sites with intense bot protections. Directly overrides C++ internals for 100% native trust without prototype shims.
-4. Customize your operating system profile (Windows, macOS Intel/M1, Linux, Android) or click **Generate Statistical Fingerprint** to synthesize a statistically correlated fingerprint using Bayesian models.
+Install verified releases directly from the [MAHI Download Portal](/download) or use the direct release endpoints:
+
+- Windows Setup Installer (`v1.6.0`): `/download/setup`
+- Windows Portable Standalone (`v1.6.0`): `/download/portable`
+
+After installation on Windows, MAHI Browser registers an automatic background updater checking signed SHA-512 manifests over `https://mahibrowser.com/update/`. Failed or offline checks degrade silently without interrupting local profile startups.
+
+## 2. Signing In: Seamless 1-Click Google SSO & Desktop Deep Handoff
+
+You can create your permanent free account (**15 air-gapped local profiles forever**, no credit card required) via email or Google OAuth:
+
+1. Navigate to [mahibrowser.com/signup](/signup) or click **Continue with Google** inside the desktop welcome view.
+2. When activating a license or logging in on the web portal, click **Open in MAHI Desktop**.
+3. Your browser triggers a cryptographic deep link (`mahibrowser://auth?handoff=<single_use_jwt>` or `mahi://auth?handoff=<token>`).
+4. The desktop client validates the single-use handoff token over HTTPS with the Fastify cloud gateway, syncs your tier quotas (`Free`, `Starter`, `Growth`, or `Ultimate`), and seals credentials locally with zero plaintext tokens stored on URLs or logs.
+
+## 3. Creating Your First Anti-Detect Profile
+
+Follow this clean four-step workflow before logging into any high-value account:
+
+1. Click **Create Profile** on the top workspace toolbar inside MAHI Browser Desktop.
+2. Select your **Browser Engine Kernel**:
+   - **Chromium 138 Engine (`138.0.7204.0`):** Recommended for Google Ads, Meta Business Manager, TikTok Ads, Amazon Seller Central, Shopify, LinkedIn, and Chrome extensions. Built-in `MV3` main-world stealth plus **`rebrowser-patches`** removes CDP `Runtime.enable` and `navigator.webdriver` artifacts cleanly.
+   - **Camoufox C++ Engine (`Firefox 135 ESR`):** Recommended on demand for strict Cloudflare Turnstile, DataDome, Kasada, and anti-bot WAF portals. Executes genuine compiled Gecko C++ overrides (`CAMOU_CONFIG`) rather than fake JS property shims.
+3. Choose or customize your **Bayesian Fingerprint Persona**:
+   - Match target OS (`Windows`, `macOS`, `Linux`, or mobile emulation where appropriate) to your proxy's real consumer profile.
+   - Use **Generate Statistical Fingerprint** so CPU cores, `deviceMemory`, GPU `ANGLE` / `Metal` driver strings, resolution, and fonts form a coherent real-world device cohort.
+4. Bind a **Dedicated Proxy & WebRTC Policy** ([Proxy Setup Docs](/docs/proxy-configuration)):
+   - Paste HTTP/HTTPS or SOCKS5 credentials via **Smart Paste**, click **Test Connection** to inspect exit IP and latency, and set WebRTC to **Proxy Only** or **Disabled**.
 5. Click **Save & Launch Profile**.
 
-## 3. Seamless 1-Click Google SSO & Desktop Deep Handoff
+## 4. Importing Existing Profiles from GoLogin, AdsPower, or Multilogin
 
-MAHI Browser links web portal sessions and desktop installations through secure cryptographic deep links:
+Switching fleets takes less than five minutes:
 
-1. Sign up or log in on [mahibrowser.com/login](/login) or via Google OAuth.
-2. When activating your 7-day free trial on the web portal, click **Open in MAHI Desktop**.
-3. Your browser triggers `mahibrowser://auth?handoff=<single_use_jwt>` or `mahi://auth?handoff=<token>`.
-4. The desktop client intercepts the custom protocol, validates the single-use token against the Fastify gateway, and logs you in instantly with full plan entitlements.
+1. Export existing session cookies (`JSON` or `Netscape` format) and proxy endpoints from GoLogin, AdsPower, Dolphin{anty}, or Multilogin.
+2. Open MAHI Browser's **Bulk Profile & Cookie Importer** inside Workspace Tools.
+3. Import your cookie JSON file, pair matching proxies (`user:pass@host:port` or `socks5://user:pass@host:port`), and select the matching OS template (`Windows 11` or `macOS`) to preserve active authenticated sessions without triggering password/2FA loops.
 
-## 4. Offline Coexistence Mode
+See dedicated migration checklists in our [2026 Anti-Detect Comparison Hub](/compare).
 
-MAHI Browser supports complete offline operation. If your internet connection drops or you work on an air-gapped machine, your profiles, proxies, and folders remain accessible via local SQLite (`sql.js`). Cloud synchronization automatically resumes when network connectivity is restored.
+## 5. Air-Gapped Offline Coexistence Mode
+
+MAHI Browser guarantees operational continuity even when internet routes drop, firewalls throttle SaaS APIs, or you work inside an isolated VPN environment:
+
+- Profile databases, cookies, folder structures, and deterministic Canvas/WebGL seeds live inside local encrypted **SQLite (`sql.js`)**.
+- Once authenticated locally, profiles boot cleanly offline with zero mandatory cloud wait times.
+- When connectivity restores, teams using **Growth** or **Ultimate** can opt into **AES-256-GCM encrypted Cloudflare R2 sync** protected by **Redis concurrency locks (`HTTP 423`)**.
+
+## 6. Recommended Next Documentation
+
+- Configure HTTP/SOCKS5 proxies & WebRTC leak rules: [Proxy Configuration & WebRTC Leak Prevention](/docs/proxy-configuration)
+- Understand Bayesian Client Hints & Canvas PRNG math: [Anti-Detect Fingerprinting & Stealth Architecture](/docs/anti-detect-fingerprinting)
+- Automate fleets via Playwright & `rebrowser-playwright-core`: [Automation API & Visual RPA Studio](/docs/automation-api)
+- Share profiles safely with VAs & teams: [Team Workspaces, RBAC & Cloudflare R2 Sync](/docs/team-workspaces)
+
+
+## 7. Quick Troubleshooting Reference
+
+| Symptom | Root Cause | Clean Resolution |
+| :--- | :--- | :--- |
+| **Desktop Deep Handoff Doesn't Open Client** | Browser blocked custom protocol prompt `mahibrowser://` | Click **"Sign In" manually inside MAHI Desktop**, or run **Open in MAHI Desktop** after allowing protocol popup in Chrome/Edge |
+| **"Profile Quota Reached" on Free Tier** | Exceeded `15` active local profiles (`20` if Trustpilot reward claimed) | Archive unused test profiles cleanly or activate **Starter** (`25`), **Growth** (`100`), or **Ultimate** (Unlimited) at [/pricing](/pricing) |
+| **First Launch of Camoufox Profile Takes Longer** | On-demand download of C++ Camoufox runtime (`Firefox 135 ESR`) | Wait once for initial SHA-verified binary cache download; subsequent launches boot immediately |
+| **Proxy Connection Check Timed Out** | Invalid credentials, wrong SOCKS5/HTTP protocol toggle, or offline host | Verify `host:port:user:pass` formatting via Smart Paste and click **Test Connection** again |
+
+## 8. Frequently Asked Questions
+
+### Does uninstalling or updating MAHI Browser delete my profiles?
+
+No. User workspaces, cookies, and encrypted SQLite files remain safely inside your local user data directory during point-release updates (`v1.5.x` -> `v1.6.0`). Always run **Export Profile Archive** or enable E2EE Cloudflare R2 sync before wiping an entire OS disk.
+
+### Can I pay without an international credit card?
+
+Yes. Users in India pay directly bank-to-bank via **0% fee Indian UPI** (PhonePe, Google Pay, Paytm, BHIM), while international operators use **USDT / USDC** automated ChainPayments or cards cleanly at [mahibrowser.com/pricing](/pricing).

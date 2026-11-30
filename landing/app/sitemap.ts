@@ -1,160 +1,64 @@
 import type { MetadataRoute } from 'next';
 import { BRAND } from '../lib/brand';
-import { getAllDocs, getAllBlogPosts } from '../lib/mdx';
-import { getAllLateralPosts } from '../lib/blogData';
+import { COMPETITOR_LIST } from '../lib/compare-data';
+import { getAllBlogPosts, getAllDocs } from '../lib/mdx';
+import { USE_CASE_LIST } from '../lib/use-cases-data';
 
 export const dynamic = 'force-static';
 
+const CORE_RELEASE_LASTMOD = new Date('2026-11-30T00:00:00.000Z');
+const EDITORIAL_LASTMOD = new Date('2026-11-28T00:00:00.000Z');
+const LEGAL_LASTMOD = new Date(`${BRAND.legal.lastUpdated}T00:00:00.000Z`);
+
+function toValidDate(raw: string | undefined, fallback: Date): Date {
+  if (!raw) return fallback;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? fallback : parsed;
+}
+
 export default function sitemap(): MetadataRoute.Sitemap {
   const baseUrl = BRAND.website;
-  const now = new Date();
 
   const staticRoutes: MetadataRoute.Sitemap = [
-    {
-      url: `${baseUrl}`,
-      lastModified: now,
-      changeFrequency: 'daily',
-      priority: 1.0,
-    },
-    {
-      url: `${baseUrl}/features`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/methodology`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/fingerprints`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/customers`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.85,
-    },
-    {
-      url: `${baseUrl}/compare`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/compare/gologin-alternative`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.85,
-    },
-    {
-      url: `${baseUrl}/pricing`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/download`,
-      lastModified: now,
-      changeFrequency: 'daily',
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/company`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/docs`,
-      lastModified: now,
-      changeFrequency: 'weekly',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/blog`,
-      lastModified: now,
-      changeFrequency: 'daily',
-      priority: 0.85,
-    },
-    {
-      url: `${baseUrl}/login`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/signup`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.7,
-    },
-    {
-      url: `${baseUrl}/book-demo`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.6,
-    },
-    {
-      url: `${baseUrl}/privacy`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/terms`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/refund`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/contact`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/aup`,
-      lastModified: now,
-      changeFrequency: 'monthly',
-      priority: 0.3,
-    },
+    { url: `${baseUrl}/`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/features`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/methodology`, lastModified: EDITORIAL_LASTMOD },
+    { url: `${baseUrl}/fingerprints`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/customers`, lastModified: EDITORIAL_LASTMOD },
+    { url: `${baseUrl}/compare`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/use-cases`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/pricing`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/download`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/book-demo`, lastModified: EDITORIAL_LASTMOD },
+    { url: `${baseUrl}/company`, lastModified: EDITORIAL_LASTMOD },
+    { url: `${baseUrl}/docs`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/blog`, lastModified: CORE_RELEASE_LASTMOD },
+    { url: `${baseUrl}/privacy`, lastModified: LEGAL_LASTMOD },
+    { url: `${baseUrl}/terms`, lastModified: LEGAL_LASTMOD },
+    { url: `${baseUrl}/refund`, lastModified: LEGAL_LASTMOD },
+    { url: `${baseUrl}/contact`, lastModified: LEGAL_LASTMOD },
+    { url: `${baseUrl}/aup`, lastModified: LEGAL_LASTMOD },
   ];
 
-  const docs = getAllDocs();
-  const docRoutes: MetadataRoute.Sitemap = docs.map((doc) => ({
+  const compareRoutes: MetadataRoute.Sitemap = COMPETITOR_LIST.map((item) => ({
+    url: `${baseUrl}/compare/${item.slug}`,
+    lastModified: CORE_RELEASE_LASTMOD,
+  }));
+
+  const useCaseRoutes: MetadataRoute.Sitemap = USE_CASE_LIST.map((pillar) => ({
+    url: `${baseUrl}/use-cases/${pillar.slug}`,
+    lastModified: CORE_RELEASE_LASTMOD,
+  }));
+
+  const docRoutes: MetadataRoute.Sitemap = getAllDocs().map((doc) => ({
     url: `${baseUrl}/docs/${doc.slug}`,
-    lastModified: now,
-    changeFrequency: 'weekly',
-    priority: 0.7,
+    lastModified: CORE_RELEASE_LASTMOD,
   }));
 
-  const blogPosts = getAllBlogPosts();
-  const mdxBlogRoutes: MetadataRoute.Sitemap = blogPosts.map((post) => ({
+  const blogRoutes: MetadataRoute.Sitemap = getAllBlogPosts().map((post) => ({
     url: `${baseUrl}/blog/${post.slug}`,
-    lastModified: new Date(post.date),
-    changeFrequency: 'monthly',
-    priority: 0.75,
+    lastModified: toValidDate(post.date, EDITORIAL_LASTMOD),
   }));
 
-  const lateralPosts = getAllLateralPosts();
-  const lateralBlogRoutes: MetadataRoute.Sitemap = lateralPosts.map((post) => ({
-    url: `${baseUrl}/blog/${post.slug}`,
-    lastModified: now,
-    changeFrequency: 'monthly',
-    priority: 0.8,
-  }));
-
-  return [...staticRoutes, ...docRoutes, ...mdxBlogRoutes, ...lateralBlogRoutes];
+  return [...staticRoutes, ...compareRoutes, ...useCaseRoutes, ...docRoutes, ...blogRoutes];
 }

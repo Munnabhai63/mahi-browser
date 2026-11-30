@@ -2,8 +2,14 @@ import type { Metadata } from 'next';
 import { BRAND } from '../../lib/brand';
 
 export const metadata: Metadata = {
-  title: 'Cancellation & Refund Policy — MAHI Browser',
+  title: 'Cancellation & Refund Policy',
   description: '7-day money-back guarantee, refund eligibility, and cancellation policy for MAHI Browser.',
+  alternates: { canonical: '/refund' },
+  openGraph: {
+    title: 'Cancellation & Refund Policy | MAHI Browser',
+    description: '7-day money-back guarantee, refund eligibility, and cancellation policy for MAHI Browser.',
+    images: [BRAND.assets.ogImage],
+  },
 };
 
 export default function RefundPolicyPage() {

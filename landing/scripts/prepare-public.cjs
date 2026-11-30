@@ -22,11 +22,23 @@ if (!fs.existsSync(targetAssets)) {
   }
 }
 
-// Keep static export index.html synchronized with single-source theme.html for nginx/static hosts
+// Keep static export index.html & version metadata synchronized with package.json & theme.html
+const rootPkgPath = path.join(landingDir, '..', 'package.json');
+const rootPkg = fs.existsSync(rootPkgPath) ? JSON.parse(fs.readFileSync(rootPkgPath, 'utf8')) : null;
+const appVersion = rootPkg?.version || '1.6.0';
 const themeHtmlPath = path.join(publicDir, 'theme.html');
 const indexHtmlPath = path.join(publicDir, 'index.html');
 if (fs.existsSync(themeHtmlPath)) {
-  const themeContent = fs.readFileSync(themeHtmlPath);
+  let themeText = fs.readFileSync(themeHtmlPath, 'utf8');
+  const nextThemeText = themeText
+    .replace(/MAHI Browser v\d+\.\d+\.\d+ Released/g, `MAHI Browser v${appVersion} Released`)
+    .replace(/"softwareVersion":"[^"]+"/g, `"softwareVersion":"${appVersion}"`);
+  if (nextThemeText !== themeText) {
+    fs.writeFileSync(themeHtmlPath, nextThemeText, 'utf8');
+    themeText = nextThemeText;
+    console.log(`[prepare-public] Synchronized theme.html version markers -> v${appVersion}`);
+  }
+  const themeContent = Buffer.from(themeText, 'utf8');
   const currentIndex = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath) : null;
   if (!currentIndex || !themeContent.equals(currentIndex)) {
     fs.writeFileSync(indexHtmlPath, themeContent);

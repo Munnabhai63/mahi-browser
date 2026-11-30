@@ -65,8 +65,12 @@ export function PricingFaq({ upiId, plans, onDownloadClick }: PricingFaqProps) {
                       {isOpen ? '−' : '+'}
                     </span>
                   </button>
-                  {isOpen && (
+                  {isOpen ? (
                     <div className="pt-2 pb-3 text-sm text-[#555555] leading-relaxed animate-fadeIn">
+                      {faq.answer}
+                    </div>
+                  ) : (
+                    <div className="hidden" aria-hidden="true">
                       {faq.answer}
                     </div>
                   )}

@@ -453,8 +453,8 @@ describe('Phase 1B Security Hardening (Rate Limits, CORS, Body Limits, Secrets &
     });
 
     it('removes ?token= from login/signup redirects and applies redaction in deep links & diagnostics', () => {
-      const loginSrc = fs.readFileSync(path.resolve(process.cwd(), 'landing/app/login/page.tsx'), 'utf8');
-      const signupSrc = fs.readFileSync(path.resolve(process.cwd(), 'landing/app/signup/page.tsx'), 'utf8');
+      const loginSrc = fs.readFileSync(path.resolve(process.cwd(), 'landing/components/auth/LoginClient.tsx'), 'utf8');
+      const signupSrc = fs.readFileSync(path.resolve(process.cwd(), 'landing/components/auth/SignupClient.tsx'), 'utf8');
       const indexSrc = fs.readFileSync(path.resolve(process.cwd(), '07_BACKEND/index.ts'), 'utf8');
       const handlersSrc = fs.readFileSync(path.resolve(process.cwd(), '07_BACKEND/ipc/register-handlers.ts'), 'utf8');
 

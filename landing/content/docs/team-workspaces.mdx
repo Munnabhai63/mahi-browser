@@ -1,40 +1,96 @@
 ---
 title: "Team Workspaces, RBAC & Cloudflare R2 Sync"
-description: "Collaborate with team members, share profiles safely, utilize Redis distributed concurrency locks, and enjoy zero-egress Cloudflare R2 storage sync."
+description: "Scale operations across teams and VAs securely using MAHI Browser Role-Based Access Control (OWNER/ADMIN/MEMBER/LAUNCHER), atomic Redis HTTP 423 locks, and AES-256-GCM Cloudflare R2 storage."
 order: 5
 section: "Team & Enterprise"
 ---
 
 # Team Workspaces, RBAC & Cloudflare R2 Sync
 
-Scale your operations across multiple teammates, media buyers, and remote virtual assistants without sharing master passwords or suffering concurrency collisions.
+Collaborating across distributed media buyers, order fulfillment specialists, and virtual assistants introduces two critical security risks in anti-detect platforms: **credential/cookie exfiltration** by contractors and **concurrent launch collisions** that overwrite live ad account tokens.
 
-## 1. Role-Based Access Control (RBAC)
+MAHI Browser combines granular Role-Based Access Control (`RBAC`), client-side **`AES-256-GCM` Cloudflare R2 backups** (`$0.00` egress fees), and **atomic Redis concurrency locks** so teams collaborate globally with local-first resilience.
 
-Organize team members within dedicated workspaces. Available roles:
+## 1. Role-Based Access Control (`RBAC`)
 
-- **OWNER:** Full administrative control, billing management, workspace deletion, and member invitation.
-- **ADMIN:** Can create/delete profiles, configure proxy pools, invite members, and adjust workspace settings.
-- **MEMBER:** Can view, edit, and launch assigned profiles.
-- **LAUNCHER:** Execution-only permission. Can launch browser instances without viewing or exporting cookies, proxy credentials, or account passwords.
+Workspace owners control visibility cleanly down to least-privilege boundaries:
 
-## 2. Distributed Concurrency Locks (Redis)
+| Role | Create / Delete Profiles | Edit Proxies & Passwords | Export Plaintext Cookies | Launch Browser Sessions | Manage Billing & Invites |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`OWNER`** | Yes | Yes | Yes | Yes | Yes |
+| **`ADMIN`** | Yes | Yes | Yes | Yes | Invite & Manage Roles |
+| **`MEMBER`** | Yes | Yes | Scoped | Yes | No |
+| **`LAUNCHER`** | No | Hidden (Masked) | **Disabled** | **Yes (Execution-Only)** | No |
 
-When multiple team members share the same profile pool, simultaneous launches can corrupt browser storage or trigger account bans.
+### Why `LAUNCHER` Mode Protects Agency Assets
 
-MAHI Browser solves this with **Distributed Redis Locks (`ioredis`)**:
-1. When Operator A clicks **Launch Profile**, the Fastify gateway requests a distributed lock in Redis with a 60-second heartbeat.
-2. If Operator B attempts to launch the same profile simultaneously, the server responds with `HTTP 423 Locked`:
+When onboarding remote virtual assistants for customer support, store fulfillment, or Meta campaign monitoring, assigning the `LAUNCHER` role permits one-click **Launch** inside MAHI Desktop without letting contractors view upstream proxy passwords or export session cookies onto personal machines.
+
+## 2. Atomic Distributed Concurrency Locks (Redis)
+
+Two operators clicking Launch simultaneously on a single profile can corrupt SQLite files and immediately trigger dual-IP account locks on Meta, Amazon, or Google Ads. MAHI coordinates shared team launches using Redis (`ioredis`) distributed leases:
+
+1. **Lease Acquire on Sync Start:** Before restoring an uncached shared profile, the desktop client calls the Fastify Cloud Gateway to claim `mahi:lock:profile:<profileId>` atomically via `SET NX EX 60`.
+2. **Immediate `HTTP 423 Locked` Guard:** Any second operator attempting to start the same profile receives:
    ```json
    {
      "success": false,
+     "code": "PROFILE_LOCKED",
      "error": "Profile is currently locked by session 'sess_98234' on worker node 'host_us_east'."
    }
    ```
-3. When Operator A closes the browser, the lock is immediately released and synchronizes changes back to cloud storage.
+   The desktop UI clearly indicates the active session lock instead of silently clobbering cookies.
+3. **20-Second Heartbeat Lease:** Active browser windows emit lightweight keep-alive ticks every `20` seconds. Even if an operator loses internet unexpectedly, stale locks recover safely after `60` seconds—or an `OWNER`/`ADMIN` can trigger Force Unlock cleanly after verification.
+4. **Clean Remote Restore + Launch Flow:** In MAHI Desktop v1.6.0+, clicking **Launch** on an uncached remote team profile automatically triggers `downloadAndRestoreProfile(...)` (acquiring lock -> streaming encrypted snapshot -> unpacking into local SQLite -> refreshing local state -> booting Chromium/Camoufox seamlessly).
 
-## 3. Zero-Egress Cloudflare R2 Sync
+## 3. Zero-Knowledge Encryption & Zero-Egress Cloudflare R2
 
-MAHI profiles are stored as AES-256-GCM encrypted tar archives in Cloudflare R2:
-- **Zero Egress Fees:** Download and sync 100+ GB of browser caches without bandwidth billing surprises.
-- **Client-Side Zero-Knowledge Encryption:** Profile archives are encrypted with your master key before leaving your machine. Cloud servers cannot decrypt your session cookies or browsing history.
+Traditional AWS S3 SaaS sync passes heavy transfer bills (`$0.09/GB`) directly to agency customers. MAHI integrates **Cloudflare R2** (`$0.00` egress fees) paired with local client-side cryptography:
+
+- **Client-Side `AES-256-GCM` Sealing:** Before any `.tar.gz` profile snapshot leaves your workstation, MAHI encrypts cookies, `IndexedDB`, and extension vaults locally—so R2 object buckets and transit relays only hold ciphertext.
+- **Zero-Egress Sync Speed:** Teammates pull and restore multi-hundred-megabyte profile states quickly via short-lived scoped presigned URLs without workspace bandwidth caps.
+
+## 4. Workspace & Tier Quotas
+
+- **Growth (`₹999 / $15` per 6 Months):** `100` local profiles + **`25` E2EE Cloud Sync Profiles**, `1` device seat, unlimited BYOP proxies.
+- **Ultimate (`₹1,499 / $24` per 1 Year):** **Unlimited** local profiles + **Full E2EE Cloud Sync & Team Workspace Locking**, `2` authorized device workstations, `25` simultaneous active browser windows, and 24/7 priority WhatsApp escalation (`+91 9376343629`).
+
+## Next Steps
+
+- Explore multi-seat workflows on [Agencies & Team Workspaces](/use-cases/agencies-team-workspaces).
+- Read the infrastructure teardown in [Zero-Cost Multi-Device Sync with Cloudflare R2 and Redis Locks](/blog/zero-cost-distributed-anti-detect-locks-r2-sync).
+- Compare per-seat costs vs legacy browsers on [2026 Comparison Hub](/compare).
+
+
+## 5. Step-by-Step Remote Shared Profile Launch Flow (`v1.6.0+`)
+
+When an operator in your team clicks **Run / Launch** inside **Workspaces** on a shared cloud profile that does not yet exist locally on their machine, MAHI Desktop executes a hardened multi-step sync orchestration:
+
+1. **Distributed Lease Verification:** Requests an atomic Redis lock (`mahi:lock:profile:<id>`) from the Fastify Cloud Gateway to confirm no other teammate holds the session active.
+2. **Pre-Signed Encrypted Transfer:** Streams the `AES-256-GCM` ciphertext archive cleanly from **Cloudflare R2** (`$0.00` egress fees) showing an active **Syncing...** UI lock indicator so duplicate launches cannot fire.
+3. **Local Decryption & SQLite Restore:** Unpacks encrypted cookies, `localStorage`, and extension state into isolated local disk storage using `window.mahiAPI.downloadAndRestoreProfile(...)`.
+4. **Automatic Profile Hydration & Boot:** Refreshes local workspace profiles cleanly and spawns Chromium `138` or Camoufox `C++` automatically—raising clear actionable toasts if an incorrect sync passphrase or transient network error interrupts restoration.
+
+## 6. Frequently Asked Questions for Agencies & Teams
+
+### What happens if our internet drops while an operator already has a synced profile open?
+
+Active Chromium 138 or Camoufox processes continue working smoothly using local SQLite without closing tabs abruptly. Once internet connectivity restores, exit the session cleanly to push updated delta snapshots back to Cloudflare R2.
+
+### Can team owners audit who launched which profile and when?
+
+Yes. All shared lock acquisitions, permission updates, admin configuration changes, and cloud sync commits record structured, secret-scrubbed entries cleanly into workspace audit trails. Inspect agency plans at [/pricing](/pricing) or explore [Agencies & Distributed Teams](/use-cases/agencies-team-workspaces).
+
+
+## 7. Security Best Practices for Distributed Team Onboarding
+
+1. **Provision Individual Team Logins Over Shared Passwords:** Invite teammates directly via Workspace member invitations (`ADMIN`, `MEMBER`, `LAUNCHER`) rather than sharing root owner credentials so every lock lease (`sess_*`) and configuration change traces clearly to the real operator.
+2. **Apply Zero-Knowledge Sync Passphrases Carefully:** Record your workspace R2 sync passphrase securely inside an enterprise password vault; neither MAHI cloud servers nor support personnel can decrypt client-side `AES-256-GCM` profile backups without your key.
+3. **Audit Device Limits Cleanly Across Shifts:** Ultimate workspaces authorize **2 simultaneous device logins** with unlimited local profiles—manage authorized devices transparently inside Account Settings without losing offline SQLite state on existing machines.
+4. **Use Direct Escalation When Scaling Custom Workloads:** Enterprise agencies deploying custom proxy infrastructure or dedicated VPC gateway instances can schedule a review via [Book Demo](/book-demo) or message 24/7 WhatsApp support directly.
+
+
+### Team Audit Trail & Lock Recovery Summary
+
+- Every shared profile start records a timestamped lease entry tied to the active workspace member ID and hardware session identifier (`sess_*`).
+- If a workstation loses internet mid-session, local SQLite preserves active cookies on disk while the 60-second Redis lease expires cleanly—or Owners/Admins can trigger manual lock recovery directly from Workspace Settings without delaying team operations.

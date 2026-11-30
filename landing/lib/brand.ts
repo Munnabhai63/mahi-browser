@@ -47,6 +47,7 @@ export const BRAND = {
   },
   assets: {
     logo: '/assets/img/logo.png',
+    ogImage: '/assets/img/mahi-og-card.png',
     favicon: '/assets/img/favicon.ico',
     upiQr: DEFAULT_UPI_QR_ASSET_WEB,
     masterLogo: '/assets/img/mahi-browser-logo-primary.png',

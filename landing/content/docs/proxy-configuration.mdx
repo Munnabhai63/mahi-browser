@@ -1,42 +1,99 @@
 ---
 title: "Proxy Configuration & WebRTC Leak Prevention"
-description: "How to configure HTTP/SOCKS5 proxies, rotate 4G/5G mobile proxies, use smart paste, and enforce strict WebRTC IP protection."
+description: "Configure HTTP, HTTPS, SOCKS4/5, and 4G/5G rotating proxies, parse lists cleanly with Smart Paste, and enforce Proxy-Only or Disabled WebRTC ICE policies."
 order: 2
 section: "Networking & Security"
 ---
 
 # Proxy Configuration & WebRTC Leak Prevention
 
-Network isolation is fundamental to preventing multi-account cross-contamination. MAHI Browser features a built-in forensic proxy engine supporting HTTP, HTTPS, SOCKS4, and SOCKS5 protocols.
+Even a mathematically spotless Chromium 138 or Camoufox C++ hardware fingerprint fails instantly if multiple profiles share one workstation IP address, leak DNS lookups to a local ISP, or expose private RFC-1918 LAN addresses via WebRTC STUN requests.
 
-## 1. Supported Proxy Protocols
+MAHI Browser builds forensic network isolation directly into the desktop client and per-profile launcher so every browser instance binds cleanly to its own tunnel before the first TCP packet leaves your machine.
 
-- **HTTP / HTTPS:** Standard web proxies with optional Basic authentication.
-- **SOCKS4 / SOCKS5:** Full protocol proxying with DNS remote resolution to avoid ISP DNS leakage.
-- **Mobile 4G/5G Rotators:** Automated IP rotation via webhook triggers or periodic timer pulses.
-- **Residential Pools:** Granular country, state, city, and ISP targeting.
+## 1. Supported Proxy Protocols & Topologies
 
-## 2. Smart Paste Quick Import
+MAHI Browser natively parses and tunnels all industry-standard proxy rails with zero external system-wide VPN drivers:
 
-You can paste proxies in any standard industry format. MAHI automatically parses the host, port, username, and password:
+| Protocol / Type | Transport Behavior | Best Operational Use Case |
+| :--- | :--- | :--- |
+| **`HTTP` / `HTTPS`** | Standard web proxy with Basic auth support | Fast e-commerce storefront dashboards & lightweight scraping |
+| **`SOCKS4` / `SOCKS5`** | Full TCP/UDP-capable tunnel with forced remote DNS resolution (`socks_remote_dns = true`) | High-trust Meta Ads, Google Ads, Amazon Seller Central & crypto wallets |
+| **Residential Pools** | ISP-registered ASN IP endpoints with country/state/city targeting | Multi-geo affiliate campaigns and localized SERP verification |
+| **Mobile 4G / 5G Rotators** | Carrier CGNAT cellular ASN + webhook/timer IP rotation | High-scrutiny social networks and TikTok/Meta ad accounts |
+
+## 2. Smart Paste & Commercial Proxy Catalog Bridge
+
+Operators rarely manage one proxy manually—agencies routinely provision 50 to 500 endpoints. MAHI Proxy Manager eliminates manual column-by-column typing with **Smart Paste**:
 
 ```text
-host:port:user:pass
-user:pass@host:port
-socks5://user:pass@host:port
-http://host:port
+# Supported Smart Paste Lines (auto-detected automatically):
+host:port:username:password
+username:password@host:port
+socks5://username:password@host:port
+http://username:password@host:port
+socks5://198.51.100.42:1080
 ```
 
-Click **Test Connection** to measure TCP latency, resolve the exit IP, and verify geolocation integrity before saving.
+### Integrated Proxy Testing & Health Diagnostics
 
-## 3. WebRTC Policy & IP Leak Protection
+Clicking **Test Connection** runs an isolated out-of-band check without booting a full browser profile:
 
-WebRTC STUN/TURN queries can expose your real local or public IP address even behind an active proxy tunnel. MAHI Browser provides 3 deterministic WebRTC mitigation policies:
+1. Measures handshake TCP/SOCKS latency (`ms`).
+2. Resolves the live external exit IPv4/IPv6 endpoint and ISP ASN organization.
+3. Confirms country/timezone correlation so MAHI can auto-align `Intl.DateTimeFormat` timezone and locale cleanly.
+4. Highlights invalid credentials, unreachable upstream ports, or missing commercial catalog provider configuration with actionable error feedback inside the desktop Proxy Catalog UI.
 
-| Policy | Behavior | Best Used For |
+## 3. WebRTC Leak Protection Policies
+
+WebRTC (`RTCPeerConnection`) is the single most common source of IP leaks in standard browsers. Even when HTTP and HTTPS traffic routes through a residential proxy, browsers executing ICE (`Interactive Connectivity Establishment`) gather host network interface candidates—exposing your true local subnet (`192.168.x.x`) and ISP public IP via UDP STUN requests.
+
+MAHI Browser enforces three deterministic WebRTC modes per profile:
+
+| WebRTC Mode | Engine Configuration & Network Effect | Recommended Workload |
 | :--- | :--- | :--- |
-| **Default** | Direct STUN/TURN binding allowed | General browsing without proxies |
-| **Proxy Only** | WebRTC ICE queries strictly routed through the active proxy tunnel | Routine proxy accounts |
-| **Disabled** | `media.peerconnection.enabled = false` (Zero WebRTC traffic) | High-risk banking & crypto accounts |
+| **`Proxy Only`** | Strips local LAN host candidates (`mDNS` / `host` interface enumeration) and forces STUN/TURN ICE transport strictly over the configured proxy tunnel | Meta Ads, Google Ads, agency workspaces, video/chat apps needing media |
+| **`Disabled`** | Disables peer connections (`media.peerconnection.enabled = false`) and blocks ICE candidate gathering outright at network initialization | Crypto wallets (MetaMask/Phantom), banking, Amazon/Shopify seller portals |
+| **`Default`** | Uses native host WebRTC behavior without proxy ICE restrictions | Local intranet dev or non-proxied manual profiles only |
 
-When launching profiles with Camoufox or Chromium, MAHI enforces `network.proxy.type = 1` and `network.proxy.socks_remote_dns = true` to ensure zero DNS leakage to your host ISP.
+### Preventing ISP DNS Leakage
+
+Whenever SOCKS5 proxies are active, standard OS DNS calls can bypass the proxy tunnel and query your router or ISP resolver (`8.8.8.8` / ISP IP) directly. Across both Chromium 138 (`--host-resolver-rules` mapping) and Camoufox C++ (`network.proxy.type = 1`, `network.proxy.socks_remote_dns = true`), MAHI Browser enforces remote DNS resolution inside the tunnel.
+
+## 4. Handling IP Rotation, Sticky Sessions & Timezone Parity
+
+- **Sticky Sessions for Stateful Portals:** Never rotate an exit IP mid-checkout or during ad manager authentication. Pin sticky ISP/residential sessions (`session-<id>`) for Meta, Amazon, Shopify, and Google Ads.
+- **Rotation Hooks for Scrapers:** Use rotating backconnect gateways (`Proxy Rotator` mode) with **Camoufox C++** or **Chromium 138** headless Playwright tasks when scraping high-volume catalog targets.
+- **Timezone & Geolocation Auto-Sync:** Leave timezone set to **Auto (Match Proxy IP)** so launching a UK or US East Coast proxy automatically sets matching IANA timezone offsets (`Europe/London`, `America/New_York`) and GPS latitude/longitude permissions cleanly.
+
+## 5. Pre-Launch Network Checklist
+
+1. Verify proxy exit IP matches target country ASN before importing cookies.
+2. Confirm WebRTC is set to **`Proxy Only`** or **`Disabled`**—never leave a proxied account on unrestricted host ICE discovery.
+3. Validate public telemetry on [`browserleaks.com/webrtc`](https://browserleaks.com/webrtc) and [`iphey.com`](https://iphey.com) using our [Testing Methodology Guide](/methodology).
+4. Review vertical recipes under [Affiliate Media Buying](/use-cases/affiliate-marketing-media-buying) and [Crypto & Web3 Airdrops](/use-cases/crypto-web3-airdrops).
+
+
+## 5. Commercial Proxy Catalog Integration & Rotating Pools
+
+Beyond Bring-Your-Own-Proxy (`BYOP`) imports, MAHI Desktop exposes an integrated **Commercial Proxy Catalog** inside `Proxy Manager` (`getProxyCatalog`, `getProxyProviders`, `generateProxySession`, `rotateProxySession`, `releaseProxySession`). Teams operating configured enterprise proxy providers can:
+
+1. Generate sticky or country/city-targeted proxy sessions right inside the MAHI UI without opening external vendor dashboards.
+2. Rotate upstream carrier or residential sessions directly from profile rows (`rotateProxySession`).
+3. Monitor bandwidth consumption quotas per provider cleanly (`getProxyUsage`).
+4. Receive explicit actionable guidance if no upstream provider keys have been provisioned on the gateway yet—zero silent blank screens.
+
+## 6. Troubleshooting Proxy & IP Leak Tests
+
+- **`IPHEY` or `Whoer` Reports Timezone Discrepancy:** Ensure profile timezone is set to **`auto`**, or verify that the exit proxy IP's ASN geolocation resolves cleanly inside MAHI **Test Connection** before profile boot.
+- **Sites Detect Local LAN IP on WebRTC (`192.168.x.x`):** Confirm profile **WebRTC Mode** is set to **`Proxy Only`** or **`Disabled`**—never **`Default`** when tunneling over residential proxies.
+- **High Latency or Random Disconnects on HTTP Proxies:** Switch upstream provider transport from `HTTP` to `SOCKS5` when supported so long-lived WebSockets and GraphQL streams don't drop prematurely.
+
+Explore complete vertical configs in [Affiliate Media Buying](/use-cases/affiliate-marketing-media-buying) and [E-Commerce Multi-Store](/use-cases/ecommerce-multi-store).
+
+
+## 7. Quick Verification Checklist for Multi-Operator Proxy Hygiene
+
+- **Always Pair Shared Cloud Profiles With Dedicated Static Proxies:** Ensure remote team members opening one shared workspace entity always route through the same static residential or ISP proxy configured inside Profile Proxy Settings rather than falling back onto direct workstation home/office IPs across countries.
+- **Check Remote DNS & WebRTC Mode Across Team Templates:** Standardize newly imported team profiles cleanly on **Proxy Only** or **Disabled** WebRTC ICE policy with `socks_remote_dns` active so contractors working across varied home routers never trigger local subnet leaks on Meta Business Manager or Amazon Seller Central.
+- **Review Proxy Catalog Quota Usage Inside Desktop:** Operators running provider-backed sessions via Commercial Proxy Catalog should verify active lease counts (`getProxyUsage` / `releaseProxySession`) cleanly at the end of shift changes.

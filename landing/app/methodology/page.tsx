@@ -1,21 +1,57 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import JsonLd from '../../components/JsonLd';
 import { BRAND } from '../../lib/brand';
+import { buildBreadcrumbSchema, buildTechArticleSchema } from '../../lib/schema';
 
 export const metadata: Metadata = {
-  title: 'Testing Methodology & Anti-Detect Benchmarks — MAHI Browser',
+  title: 'Testing Methodology & Stealth Benchmarks',
   description:
     'Public disclosure of MAHI Browser testing methodology, benchmark results across CreepJS, Pixelscan, and IPHEY, and dual-engine stealth verification.',
+  alternates: {
+    canonical: '/methodology',
+  },
   openGraph: {
-    title: 'Testing Methodology & Anti-Detect Benchmarks — MAHI Browser',
+    title: 'Testing Methodology & Stealth Benchmarks | MAHI Browser',
     description:
-      'Public disclosure of MAHI Browser testing methodology, benchmark results across CreepJS, Pixelscan, and IPHEY, and dual-engine stealth verification.',
+      'Reproducible anti-detect test methodology across CreepJS, Pixelscan, IPHEY, and Turnstile telemetry.',
+    url: `${BRAND.website}/methodology`,
+    images: [
+      {
+        url: BRAND.assets.ogImage,
+        width: 1200,
+        height: 630,
+        alt: 'MAHI Browser Stealth Testing Methodology',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Testing Methodology & Stealth Benchmarks | MAHI Browser',
+    description:
+      'Public testing methodology and hardware entropy validation across CreepJS, Pixelscan, and IPHEY.',
+    images: [BRAND.assets.ogImage],
   },
 };
 
 export default function MethodologyPage() {
   return (
     <div className="relative min-h-screen bg-[#080808] text-white">
+      <JsonLd
+        data={[
+          buildTechArticleSchema({
+            path: '/methodology',
+            title: 'Testing Methodology & Anti-Detect Benchmarks — MAHI Browser',
+            description:
+              'Public disclosure of MAHI Browser testing methodology, benchmark results across CreepJS, Pixelscan, and IPHEY, and dual-engine stealth verification.',
+            section: 'Security & Anti-Detect Benchmarks',
+          }),
+          buildBreadcrumbSchema([
+            { name: 'Home', path: '/' },
+            { name: 'Testing Methodology', path: '/methodology' },
+          ]),
+        ]}
+      />
       {/* Background Accent Gradients */}
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-[500px] pointer-events-none overflow-hidden opacity-30">
         <div className="absolute top-[-150px] left-1/2 -translate-x-1/2 w-[800px] h-[500px] bg-gradient-to-b from-[#e11d48]/20 via-[#be123c]/10 to-transparent blur-[120px]" />

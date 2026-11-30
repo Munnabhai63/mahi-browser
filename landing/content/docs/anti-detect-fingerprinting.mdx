@@ -1,43 +1,93 @@
 ---
 title: "Anti-Detect Fingerprinting & Stealth Architecture"
-description: "Deep dive into Canvas, WebGL, AudioContext, Bayesian Client Hints, Chromium 138 MV3 stealth injection, and Camoufox C++ spoofing."
+description: "Technical architecture of Chromium 138 MV3 Stealth, Camoufox C++ Gecko internals, Bayesian hardware correlation, deterministic Canvas/Audio PRNG, and Client Hints clamping."
 order: 3
 section: "Core Foundations"
 ---
 
 # Anti-Detect Fingerprinting & Stealth Architecture
 
-Modern anti-bot systems (Cloudflare, Akamai, DataDome, CreepJS, Pixelscan) do not simply look at your IP and User-Agent. They evaluate hundreds of hardware, graphic, audio, and prototype signals to spot inconsistencies.
+Modern anti-fraud engines—including **Cloudflare Turnstile**, **DataDome**, **Akamai**, **CreepJS**, **Pixelscan**, and **IPHEY**—combine network inspection (`JA3`/`JA4` TLS, DNS, WebRTC) with deep browser telemetry across 100+ DOM, graphics, audio, and runtime execution checks.
 
-## 1. Statistical Bayesian Fingerprint Engine
+Passing these checks consistently requires more than changing `User-Agent` strings. It requires maintaining **mathematical coherence** across OS, browser engine, GPU driver, fonts, Client Hints, and prototype descriptors simultaneously.
 
-Unlike simplistic antidetect browsers that randomize hardware parameters blindly, MAHI Browser uses **Bayesian Generative Networks** (`fingerprint-generator` and `header-generator`) to guarantee that all hardware attributes are statistically correlated:
+## 1. Dual-Engine Architecture: Chromium 138 vs Camoufox C++
 
-- An **Apple M1** profile will only select `ANGLE (Apple, Apple M1, Metal)` or `Apple M2` GPUs and macOS native fonts (`SF Pro`, `Helvetica`).
-- A **Windows 11** profile will use `ANGLE (NVIDIA / Intel Direct3D11)` and Windows typography (`Segoe UI`, `Calibri`), Win32 platform strings, and matching high-entropy Client Hints (`sec-ch-ua-platform: "Windows"`).
-- **Client Hints Clamping:** Client hints versions (`sec-ch-ua`, `sec-ch-ua-full-version-list`) are strictly clamped to the managed engine major version (`138`) to prevent fatal dataset divergence.
+Rather than emulating Firefox inside Chromium via fragile JavaScript polyfills, **MAHI Browser** bundles two genuinely distinct C++ browser architectures inside one profile workspace:
 
-## 2. Canvas & WebGL Perturbation
-
-To avoid sharing a uniform canvas hash across thousands of profiles:
-
-- MAHI generates a **deterministic PRNG seed** per profile (`profileId`).
-- A subtle, non-visual color noise transform is applied during `toDataURL()` and `getImageData()`.
-- Successive calls on the same profile return the exact same hash across sessions, while distinct profiles emit different, unique hashes.
-
-## 3. AudioContext Noise & Zero Drift
-
-Anti-bot sensors inspect AudioBuffer channel data (`getChannelData()`) for frequency-response fingerprinting:
-
-- MAHI perturbs audio buffer data using deterministic float variations.
-- AudioBuffer caching guarantees that repeated reads to the same buffer do not cause in-place cumulative drift, passing CreepJS audio traps without suspicion.
-
-## 4. Chromium 138 vs Camoufox Dual Engine
-
-| Feature | Chromium 138 Engine | Camoufox Engine (Firefox) |
+| Capability | Chromium 138 Engine | Camoufox C++ Engine (`Firefox 135 ESR`) |
 | :--- | :--- | :--- |
-| **Base Core** | Chromium 138.0.7204.0 | Firefox 135.0 ESR |
-| **Automation Defense** | `rebrowser-patches` runtime fix (`addBinding`) | Native C++ internal overriding |
-| **CDP Leak Vectors** | Isolated via `rebrowser-patches` runtime fix | Zero CDP (Firefox Marionette / Playwright) |
-| **Client Hints** | Fully supported (`navigator.userAgentData`) | Automatically omitted (matches Firefox spec) |
-| **Target Sites** | Google Ads, Meta, TikTok, Amazon | Cloudflare Turnstile, DataDome, Bet365 |
+| **Underlying Kernel** | Native Chromium `138.0.7204.0` (`Blink` + `V8`) | Hardened Firefox `135.0 ESR` (`Gecko` + `SpiderMonkey`) |
+| **Injection Boundary** | Chrome MV3 Main-World Stealth + `rebrowser-patches` | Compiled C++ `CAMOU_CONFIG` internal overrides (zero JS shims) |
+| **CDP / DevTools Footprint** | Eliminated via isolated `addBinding` transport | Zero CDP (`Firefox` native engine transport) |
+| **Client Hints (`sec-ch-ua`)** | Automatically matched and clamped to `138` | Intentionally absent (matches genuine Firefox spec) |
+| **Primary Targets** | Google Ads, Meta Business Manager, TikTok Ads, Amazon, Shopify, LinkedIn | Cloudflare Turnstile, DataDome, Kasada, CreepJS, high-scrutiny WAF portals |
+
+## 2. Bayesian Generative Persona Synthesis
+
+Naive spoofers generate impossible hardware profiles—such as reporting `Apple M2 Max` WebGL GPUs on a `Win32` system carrying `64` CPU cores and `1366x768` screen dimensions. Outlier detectors spot synthetic combinations immediately.
+
+MAHI Browser employs **Bayesian Generative Networks** trained against real desktop device telemetry:
+
+- **macOS Personas:** Correlate `MacIntel` platform markers with `Apple M1/M2/M3` Metal renderers, macOS Retina DPR (`2.0`), system fonts (`SF Pro`, `Helvetica Neue`), and realistic RAM/core tiers (`8–36 GB`).
+- **Windows Personas:** Correlate `Win32` with verified `ANGLE (NVIDIA / AMD / Intel Direct3D11)` WebGL strings, Windows ClearType fonts (`Segoe UI`, `Consolas`, `Calibri`), `1920x1080` / `2560x1440` resolutions, and matching high-entropy headers.
+- **Native Pass-Through Option (`'real'`):** When running native workstation hardware profiles where minimal perturbation is preferred, profiles can retain direct host hardware traits paired only with network isolation.
+
+## 3. Client Hints Clamping (`Sec-CH-UA` Consistency)
+
+Modern Chromium sends Low-Entropy and High-Entropy Client Hints (`sec-ch-ua`, `sec-ch-ua-platform`, `sec-ch-ua-full-version-list`) on HTTPS requests *and* exposes `navigator.userAgentData` in JavaScript. If HTTP headers report Chrome `130` while JavaScript returns Chrome `138`—or if a template requests Chrome `141` features that do not exist in the binary—detectors flag the profile instantly.
+
+MAHI Browser enforces **strict Client Hints version clamping** synchronized to our bundled Chromium `138` kernel, ensuring header values, `getHighEntropyValues()`, and runtime Blink DOM capabilities remain 100% consistent.
+
+## 4. Deterministic Canvas, WebGL & AudioContext PRNG
+
+To prevent accounts from sharing identical hardware hashes while avoiding the Fourier noise traps caused by `Math.random()`, MAHI uses **profile-seeded deterministic Pseudo-Random Number Generation (PRNG)**:
+
+### HTML5 Canvas & WebGL Integrity
+
+- Each profile binds to an immutable cryptographic seed derived from its persistent profile identity (`profileId`).
+- Non-visual, edge-aware sub-pixel adjustments occur cleanly during `toDataURL()` and `getImageData()`.
+- Re-drawing the same canvas multiple times inside one session—or weeks later after rebooting—returns the **exact same deterministic hash**, defeating double-read tamper detectors cleanly.
+
+### AudioContext Perturbation Without Drift
+
+CreepJS tests `OfflineAudioContext` and `AudioBuffer.prototype.getChannelData()` by invoking consecutive reads on the exact same rendered audio buffer. Naive spoofers re-randomize the array on each call, creating cumulative sample drift (`audio trap`). MAHI perturbs the float sample vector deterministically once and preserves sample immutability across repeated reads.
+
+## 5. Subframe & WebWorker Context Synchronization
+
+Detectors spawn clean `about:blank` iframes and background `DedicatedWorker` / `SharedWorker` scripts to catch surface-level window hooks. Across Chromium 138 and Camoufox C++, MAHI enforces uniform hardware attributes (`hardwareConcurrency`, `deviceMemory`, `platform`, `languages`, `webdriver = false`, `timezone`) across top windows, sandboxed frames, and Workers simultaneously.
+
+## Related Deep Dives & Testing Benchmarks
+
+- Verify our benchmark criteria on [Testing Methodology & Benchmarks](/methodology).
+- Try interactive presets in the live [Fingerprint Explorer](/fingerprints).
+- Read the mathematical breakdown in [Why Random Sub-Pixel Noise Triggers Pixelscan & CreepJS Bans](/blog/mathematical-precision-canvas-audio-noise-fingerprinting).
+
+
+## 6. Profile Parameter Reference Matrix
+
+| Parameter | Configurable Options | Recommended Default |
+| :--- | :--- | :--- |
+| **Core Engine** | `Chromium 138` / `Camoufox C++ (Firefox 135 ESR)` | `Chromium 138` for ads/ecommerce; `Camoufox` for strict Turnstile/DataDome |
+| **Hardware Synthesis** | `Bayesian Generative Persona` / `'real'` Native Hardware | `Bayesian` for multi-account fleets (`10+` profiles); `'real'` for single native workstation accounts |
+| **Canvas / WebGL Masking** | `Deterministic Noise (PRNG)` / `Native ('real')` / `Off` | `Deterministic Noise` (zero solid-fill pixel drift across restarts) |
+| **AudioContext Noise** | `Deterministic Cached Float Perturbation` / `Native ('real')` | `Deterministic` (prevents CreepJS cumulative audio traps) |
+| **WebRTC ICE Policy** | `Proxy Only` / `Disabled` / `Default` | `Proxy Only` (ads/general) or `Disabled` (wallets/finance) |
+| **Timezone & Locale** | `Auto (Sync to Exit IP)` / Manual IANA Zone + BCP-47 | `Auto` whenever paired with residential or mobile proxies |
+
+## 7. Frequently Asked Questions on Fingerprinting
+
+### Why should I avoid editing `User-Agent` manually without updating Client Hints?
+
+Manual custom User-Agent strings that disagree with `sec-ch-ua` Client Hints headers (`navigator.userAgentData.brands`) and Blink feature APIs are trivial for fraud detectors to flag. MAHI Browser synchronizes UA, `fullVersionList`, platform architecture, and Chromium `138` binary builds automatically inside `synchronizeBrowserSettingsToBinaryVersion()`.
+
+### Does enabling `Deterministic Noise` break CAPTCHA widgets or banking graphics?
+
+No. Sub-pixel edge perturbations alter cryptographic `getImageData` / `toDataURL` readbacks without corrupting legible visuals, Turnstile checkboxes, or interactive web canvases. Inspect full validation scores on our [Methodology Page](/methodology).
+
+
+## 8. Advanced Isolation Tips: Desktop + API Parity
+
+- **Validate Personas Consistently Across Engines:** Run Bayesian generation inside MAHI Desktop when onboarding fresh Meta Ads, Google Ads, or Amazon storefronts so OS version, ANGLE GPU driver vendor strings, installed system font families, screen DPR, and `deviceMemory` align natively without manual tampering.
+- **Avoid Cross-Profile Seed Reuse:** Never clone an existing encrypted hardware seed blindly when creating separate high-risk accounts—always generate a fresh deterministic profile PRNG identity so Canvas and Audio hashes diverge cleanly across entities while remaining 100% consistent across reloads within each account.
+- **Keep Upstream Binary Alignment Intact:** Allow MAHI Auto-Updater (`https://mahibrowser.com/update/`) to apply minor security and version updates seamlessly so bundled `Chromium 138` and `Camoufox C++` Client Hints remain continuously aligned with upstream consumer traffic.

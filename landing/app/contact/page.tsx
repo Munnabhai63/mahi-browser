@@ -1,10 +1,37 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import JsonLd from '../../components/JsonLd';
 import { BRAND, buildWhatsAppLink } from '../../lib/brand';
+import { buildBreadcrumbSchema, buildContactPageSchema } from '../../lib/schema';
 
 export const metadata: Metadata = {
-  title: 'Contact Us — MAHI Browser',
-  description: 'Get in touch with the MAHI Browser team for technical support, billing inquiries, business partnerships, or grievance redressal.',
+  title: 'Contact Support & Enterprise Sales',
+  description:
+    'Get in touch with the MAHI Browser team for technical support, UPI/crypto billing inquiries, enterprise onboarding, or grievance redressal.',
+  alternates: {
+    canonical: '/contact',
+  },
+  openGraph: {
+    title: 'Contact Support & Enterprise Sales | MAHI Browser',
+    description:
+      'Direct support channels via email and 24/7 WhatsApp for technical help, billing, and enterprise deployments.',
+    url: `${BRAND.website}/contact`,
+    images: [
+      {
+        url: BRAND.assets.ogImage,
+        width: 1200,
+        height: 630,
+        alt: 'Contact MAHI Browser Support',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Contact Support & Enterprise Sales | MAHI Browser',
+    description:
+      '24/7 engineering support, UPI/crypto billing help, and enterprise architecture consultations.',
+    images: [BRAND.assets.ogImage],
+  },
 };
 
 export default function ContactPage() {
@@ -12,6 +39,15 @@ export default function ContactPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
+      <JsonLd
+        data={[
+          buildContactPageSchema(),
+          buildBreadcrumbSchema([
+            { name: 'Home', path: '/' },
+            { name: 'Contact', path: '/contact' },
+          ]),
+        ]}
+      />
       <div className="border-b border-slate-800 pb-6">
         <h1 className="text-3xl sm:text-4xl font-extrabold text-white">Contact Us</h1>
         <p className="mt-2 text-xs text-slate-400">

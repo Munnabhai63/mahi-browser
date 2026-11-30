@@ -416,8 +416,8 @@ describe('Phase 4B: HttpOnly Cookie Web Auth Migration', () => {
   it('frontend web portal and WebAuthStore no longer persist JWTs into localStorage or sessionStorage', () => {
     const repoRoot = path.resolve(__dirname, '..', '..');
     const filesToCheck = [
-      'landing/app/login/page.tsx',
-      'landing/app/signup/page.tsx',
+      'landing/components/auth/LoginClient.tsx',
+      'landing/components/auth/SignupClient.tsx',
       'landing/components/PricingView.tsx',
       'landing/components/DownloadButtons.tsx',
       '01_UI/web/state/useWebAuthStore.ts',

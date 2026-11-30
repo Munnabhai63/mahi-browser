@@ -2,8 +2,14 @@ import type { Metadata } from 'next';
 import { BRAND } from '../../lib/brand';
 
 export const metadata: Metadata = {
-  title: 'Acceptable Use Policy (AUP) — MAHI Browser',
+  title: 'Acceptable Use Policy (AUP)',
   description: 'Acceptable Use Policy and strict prohibition of malicious activities using MAHI Browser.',
+  alternates: { canonical: '/aup' },
+  openGraph: {
+    title: 'Acceptable Use Policy (AUP) | MAHI Browser',
+    description: 'Acceptable Use Policy and strict prohibition of malicious activities using MAHI Browser.',
+    images: [BRAND.assets.ogImage],
+  },
 };
 
 export default function AcceptableUsePolicyPage() {

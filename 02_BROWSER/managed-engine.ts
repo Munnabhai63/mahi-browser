@@ -248,10 +248,12 @@ export function getProductionChromiumExecutablePath(
 ): string {
   const layout = resolveEnginePlatformLayout(targetPlatform, targetArch);
 
-  // 1. Check bundled application resources first (Zero-setup installer bundle)
-  const bundledPath = getBundledEngineExecutablePath(CHROMIUM_PRODUCTION_VERSION, targetPlatform, targetArch);
-  if (bundledPath && fs.existsSync(bundledPath)) {
-    return bundledPath;
+  // 1. Check bundled application resources first (Zero-setup installer bundle) unless MAHI_ENGINES_DIR is explicitly overridden
+  if (!process.env.MAHI_ENGINES_DIR) {
+    const bundledPath = getBundledEngineExecutablePath(CHROMIUM_PRODUCTION_VERSION, targetPlatform, targetArch);
+    if (bundledPath && fs.existsSync(bundledPath)) {
+      return bundledPath;
+    }
   }
 
   // 2. Check application-managed user engines directory (AppData/Roaming/mahi-browser/engines or MAHI_ENGINES_DIR)

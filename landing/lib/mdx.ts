@@ -29,8 +29,12 @@ export interface BlogPost {
   description: string;
   date: string;
   author: string;
+  authorRole: string;
+  authorImage: string;
   category: string;
   readTime: string;
+  image: string;
+  isFeatured: boolean;
   content: string;
 }
 
@@ -73,8 +77,12 @@ export function getAllBlogPosts(): BlogPost[] {
       description: data.description || '',
       date: data.date || '2026-11-16',
       author: data.author || 'Munna Bhai',
+      authorRole: data.authorRole || 'Founder & CEO',
+      authorImage: data.authorImage || '/assets/company/mahipal_founder.jpg',
       category: data.category || 'Engineering',
-      readTime: data.readTime || '6 min read',
+      readTime: data.readTime || '8 min read',
+      image: data.image || '/assets/blog/featured_phone.jpg',
+      isFeatured: Boolean(data.isFeatured),
       content,
     };
   });
