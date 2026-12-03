@@ -530,10 +530,17 @@ export const TransferWorkspaceOwnershipSchema = z.strictObject({
   newOwnerUserId: nonEmptyString('newOwnerUserId', 256),
 });
 
-export const InviteWorkspaceMemberSchema = z.strictObject({
-  email: nonEmptyString('email', 320),
-  role: optionalTrimmedString,
-});
+export const InviteWorkspaceMemberSchema = z
+  .strictObject({
+    email: z.string().trim().max(320).optional(),
+    role: optionalTrimmedString,
+    mode: z.enum(['email', 'link']).optional(),
+    maxUses: z.number().int().min(1).max(1000).optional(),
+  })
+  .refine(
+    (data) => data.mode === 'link' || (typeof data.email === 'string' && data.email.trim().length > 0),
+    { message: 'email is required when invite mode is email' }
+  );
 
 export const UpdateWorkspaceMemberRoleSchema = z.strictObject({
   role: nonEmptyString('role', 64),

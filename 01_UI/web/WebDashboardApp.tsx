@@ -31,6 +31,9 @@ const CloudSessionViewer = lazy(() =>
 import type {
   TeamWorkspace,
   TeamWorkspaceMember,
+  TeamWorkspaceInvitation,
+  TeamWorkspaceInviteOptions,
+  TeamWorkspaceInvitePreview,
   TeamRole,
   TeamProfileShare,
 } from '../../10_CONFIG/shared/types/workspace.js';
@@ -60,6 +63,7 @@ export const WebDashboardApp: React.FC = () => {
   const [profiles, setProfiles] = useState<WebProfileItem[]>([]);
   const [workspaces, setWorkspaces] = useState<TeamWorkspace[]>([]);
   const [members, setMembers] = useState<TeamWorkspaceMember[]>([]);
+  const [invitations, setInvitations] = useState<TeamWorkspaceInvitation[]>([]);
   const [sharedProfiles, setSharedProfiles] = useState<TeamProfileShare[]>([]);
   const [proxySessions, setProxySessions] = useState<WebProxySession[]>([]);
   const [proxyUsage, setProxyUsage] = useState<ProxyUsageReport | null>(null);
@@ -68,6 +72,28 @@ export const WebDashboardApp: React.FC = () => {
   const [deliveries, setDeliveries] = useState<Record<string, WebhookDeliveryRecord[]>>({});
   const [devices, setDevices] = useState<WebDeviceSession[]>([]);
   const [auditLogs, setAuditLogs] = useState<WebAuditItem[]>([]);
+
+  // Workspace Invite Deep-Link / Web Landing State
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const fromQuery = (
+        qs.get('inviteToken') ||
+        (window.location.pathname.startsWith('/invite') ? qs.get('token') : '') ||
+        ''
+      ).trim();
+      if (fromQuery) {
+        window.sessionStorage?.setItem('mahi_pending_invite_token', fromQuery);
+        return fromQuery;
+      }
+      return window.sessionStorage?.getItem('mahi_pending_invite_token') || null;
+    } catch {
+      return null;
+    }
+  });
+  const [invitePreview, setInvitePreview] = useState<TeamWorkspaceInvitePreview | null>(null);
+  const [isAcceptingInvite, setIsAcceptingInvite] = useState(false);
 
   // Modals controlled from layout header
   const [isHeaderCreateProfileOpen, setIsHeaderCreateProfileOpen] = useState(false);
@@ -88,6 +114,23 @@ export const WebDashboardApp: React.FC = () => {
   useEffect(() => {
     initialize();
   }, [initialize]);
+
+  // Preview pending invite token if present in URL / sessionStorage
+  useEffect(() => {
+    if (!pendingInviteToken) {
+      setInvitePreview(null);
+      return;
+    }
+    let cancelled = false;
+    api.previewWorkspaceInvitation(pendingInviteToken).then((preview) => {
+      if (!cancelled) {
+        setInvitePreview(preview);
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingInviteToken]);
 
   // Record safe audit activity
   const recordAudit = useCallback((eventType: string, targetResource: string, summary: string, status: 'SUCCESS' | 'FAILURE' | 'DENIED' = 'SUCCESS') => {
@@ -174,11 +217,16 @@ export const WebDashboardApp: React.FC = () => {
         setProxyUsage(usageRes.data);
       }
 
-      // If workspace is active, load its members and shared profiles
+      // If workspace is active, load its members, invitations, and shared profiles
       if (currentWorkspace) {
         const memRes = await api.getWorkspaceMembers(currentWorkspace.id);
         if (memRes.success && memRes.data) {
           setMembers(memRes.data);
+        }
+
+        const invRes = await api.listWorkspaceInvitations(currentWorkspace.id);
+        if (invRes.success && invRes.data) {
+          setInvitations(invRes.data);
         }
 
         const shareRes = await api.listSharedProfiles(currentWorkspace.id);
@@ -187,6 +235,7 @@ export const WebDashboardApp: React.FC = () => {
         }
       } else {
         setMembers([]);
+        setInvitations([]);
         setSharedProfiles([]);
       }
     } catch (err) {
@@ -214,12 +263,30 @@ export const WebDashboardApp: React.FC = () => {
     );
   }
 
-  // If unauthenticated, show Login / Register screen
+  // If unauthenticated, show Login / Register screen (+ pending workspace invite banner if any)
   if (!isAuthenticated) {
     return (
-      <Suspense fallback={<PageLoadingFallback fullScreen label="Loading portal..." />}>
-        <LoginPage />
-      </Suspense>
+      <div className="relative min-h-screen w-screen bg-[#070b14]">
+        {pendingInviteToken && invitePreview?.valid && (
+          <div className="bg-teal-950/90 border-b border-teal-500/30 px-4 py-3 text-xs text-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="font-bold text-teal-300">Workspace Invite:</span>{' '}
+              <strong>{invitePreview.inviterName}</strong> invited you to{' '}
+              <strong>{invitePreview.workspaceName}</strong> as{' '}
+              <span className="font-bold text-teal-300">{invitePreview.role}</span>. Sign in below to join on Web or open in Desktop App.
+            </div>
+            <a
+              href={`mahibrowser://invite?token=${encodeURIComponent(pendingInviteToken)}`}
+              className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shrink-0"
+            >
+              Open in MAHI Desktop
+            </a>
+          </div>
+        )}
+        <Suspense fallback={<PageLoadingFallback fullScreen label="Loading portal..." />}>
+          <LoginPage />
+        </Suspense>
+      </div>
     );
   }
 
@@ -311,14 +378,73 @@ export const WebDashboardApp: React.FC = () => {
     await loadDashboardData();
   };
 
-  const handleInviteMember = async (email: string, role: TeamRole) => {
-    if (!currentWorkspace) return;
-    const res = await api.inviteWorkspaceMember(currentWorkspace.id, email, role);
+  const handleInviteMember = async (
+    email: string,
+    role: TeamRole,
+    options?: TeamWorkspaceInviteOptions
+  ) => {
+    if (!currentWorkspace) return undefined;
+    const res = await api.inviteWorkspaceMember(currentWorkspace.id, email, role, options);
     if (!res.success) {
-      recordAudit('member.invite', email, `Failed to invite member: ${res.error?.message}`, 'FAILURE');
+      recordAudit('member.invite', email || 'open-link', `Failed to invite member: ${res.error?.message}`, 'FAILURE');
       throw new Error(res.error?.message || 'Failed to invite member');
     }
-    recordAudit('member.invited', email, `Invited ${email} with role ${role} to ${currentWorkspace.name}`, 'SUCCESS');
+    recordAudit(
+      'member.invited',
+      res.data?.email || email || 'link',
+      `Created ${options?.mode === 'link' ? 'invite link' : `invitation for ${email}`} with role ${role} to ${currentWorkspace.name}`,
+      'SUCCESS'
+    );
+    await loadDashboardData();
+    return res.data;
+  };
+
+  const handleRevokeInvitation = async (inviteId: string) => {
+    if (!currentWorkspace) return;
+    const res = await api.revokeWorkspaceInvitation(currentWorkspace.id, inviteId);
+    if (!res.success) {
+      throw new Error(res.error?.message || 'Failed to revoke invitation');
+    }
+    recordAudit('invite.revoked', inviteId, `Revoked workspace invitation ${inviteId}`, 'SUCCESS');
+    await loadDashboardData();
+  };
+
+  const handleAcceptInvitation = async (token: string) => {
+    const cleanToken = token.trim();
+    if (!cleanToken) return;
+    setIsAcceptingInvite(true);
+    try {
+      const res = await api.acceptWorkspaceInvitation(cleanToken);
+      if (!res.success || !res.data?.workspaceId) {
+        throw new Error(res.error?.message || 'Failed to accept workspace invitation');
+      }
+      try {
+        window.sessionStorage?.removeItem('mahi_pending_invite_token');
+      } catch {
+        // Ignore sessionStorage cleanup errors
+      }
+      setPendingInviteToken(null);
+      setInvitePreview(null);
+      const wsListRes = await api.listWorkspaces();
+      if (wsListRes.success && wsListRes.data) {
+        setWorkspaces(wsListRes.data);
+        const joinedWs = wsListRes.data.find((w) => w.id === res.data?.workspaceId) || null;
+        if (joinedWs) setCurrentWorkspace(joinedWs);
+      }
+      setActiveTab('workspaces');
+      setBannerNotice({ type: 'success', message: `Joined team workspace with ${res.data.role} role!` });
+    } finally {
+      setIsAcceptingInvite(false);
+    }
+  };
+
+  const handleRevokeProfileShare = async (cloudProfileId: string) => {
+    if (!currentWorkspace) return;
+    const res = await api.revokeProfileShare(currentWorkspace.id, cloudProfileId);
+    if (!res.success) {
+      throw new Error(res.error?.message || 'Failed to revoke shared profile');
+    }
+    recordAudit('profile.share_revoked', cloudProfileId, `Revoked shared profile ${cloudProfileId}`, 'SUCCESS');
     await loadDashboardData();
   };
 
@@ -534,6 +660,56 @@ export const WebDashboardApp: React.FC = () => {
       onOpenCreateProfile={() => setIsHeaderCreateProfileOpen(true)}
       isDesktopOnline={isDesktopOnline}
     >
+      {pendingInviteToken && (
+        <div className="p-4 mb-4 rounded-xl bg-teal-500/10 border border-teal-500/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 text-xs">
+            <div className="font-bold text-teal-300">
+              {invitePreview?.valid
+                ? `Workspace Invite: Join "${invitePreview.workspaceName}" as ${invitePreview.role}`
+                : invitePreview?.reason || 'Pending Team Workspace Invitation'}
+            </div>
+            {invitePreview?.valid && (
+              <div className="text-slate-300">
+                Invited by {invitePreview.inviterName} — accept below or launch directly in your desktop app.
+              </div>
+            )}
+          </div>
+          <div className="flex items-center space-x-2">
+            <a
+              href={`mahibrowser://invite?token=${encodeURIComponent(pendingInviteToken)}`}
+              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold"
+            >
+              Open in Desktop App
+            </a>
+            {invitePreview?.valid !== false && (
+              <button
+                type="button"
+                disabled={isAcceptingInvite}
+                onClick={() => handleAcceptInvitation(pendingInviteToken)}
+                className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-60"
+              >
+                {isAcceptingInvite ? 'Joining...' : 'Accept & Join Workspace'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.sessionStorage?.removeItem('mahi_pending_invite_token');
+                } catch {
+                  // Ignore
+                }
+                setPendingInviteToken(null);
+              }}
+              className="text-slate-400 hover:text-white px-2 text-sm font-bold"
+              title="Dismiss"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+
       {bannerNotice && (
         <div className={`p-3.5 mb-4 rounded-xl flex items-center justify-between text-xs font-semibold ${
           bannerNotice.type === 'error'
@@ -591,15 +767,20 @@ export const WebDashboardApp: React.FC = () => {
             workspaces={workspaces}
             currentWorkspace={currentWorkspace}
             members={members}
+            invitations={invitations}
             sharedProfiles={sharedProfiles}
             currentUserRole={currentUserRole}
             isLoading={isLoadingData}
             onSelectWorkspace={setCurrentWorkspace}
             onCreateWorkspace={handleCreateWorkspace}
             onInviteMember={handleInviteMember}
+            onRevokeInvitation={handleRevokeInvitation}
+            onAcceptInvitation={handleAcceptInvitation}
+            onPreviewInvitation={api.previewWorkspaceInvitation.bind(api)}
             onUpdateRole={handleUpdateMemberRole}
             onRemoveMember={handleRemoveMember}
             onShareProfile={handleShareProfile}
+            onRevokeProfileShare={handleRevokeProfileShare}
           />
         )}
 

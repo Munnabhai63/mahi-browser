@@ -15,10 +15,16 @@ export type WebRTCMode =
   | 'default'
   | 'disabled'
   | 'public_interface_only'
+  | 'based_on_ip'
   | 'proxy_only'
   | 'disable_non_proxied_udp'
   | 'allow_all'
   | 'noise';
+
+export interface ProfileBookmark {
+  title: string;
+  url: string;
+}
 
 export interface BrowserConfig {
   engine: BrowserEngine;
@@ -26,11 +32,28 @@ export interface BrowserConfig {
   customExecutablePath?: string;
   userAgent: string;
   startupUrl: string;
+  startupUrls?: string[];
   homepage: string;
   additionalArgs: string[];
   enableExtensions: boolean;
+  enableSystemExtensions?: boolean;
   hardwareAcceleration: boolean;
   restoreSessionOnStartup?: boolean;
+  imagesEnabled?: boolean;
+  mediaAutoplayEnabled?: boolean;
+  googleServicesEnabled?: boolean;
+  disableEncryption?: boolean;
+  bookmarks?: ProfileBookmark[];
+}
+
+export interface StoragePreferencesConfig {
+  bookmarks?: boolean;
+  history?: boolean;
+  passwords?: boolean;
+  localStorage?: boolean;
+  extensions?: boolean;
+  session?: boolean;
+  indexedDb?: boolean;
 }
 
 export interface DisplayConfig {
@@ -60,6 +83,13 @@ export interface PermissionsConfig {
   geolocation: 'prompt' | 'allow' | 'block';
   notifications: 'prompt' | 'allow' | 'block';
   midi: 'prompt' | 'allow' | 'block';
+  geolocationData?: {
+    fillBasedOnIp?: boolean;
+    customize?: boolean;
+    latitude?: number;
+    longitude?: number;
+    accuracy?: number;
+  };
 }
 
 export interface FingerprintConfig {
@@ -80,6 +110,12 @@ export interface FingerprintConfig {
   platform?: string;
   architecture?: string;
   os?: 'windows' | 'macos' | 'linux' | 'android' | string;
+  mediaDevices?: {
+    enableMasking?: boolean;
+    audioInputs?: number;
+    audioOutputs?: number;
+    videoInputs?: number;
+  };
   clientHints?: {
     brands?: Array<{ brand: string; version: string }>;
     mobile?: boolean;
@@ -100,6 +136,7 @@ export interface ProfileSettings {
   locale: LocaleConfig;
   network: NetworkConfig;
   permissions: PermissionsConfig;
+  storage?: StoragePreferencesConfig;
   fakeVideoCapture?: {
     enable?: boolean;
     filePath?: string;

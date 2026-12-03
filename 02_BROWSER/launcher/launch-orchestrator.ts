@@ -4,6 +4,7 @@ import path from 'node:path';
 import { BrowserWindow } from '../../08_SECURITY/electron-bridge.js';
 import type { Profile } from '../../10_CONFIG/shared/types/profile.js';
 import { deriveLocaleFromGeo } from '../../10_CONFIG/shared/constants/defaults.js';
+import { normalizeCustomStartupUrls } from '../../10_CONFIG/shared/utils/launch-arguments.js';
 import { logActivity } from '../../07_BACKEND/services/audit-service.js';
 import {
   isManagedEngineInstalled,
@@ -25,10 +26,10 @@ import { buildVideoCaptureFlags } from '../services/video-capture-service.js';
 import {
   log,
   debugLog,
-  pushUniqueFlag,
   isRealHardwareFingerprintMode,
   resolveEffectiveWebrtcPolicy,
   applyStrictWebrtcArgs,
+  extractChromeMajorVersion,
   synchronizeBrowserSettingsToBinaryVersion,
   type TimezoneMismatchWarning,
   type LaunchedProcessInfo,
@@ -37,6 +38,8 @@ import {
   cleanupStaleLocks,
   hasExistingSession,
   prepareSessionPersistence,
+  writeChromeProxyPreferences,
+  buildProxyHostResolverRule,
   buildSanitizedLaunchArgs,
 } from './chromium-args-builder.js';
 import {
@@ -44,7 +47,11 @@ import {
   readAllowCdpDebugPortSettingSafe,
   attachCdpEmulationController,
 } from './cdp-attach-helper.js';
-import { ensureProfileStealthExtension, resolveCdpUserAgentOverride } from './extension-loader.js';
+import {
+  ensureProfileStealthExtension,
+  resolveCdpUserAgentOverride,
+  resolveStealthScriptPayload,
+} from './extension-loader.js';
 import { launchCamoufoxProfile } from './camoufox-launcher.js';
 
 /**
@@ -52,7 +59,7 @@ import { launchCamoufoxProfile } from './camoufox-launcher.js';
  */
 export async function launchBrowser(
   profile: Profile,
-  launchOptions?: { mode?: 'normal' | 'automation'; allowCdpDebugPort?: boolean }
+  launchOptions?: { mode?: 'normal' | 'automation'; allowCdpDebugPort?: boolean; enableSyncExtension?: boolean }
 ): Promise<LaunchedProcessInfo> {
   debugLog(`=======================================================`);
   debugLog(`[Launcher] Starting launch sequence for profile: "${profile.name}" (ID: ${profile.id})`);
@@ -70,7 +77,7 @@ export async function launchBrowser(
     // -------------------------------------------------------------
     const multiCore = resolveMultiCoreExecutablePath(
       profile.settings?.browser?.userAgent,
-      profile.customExecutablePath,
+      profile.customExecutablePath || profile.settings?.browser?.customExecutablePath,
       profile.settings?.browser?.engine
     );
     let executablePath: string = multiCore.executablePath;
@@ -131,7 +138,20 @@ export async function launchBrowser(
       cleanupStaleLocks(storageDir);
     }
 
-    prepareSessionPersistence(storageDir, profile.name, profile.settings?.browser?.startupUrl);
+    prepareSessionPersistence(
+      storageDir,
+      profile.name,
+      profile.settings?.browser?.startupUrl,
+      profile.settings?.browser?.bookmarks,
+      {
+        restoreSessionOnStartup: profile.settings?.browser?.restoreSessionOnStartup,
+        startupUrls: profile.settings?.browser?.startupUrls,
+        imagesEnabled: profile.settings?.browser?.imagesEnabled,
+        googleServicesEnabled: profile.settings?.browser?.googleServicesEnabled,
+        storage: profile.settings?.storage,
+        dnsServer: profile.settings?.network?.dnsServer,
+      }
+    );
     const isExistingSession = hasExistingSession(storageDir);
     debugLog(`[Launcher Step 3/7] Session Persistence: Existing session detected = ${isExistingSession}`);
 
@@ -272,7 +292,9 @@ export async function launchBrowser(
 
     const settings = effectiveSettings;
     // 100% Native C++ Stealth: Inject verified Orbita schema into Default/Preferences (Zero extension footprint)
-    injectNativeStealthPreferences(storageDir, profile, settings);
+    injectNativeStealthPreferences(storageDir, profile, settings, cachedHealthResult?.ip, {
+      dnsServer: settings?.network?.dnsServer,
+    });
 
     const exposeCdpPort =
       launchOptions?.mode === 'automation' ||
@@ -290,31 +312,59 @@ export async function launchBrowser(
         ? settings.locale.languagesList[0]
         : settings?.locale?.language) || '';
     const cdpUaOverride = resolveCdpUserAgentOverride(profile.id, profile.name, settings, resolvedBinaryVersion);
-    const useRemotePipe = !exposeCdpPort && Boolean(targetTz || targetLocale || cdpUaOverride);
 
-    // Ensure the stealth extension (Client Hints, Canvas/WebGL Guard, Shortcuts) is loaded
-    // When native C++ stealth engine is active via mahi-engine.json, omit stealth-core.js (zero double noise)
+    // Extensionless Clean Chrome Mode by default:
+    // Load mahi_title_extension ONLY when explicitly requested (enableSystemExtensions === true,
+    // showProfileBadge === true), or required by legacy SSE Synchronizer / warmer queue.
+    // Otherwise inject stealth cleanly over CDP Page.addScriptToEvaluateOnNewDocument with zero toolbar popup.
     const isNativeStealth = hasNativeStealthEngine(executablePath);
-    const titleExtDir = ensureProfileStealthExtension(storageDir, profile.id, profile.name, settings, {
-      nativeStealthActive: isNativeStealth,
-      binaryVersion: resolvedBinaryVersion,
-      ...(debugPort > 0 ? { debugPort } : {}),
-    });
+    const hasWarmerQueue = fs.existsSync(path.join(storageDir, 'mahi_warmer_queue.json'));
+    const showBadge = Boolean((settings?.browser as { showProfileBadge?: boolean } | undefined)?.showProfileBadge);
+    const wantsLegacySystemExt =
+      settings?.browser?.enableSystemExtensions !== false &&
+      (settings?.browser?.enableSystemExtensions === true ||
+        showBadge ||
+        Boolean(launchOptions?.enableSyncExtension) ||
+        hasWarmerQueue);
+    const titleExtDir = wantsLegacySystemExt
+      ? ensureProfileStealthExtension(storageDir, profile.id, profile.name, settings, {
+          nativeStealthActive: isNativeStealth,
+          binaryVersion: resolvedBinaryVersion,
+          omitAction: !showBadge,
+          ...(debugPort > 0 ? { debugPort } : {}),
+        })
+      : null;
 
-    // Gather user-enabled extensions
+    const cdpStealthScript =
+      !titleExtDir && !isNativeStealth
+        ? resolveStealthScriptPayload(
+            profile.id,
+            profile.name,
+            settings,
+            debugPort > 0 ? debugPort : undefined,
+            resolvedBinaryVersion
+          )
+        : '';
+    const useRemotePipe = !exposeCdpPort && settings?.browser?.engine !== 'camoufox';
+
+    // Gather user-enabled extensions (unless browser.enableExtensions === false)
     let profileExtensionPaths: string[] = [];
-    try {
-      const exts = getExtensions(profile.id);
-      profileExtensionPaths = exts
-        .filter((e) => e.enabled && e.sourcePath && fs.existsSync(e.sourcePath))
-        .map((e) => e.sourcePath);
-      debugLog(
-        `[Launcher Step 4/7] Found ${profileExtensionPaths.length} enabled extensions for profile "${profile.name}".`
-      );
-    } catch (extErr: unknown) {
-      debugLog(
-        `[Launcher Step 4/7 WARNING] Failed to load profile extensions: ${extErr instanceof Error ? extErr.message : String(extErr)}`
-      );
+    if (settings?.browser?.enableExtensions !== false) {
+      try {
+        const exts = getExtensions(profile.id);
+        profileExtensionPaths = exts
+          .filter((e) => e.enabled && e.sourcePath && fs.existsSync(e.sourcePath))
+          .map((e) => e.sourcePath);
+        debugLog(
+          `[Launcher Step 4/7] Found ${profileExtensionPaths.length} enabled extensions for profile "${profile.name}".`
+        );
+      } catch (extErr: unknown) {
+        debugLog(
+          `[Launcher Step 4/7 WARNING] Failed to load profile extensions: ${extErr instanceof Error ? extErr.message : String(extErr)}`
+        );
+      }
+    } else {
+      debugLog(`[Launcher Step 4/7] User extensions disabled by profile setting (enableExtensions=false).`);
     }
 
     const allExtensionPaths = [titleExtDir, ...profileExtensionPaths];
@@ -372,12 +422,18 @@ export async function launchBrowser(
     // Step 5: Network & Proxy Configuration (Step 15 Direct Network Contract)
     // -------------------------------------------------------------
     debugLog(`[Launcher Step 5/7] Configuring network and proxy settings...`);
+    const chromeMajor = Number.parseInt(extractChromeMajorVersion(resolvedBinaryVersion), 10) || 138;
     if (!settings?.network?.directConnection && settings?.network?.proxyId) {
       const proxy = cachedProxy || getProxyById(settings.network.proxyId);
       if (proxy) {
         const credentials = cachedCredentials ?? getDecryptedProxyCredentials(proxy.id);
+        const needsLocalRelay =
+          Boolean(credentials?.username && credentials?.password) ||
+          proxy.protocol === 'socks5' ||
+          proxy.protocol === 'https';
 
-        if (credentials?.username && credentials?.password) {
+        let effectiveProxyServer: string;
+        if (needsLocalRelay) {
           if (cachedHealthResult?.success) {
             debugLog(
               `[Launcher Step 5/7] Proxy healthy (cached check). Actual IP: ${cachedHealthResult.ip || 'unknown'} | Country: ${cachedHealthResult.countryCode || 'unknown'} | Latency: ${cachedHealthResult.latencyMs}ms`
@@ -392,49 +448,57 @@ export async function launchBrowser(
             upstreamHost: proxy.host,
             upstreamPort: proxy.port,
             upstreamProtocol: proxy.protocol,
-            username: credentials.username,
-            password: credentials.password,
+            username: credentials?.username,
+            password: credentials?.password,
             profileId: profile.id,
           });
-
-          args.push(`--proxy-server=http://127.0.0.1:${proxyTunnel.port}`);
-          args.push('--proxy-bypass-list=<-loopback>');
-          args.push(`--host-resolver-rules=MAP * 0.0.0.0 , EXCLUDE ${proxy.host}`);
-          if (resolveEffectiveWebrtcPolicy(settings) !== 'allow_all') {
-            applyStrictWebrtcArgs(args, 'disable_non_proxied_udp');
-          }
+          effectiveProxyServer = `http://127.0.0.1:${proxyTunnel.port}`;
           debugLog(
-            `[Launcher Step 5/7] Authenticating Tunnel ready: 127.0.0.1:${proxyTunnel.port} -> ${proxy.host}:${proxy.port}`
+            `[Launcher Step 5/7] Local Proxy Relay ready: 127.0.0.1:${proxyTunnel.port} -> ${proxy.protocol}://${proxy.host}:${proxy.port}`
           );
         } else {
-          args.push(`--proxy-server=${proxy.protocol}://${proxy.host}:${proxy.port}`);
-          args.push('--proxy-bypass-list=<-loopback>');
-          args.push(`--host-resolver-rules=MAP * 0.0.0.0 , EXCLUDE ${proxy.host}`);
-          if (resolveEffectiveWebrtcPolicy(settings) !== 'allow_all') {
-            applyStrictWebrtcArgs(args, 'disable_non_proxied_udp');
-          }
-          debugLog(`[Launcher Step 5/7] Direct Proxy Server: ${proxy.protocol}://${proxy.host}:${proxy.port}`);
+          effectiveProxyServer = `${proxy.protocol}://${proxy.host}:${proxy.port}`;
+          debugLog(`[Launcher Step 5/7] Direct Proxy Server: ${effectiveProxyServer}`);
+        }
+
+        if (chromeMajor >= 135) {
+          writeChromeProxyPreferences(storageDir, {
+            mode: 'fixed_servers',
+            server: effectiveProxyServer,
+            bypassList: '<-loopback>',
+          });
+        }
+        args.push(`--proxy-server=${effectiveProxyServer}`);
+        args.push('--proxy-bypass-list=<-loopback>');
+
+        // DNS leak prevention via --host-resolver-rules (skip for SOCKS4 per Chromium protocol rules)
+        const resolverRule = buildProxyHostResolverRule(proxy.protocol, proxy.host);
+        if (resolverRule) {
+          args.push(`--host-resolver-rules=${resolverRule}`);
+        }
+
+        if (resolveEffectiveWebrtcPolicy(settings) !== 'allow_all') {
+          applyStrictWebrtcArgs(args, resolveEffectiveWebrtcPolicy(settings) === 'default_public_interface_only' ? 'default_public_interface_only' : 'disable_non_proxied_udp');
         }
       } else {
         debugLog(
           `[Launcher Step 5/7] Proxy ID ${settings.network.proxyId} not found in database, enforcing direct connection.`
         );
+        if (chromeMajor >= 135) {
+          writeChromeProxyPreferences(storageDir, { mode: 'direct' });
+        }
         args.push('--no-proxy-server');
       }
     } else {
       // Step 15 Direct Network Contract: Profile with NO proxy must strictly enforce direct connection without WPAD
+      if (chromeMajor >= 135) {
+        writeChromeProxyPreferences(storageDir, { mode: 'direct' });
+      }
       args.push('--no-proxy-server');
       debugLog(`[Launcher Step 5/7] Direct connection contract enforced (--no-proxy-server).`);
     }
 
-    // Custom Additional Arguments
-    if (settings?.browser?.additionalArgs && Array.isArray(settings.browser.additionalArgs)) {
-      for (const a of settings.browser.additionalArgs) {
-        if (a.trim()) pushUniqueFlag(args, a.trim());
-      }
-    }
-
-    // Startup URL or Warmer Queue URLs
+    // Startup URL(s) or Warmer Queue URLs
     const qFile = path.join(storageDir, 'mahi_warmer_queue.json');
     if (fs.existsSync(qFile)) {
       try {
@@ -452,9 +516,18 @@ export async function launchBrowser(
         });
       }
     } else {
-      const startupUrl = settings?.browser?.startupUrl?.trim() || 'about:blank';
-      args.push(startupUrl);
-      debugLog(`[Launcher Step 5/7] Opening startup URL: ${startupUrl}`);
+      const configuredStartupUrls = normalizeCustomStartupUrls(
+        settings?.browser?.startupUrl,
+        settings?.browser?.startupUrls
+      );
+      if (configuredStartupUrls.length > 0) {
+        for (const sUrl of configuredStartupUrls) {
+          args.push(sUrl);
+        }
+        debugLog(`[Launcher Step 5/7] Opening ${configuredStartupUrls.length} configured startup URL(s)`);
+      } else {
+        debugLog('[Launcher Step 5/7] Opening native New Tab Page / restored session (zero about:blank args)');
+      }
     }
 
     // -------------------------------------------------------------
@@ -497,11 +570,13 @@ export async function launchBrowser(
 
     if ((exposeCdpPort && debugPort > 0) || useRemotePipe) {
       const ok = await attachCdpEmulationController({
+        profileId: profile.id,
         child,
         ...(exposeCdpPort && debugPort > 0 ? { debugPort } : {}),
         tz: targetTz,
         locale: targetLocale || 'en-US',
         ...(cdpUaOverride ? { userAgentOverride: cdpUaOverride } : {}),
+        ...(cdpStealthScript ? { stealthScript: cdpStealthScript } : {}),
       }).catch(() => false);
       if (!ok) {
         debugLog('[Launcher] Persistent CDP emulation attach skipped — native prefs/JS fallback remains active');

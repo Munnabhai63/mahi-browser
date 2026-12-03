@@ -64,6 +64,7 @@ export interface CloudSyncRestoreOptions {
   version?: number;
   targetLocalProfileId?: string;
   mode?: CloudSyncMode;
+  workspaceId?: string;
 }
 
 export type CloudSyncConflictResolution =

@@ -2,11 +2,35 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Socket } from 'node:net';
-import { getProfileDebugPort } from '../02_BROWSER/launcher.js';
+import {
+  getActiveCdpBridge,
+  getProfileDebugPort,
+  type ActiveCdpBridge,
+  type CdpTargetSummary,
+} from '../02_BROWSER/launcher.js';
+import { processManager } from '../02_BROWSER/process-manager.js';
 import { logActivity } from '../07_BACKEND/services/audit-service.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 
 const log = createLogger('cdp-synchronizer');
+
+export interface SynchronizerMirrorConfig {
+  syncClicks: boolean;
+  syncTyping: boolean;
+  syncScroll: boolean;
+  syncNavigation: boolean;
+  humanDelayMinMs: number;
+  humanDelayMaxMs: number;
+}
+
+const DEFAULT_SYNC_CONFIG: SynchronizerMirrorConfig = {
+  syncClicks: true,
+  syncTyping: true,
+  syncScroll: true,
+  syncNavigation: true,
+  humanDelayMinMs: 0,
+  humanDelayMaxMs: 0,
+};
 
 export interface CdpTabInfo {
   id: string;
@@ -293,6 +317,10 @@ export class CdpSynchronizer extends EventEmitter {
   private lastMasterUrl: string | null = null;
   private slaveWsCache: Map<string, CdpWsClient> = new Map();
   private masterWs: CdpWsClient | null = null;
+  private masterEventUnsub: (() => void) | null = null;
+  private masterAttachedSessionIds: Set<string> = new Set();
+  private config: SynchronizerMirrorConfig = { ...DEFAULT_SYNC_CONFIG };
+  private slaveActionQueues: Map<string, Promise<void>> = new Map();
   private msgId = 1;
 
   public isRunning(): boolean {
@@ -327,8 +355,17 @@ export class CdpSynchronizer extends EventEmitter {
     return this.slaveProfileIds
       .filter((id) => id !== this.masterProfileId)
       .map((id) => {
+        const bridge = getActiveCdpBridge(id);
         const found = this.slaveStatuses.get(id);
-        if (found) return found;
+        if (found) {
+          if (found.status === 'DISCONNECTED' && bridge?.isAlive()) {
+            return { ...found, status: 'CONNECTED', lastError: undefined };
+          }
+          return found;
+        }
+        if (bridge?.isAlive()) {
+          return { slaveId: id, status: 'CONNECTED' };
+        }
         const cached = this.slaveWsCache.get(id);
         return {
           slaveId: id,
@@ -338,6 +375,18 @@ export class CdpSynchronizer extends EventEmitter {
   }
 
   public async reconnectSlave(slaveId: string): Promise<boolean> {
+    const bridge = getActiveCdpBridge(slaveId);
+    if (bridge?.isAlive()) {
+      const targets = await bridge.listPageTargets(true);
+      const ok = targets.length > 0;
+      this.slaveStatuses.set(slaveId, {
+        slaveId,
+        status: ok ? 'CONNECTED' : 'ERROR',
+        lastError: ok ? undefined : 'No active browser page target available',
+      });
+      return ok;
+    }
+
     const existing = this.slaveWsCache.get(slaveId);
     if (existing) {
       try {
@@ -388,11 +437,19 @@ export class CdpSynchronizer extends EventEmitter {
     return this.msgId++;
   }
 
+  public updateConfig(config: Partial<SynchronizerMirrorConfig>): void {
+    this.config = { ...this.config, ...config };
+  }
+
   /**
    * Starts the CDP synchronizer: connects to master browser, injects action
    * capture script, and prepares connections to slave browsers.
    */
-  public async start(masterProfileId: string, slaveProfileIds: string[]): Promise<boolean> {
+  public async start(
+    masterProfileId: string,
+    slaveProfileIds: string[],
+    config?: Partial<SynchronizerMirrorConfig>
+  ): Promise<boolean> {
     // Clean up any previous session
     this.stop();
 
@@ -400,7 +457,9 @@ export class CdpSynchronizer extends EventEmitter {
     this.isPausedState = false;
     this.masterProfileId = masterProfileId;
     this.slaveProfileIds = slaveProfileIds;
+    this.config = { ...DEFAULT_SYNC_CONFIG, ...(config || {}) };
     this.slaveStatuses.clear();
+    this.slaveActionQueues.clear();
     this.lastMasterUrl = null;
     this.msgId = 1;
 
@@ -420,9 +479,10 @@ export class CdpSynchronizer extends EventEmitter {
     // Initialize slave statuses
     for (const slaveId of slaveProfileIds) {
       if (slaveId !== masterProfileId) {
+        const bridge = getActiveCdpBridge(slaveId);
         this.slaveStatuses.set(slaveId, {
           slaveId,
-          status: 'DISCONNECTED',
+          status: bridge?.isAlive() ? 'CONNECTED' : 'DISCONNECTED',
         });
       }
     }
@@ -430,9 +490,9 @@ export class CdpSynchronizer extends EventEmitter {
     // Connect to master browser and inject capture script
     await this.connectToMaster();
 
-    // Pre-connect to slave browsers
+    // Pre-connect to slave browsers when using WebSocket fallback
     for (const slaveId of slaveProfileIds) {
-      if (slaveId !== masterProfileId) {
+      if (slaveId !== masterProfileId && !getActiveCdpBridge(slaveId)?.isAlive()) {
         this.getSlaveWs(slaveId).catch((err) => {
           log.debug('Slave CDP pre-connect skipped', {
             slaveId,
@@ -454,7 +514,18 @@ export class CdpSynchronizer extends EventEmitter {
     this.masterProfileId = null;
     this.slaveProfileIds = [];
     this.slaveStatuses.clear();
+    this.slaveActionQueues.clear();
     this.lastMasterUrl = null;
+    this.masterAttachedSessionIds.clear();
+
+    if (this.masterEventUnsub) {
+      try {
+        this.masterEventUnsub();
+      } catch {
+        // ignore unsubscribe cleanup failure
+      }
+      this.masterEventUnsub = null;
+    }
 
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
@@ -489,15 +560,106 @@ export class CdpSynchronizer extends EventEmitter {
 
   // ─── Master Browser Connection & Action Capture ───────────────────────────
 
+  private async attachMasterBridgeSession(
+    bridge: ActiveCdpBridge,
+    sessionId: string,
+    captureScript: string
+  ): Promise<void> {
+    if (!sessionId || this.masterAttachedSessionIds.has(sessionId)) return;
+    this.masterAttachedSessionIds.add(sessionId);
+
+    try {
+      await bridge.sendToPage(sessionId, 'Runtime.enable', {});
+      await bridge.sendToPage(sessionId, 'Page.enable', {});
+      await bridge.sendToPage(sessionId, 'Runtime.addBinding', { name: '__mahiSync' });
+      await bridge.sendToPage(sessionId, 'Page.addScriptToEvaluateOnNewDocument', {
+        source: captureScript,
+      });
+      await bridge.sendToPage(sessionId, 'Runtime.evaluate', {
+        expression: captureScript,
+      });
+    } catch (err) {
+      this.masterAttachedSessionIds.delete(sessionId);
+      log.debug('Failed attaching capture script to master page target', {
+        sessionId,
+        err: getCdpSyncErrMsg(err),
+      });
+    }
+  }
+
   /**
-   * Connects to the master browser via CDP WebSocket, enables required
-   * domains, adds a JavaScript binding for action capture, and injects
-   * the capture script into the page.
+   * Connects to the master browser via active CDP pipe/WebSocket bridge (preferred)
+   * or legacy `/json/list` WebSocket discovery, enables required domains, adds a
+   * JavaScript binding for action capture, and injects the capture script.
    */
   private async connectToMaster(): Promise<void> {
     if (!this.masterProfileId) return;
 
     try {
+      const captureScript = this.getMasterCaptureScript();
+      const bridge = getActiveCdpBridge(this.masterProfileId);
+
+      if (bridge?.isAlive()) {
+        this.masterEventUnsub = bridge.onEvent((method, params, sessionId) => {
+          if (!this.active) return;
+
+          if (
+            method === 'Runtime.bindingCalled' &&
+            params?.name === '__mahiSync' &&
+            typeof params.payload === 'string'
+          ) {
+            try {
+              const action = JSON.parse(params.payload) as CdpMasterAction;
+              this.handleMasterAction(action);
+            } catch (err) {
+              log.debug('Ignored malformed master CDP bridge event payload', {
+                err: getCdpSyncErrMsg(err),
+              });
+            }
+            return;
+          }
+
+          if (method === 'Target.attachedToTarget') {
+            const info = (params?.targetInfo && typeof params.targetInfo === 'object'
+              ? params.targetInfo
+              : {}) as { type?: string };
+            const attachedSid = typeof params?.sessionId === 'string' ? params.sessionId : '';
+            if (info.type === 'page' && attachedSid) {
+              void this.attachMasterBridgeSession(bridge, attachedSid, captureScript);
+            }
+            return;
+          }
+
+          if (method === 'Target.detachedFromTarget') {
+            const detachedSid = typeof params?.sessionId === 'string' ? params.sessionId : '';
+            if (detachedSid) {
+              this.masterAttachedSessionIds.delete(detachedSid);
+            }
+            return;
+          }
+
+          if (method === 'Page.frameNavigated' && sessionId) {
+            const frame = (params?.frame && typeof params.frame === 'object'
+              ? params.frame
+              : {}) as { parentId?: unknown };
+            if (!frame.parentId && this.masterAttachedSessionIds.has(sessionId)) {
+              void bridge
+                .sendToPage(sessionId, 'Runtime.evaluate', { expression: captureScript })
+                .catch(() => {
+                  // non-fatal reinject check
+                });
+            }
+          }
+        });
+
+        const targets = await bridge.listPageTargets(true);
+        const pageTargets = targets.filter((t) => !t.url.startsWith('devtools://'));
+        await Promise.allSettled(
+          pageTargets.map((t) => this.attachMasterBridgeSession(bridge, t.sessionId, captureScript))
+        );
+        return;
+      }
+
       const tabs = await this.getTabsForProfile(this.masterProfileId);
       const masterWsUrl = tabs?.[0]?.webSocketDebuggerUrl;
       if (!masterWsUrl) return;
@@ -518,7 +680,6 @@ export class CdpSynchronizer extends EventEmitter {
       }));
 
       // Inject capture script for all future navigations
-      const captureScript = this.getMasterCaptureScript();
       ws.send(JSON.stringify({
         id: this.nextId(),
         method: 'Page.addScriptToEvaluateOnNewDocument',
@@ -594,9 +755,22 @@ export class CdpSynchronizer extends EventEmitter {
     });
   },true);
 
+  /* ── Paste ── */
+  document.addEventListener('paste',function(e){
+    try{
+      var txt=e.clipboardData?e.clipboardData.getData('text/plain'):'';
+      if(txt){
+        window.__mahiSyncPasteAt=Date.now();
+        send({type:'TYPE',payload:{value:txt},timestamp:Date.now()});
+      }
+    }catch(err){void 0;}
+  },true);
+
   /* ── Text Input ── */
   document.addEventListener('input',function(e){
-    if(e.inputType==='insertText'&&e.data){
+    if((e.inputType==='insertText'||e.inputType==='insertCompositionText')&&e.data){
+      send({type:'TYPE',payload:{value:e.data},timestamp:Date.now()});
+    }else if(e.inputType==='insertFromPaste'&&e.data&&(!window.__mahiSyncPasteAt||Date.now()-window.__mahiSyncPasteAt>50)){
       send({type:'TYPE',payload:{value:e.data},timestamp:Date.now()});
     }else if(e.inputType==='deleteContentBackward'){
       send({type:'KEY',payload:{key:'Backspace'},timestamp:Date.now()});
@@ -605,8 +779,8 @@ export class CdpSynchronizer extends EventEmitter {
 
   /* ── Special Keys ── */
   document.addEventListener('keydown',function(e){
-    if(e.key==='Enter'){
-      send({type:'KEY',payload:{key:'Enter'},timestamp:Date.now()});
+    if(e.key==='Enter'||e.key==='Tab'){
+      send({type:'KEY',payload:{key:e.key},timestamp:Date.now()});
     }
   },true);
 
@@ -689,11 +863,44 @@ export class CdpSynchronizer extends EventEmitter {
 
   // ─── CDP Tab Discovery ────────────────────────────────────────────────────
 
+  private pickPrimaryPageTarget(targets: CdpTargetSummary[]): CdpTargetSummary | undefined {
+    const valid = targets.filter((t) => t.type === 'page' && !t.url.startsWith('devtools://'));
+    if (valid.length === 0) return undefined;
+    return (
+      valid.find(
+        (t) =>
+          t.url &&
+          t.url !== 'about:blank' &&
+          !t.url.startsWith('chrome://newtab') &&
+          !t.url.startsWith('chrome-error://')
+      ) || valid[valid.length - 1]
+    );
+  }
+
   /**
-   * Fetches active tabs list from Chrome CDP endpoint via HTTP.
+   * Fetches active tabs list from active CDP pipe/WebSocket bridge (preferred)
+   * or Chrome HTTP `/json/list` endpoint.
    */
   public async getTabsForProfile(profileId: string): Promise<CdpTabInfo[]> {
-    const port = getProfileDebugPort(profileId);
+    const bridge = getActiveCdpBridge(profileId);
+    if (bridge?.isAlive()) {
+      const targets = await bridge.listPageTargets(true);
+      const valid = targets.filter((t) => !t.url.startsWith('devtools://'));
+      if (valid.length > 0 || !processManager.getDebugPort(profileId)) {
+        return valid.map((t) => ({
+          id: t.targetId,
+          title: t.title || '',
+          type: t.type,
+          url: t.url,
+        }));
+      }
+    }
+
+    const port = processManager.getDebugPort(profileId) || getProfileDebugPort(profileId);
+    if (!port || port <= 0) {
+      return [];
+    }
+
     return new Promise((resolve) => {
       const req = http.get(`http://127.0.0.1:${port}/json/list`, (res) => {
         let body = '';
@@ -735,17 +942,26 @@ export class CdpSynchronizer extends EventEmitter {
     if (this.pollTimer) clearInterval(this.pollTimer);
 
     this.pollTimer = setInterval(async () => {
-      if (!this.active || !this.masterProfileId) return;
+      if (!this.active || !this.masterProfileId || !this.config.syncNavigation) return;
 
       try {
         const masterTabs = await this.getTabsForProfile(this.masterProfileId);
         if (!masterTabs || masterTabs.length === 0) return;
 
-        const masterUrl = masterTabs[0].url;
+        const candidateTab =
+          masterTabs.find(
+            (t) =>
+              t.url &&
+              !t.url.startsWith('chrome://newtab') &&
+              t.url !== 'about:blank' &&
+              !t.url.startsWith('devtools://')
+          ) || masterTabs[0];
+        const masterUrl = candidateTab?.url;
         if (
           !masterUrl ||
           masterUrl.startsWith('chrome://newtab') ||
-          masterUrl === 'about:blank'
+          masterUrl === 'about:blank' ||
+          masterUrl.startsWith('devtools://')
         ) {
           return;
         }
@@ -760,91 +976,238 @@ export class CdpSynchronizer extends EventEmitter {
         });
       }
     }, 450);
+    this.pollTimer.unref?.();
   }
 
   // ─── Action Dispatch to Slaves ────────────────────────────────────────────
 
-  /**
-   * Navigates all slave profiles to the target URL using CDP Page.navigate.
-   */
-  public async replicateUrlToSlaves(targetUrl: string): Promise<void> {
-    if (!this.active || this.isPausedState) return;
-    if (!targetUrl || targetUrl.startsWith('chrome://')) return;
+  private enqueueSlaveTask(slaveId: string, task: () => Promise<boolean>): Promise<boolean> {
+    const prev = this.slaveActionQueues.get(slaveId) ?? Promise.resolve();
+    const resultPromise = prev
+      .catch(() => {
+        // keep queue alive if an earlier slave send rejected
+      })
+      .then(task);
+    this.slaveActionQueues.set(
+      slaveId,
+      resultPromise.then(
+        () => undefined,
+        () => undefined
+      )
+    );
+    return resultPromise;
+  }
 
-    let didMirror = false;
-    for (const slaveId of this.slaveProfileIds) {
-      if (slaveId === this.masterProfileId) continue;
-      try {
-        const ws = await this.getSlaveWs(slaveId);
-        if (ws && ws.readyState === 1) {
-          ws.send(
-            JSON.stringify({
-              id: this.nextId(),
-              method: 'Page.navigate',
-              params: { url: targetUrl },
-            })
-          );
-          this.slaveStatuses.set(slaveId, {
-            slaveId,
-            status: 'CONNECTED',
-            lastMirroredAt: new Date().toISOString(),
-          });
-          didMirror = true;
-        } else {
-          this.slaveStatuses.set(slaveId, {
-            slaveId,
-            status: 'DISCONNECTED',
-            lastError: 'WebSocket socket closed or unavailable',
-          });
-        }
-      } catch (err: unknown) {
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'ERROR',
-          lastError: getCdpSyncErrMsg(err),
-        });
-        this.slaveWsCache.delete(slaveId);
-      }
-    }
-    if (didMirror) {
+  private async dispatchToSlaves(
+    emitMetric: boolean,
+    sender: (
+      send: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>,
+      isBridge: boolean
+    ) => Promise<void>
+  ): Promise<void> {
+    if (!this.active || this.isPausedState) return;
+
+    const minDelay = Math.max(0, Math.round(this.config.humanDelayMinMs || 0));
+    const maxDelay = Math.max(minDelay, Math.round(this.config.humanDelayMaxMs || minDelay));
+    const slaves = this.slaveProfileIds.filter((id) => id !== this.masterProfileId);
+    if (slaves.length === 0) return;
+
+    const outcomes = await Promise.all(
+      slaves.map((slaveId) =>
+        this.enqueueSlaveTask(slaveId, async () => {
+          if (!this.active || this.isPausedState) return false;
+          try {
+            if (maxDelay > 0) {
+              const jitter =
+                maxDelay > minDelay
+                  ? minDelay + Math.floor(Math.random() * (maxDelay - minDelay + 1))
+                  : minDelay;
+              if (jitter > 0) {
+                await new Promise<void>((resolve) => setTimeout(resolve, jitter));
+              }
+            }
+
+            const bridge = getActiveCdpBridge(slaveId);
+            if (bridge?.isAlive()) {
+              let targets = await bridge.listPageTargets(false);
+              if (targets.length === 0) {
+                targets = await bridge.listPageTargets(true);
+              }
+              const target = this.pickPrimaryPageTarget(targets);
+              if (!target) {
+                this.slaveStatuses.set(slaveId, {
+                  slaveId,
+                  status: 'DISCONNECTED',
+                  lastError: 'WebSocket socket closed or unavailable',
+                });
+                return false;
+              }
+
+              const runWithSession = async (sessionId: string): Promise<void> => {
+                await sender(
+                  (method, params = {}) => bridge.sendToPage(sessionId, method, params),
+                  true
+                );
+              };
+
+              try {
+                await runWithSession(target.sessionId);
+              } catch (firstErr) {
+                const refreshed = await bridge.listPageTargets(true);
+                const retryTarget = this.pickPrimaryPageTarget(refreshed);
+                if (retryTarget && retryTarget.sessionId !== target.sessionId) {
+                  await runWithSession(retryTarget.sessionId);
+                } else {
+                  throw firstErr;
+                }
+              }
+
+              this.slaveStatuses.set(slaveId, {
+                slaveId,
+                status: 'CONNECTED',
+                lastMirroredAt: new Date().toISOString(),
+              });
+              return true;
+            }
+
+            const ws = await this.getSlaveWs(slaveId);
+            if (ws?.readyState !== 1) {
+              this.slaveStatuses.set(slaveId, {
+                slaveId,
+                status: 'DISCONNECTED',
+                lastError: 'WebSocket socket closed or unavailable',
+              });
+              return false;
+            }
+
+            await sender(async (method, params = {}) => {
+              ws.send(JSON.stringify({ id: this.nextId(), method, params }));
+              return {};
+            }, false);
+
+            this.slaveStatuses.set(slaveId, {
+              slaveId,
+              status: 'CONNECTED',
+              lastMirroredAt: new Date().toISOString(),
+            });
+            return true;
+          } catch (err: unknown) {
+            this.slaveStatuses.set(slaveId, {
+              slaveId,
+              status: 'ERROR',
+              lastError: getCdpSyncErrMsg(err),
+            });
+            this.slaveWsCache.delete(slaveId);
+            return false;
+          }
+        })
+      )
+    );
+
+    if (emitMetric && outcomes.some(Boolean)) {
       this.emit('action-mirrored');
     }
   }
 
   /**
+   * Navigates all slave profiles to the target URL using CDP Page.navigate.
+   */
+  public async replicateUrlToSlaves(targetUrl: string, emitMetric: boolean = true): Promise<void> {
+    if (!this.active || this.isPausedState || !this.config.syncNavigation) return;
+    if (!targetUrl || targetUrl.startsWith('chrome://')) return;
+
+    await this.dispatchToSlaves(emitMetric, async (send) => {
+      await send('Page.navigate', { url: targetUrl });
+    });
+  }
+
+  /**
    * Dispatches a mouse click to all slave tabs using viewport-relative
-   * coordinates. Uses Runtime.evaluate to dispatch a proper DOM MouseEvent
-   * at the correct position regardless of window size differences.
+   * coordinates. Uses trusted Input.dispatchMouseEvent over active CDP bridges
+   * and falls back to DOM MouseEvent when only a fire-and-forget socket exists.
    */
   public async dispatchCdpClick(
     xRatio: number,
     yRatio: number,
-    button: number = 0
+    button: number = 0,
+    emitMetric: boolean = true
   ): Promise<void> {
-    if (!this.active || this.isPausedState) return;
+    if (!this.active || this.isPausedState || !this.config.syncClicks) return;
 
-    let didMirror = false;
-    for (const slaveId of this.slaveProfileIds) {
-      if (slaveId === this.masterProfileId) continue;
-      try {
-        const ws = await this.getSlaveWs(slaveId);
-        if (ws?.readyState !== 1) {
-          this.slaveStatuses.set(slaveId, {
-            slaveId,
-            status: 'DISCONNECTED',
-            lastError: 'WebSocket socket closed or unavailable',
+    const safeXRatio = Number.isFinite(xRatio) ? Math.max(0, Math.min(1, xRatio)) : 0;
+    const safeYRatio = Number.isFinite(yRatio) ? Math.max(0, Math.min(1, yRatio)) : 0;
+    const cdpButton = button === 2 ? 'right' : button === 1 ? 'middle' : 'left';
+    const buttonsMask = button === 2 ? 2 : button === 1 ? 4 : 1;
+
+    await this.dispatchToSlaves(emitMetric, async (send, isBridge) => {
+      if (isBridge) {
+        let width = 1280;
+        let height = 800;
+        let isVisible = true;
+        try {
+          const evalRes = await send('Runtime.evaluate', {
+            expression:
+              'JSON.stringify({w:window.innerWidth||1280,h:window.innerHeight||800,v:document.visibilityState==="visible"})',
+            returnByValue: true,
           });
-          continue;
+          const rawVal = (evalRes?.result as { value?: unknown } | undefined)?.value;
+          if (typeof rawVal === 'string') {
+            const parsed = JSON.parse(rawVal) as { w?: number; h?: number; v?: boolean };
+            if (typeof parsed.w === 'number' && parsed.w > 0) width = parsed.w;
+            if (typeof parsed.h === 'number' && parsed.h > 0) height = parsed.h;
+            if (typeof parsed.v === 'boolean') isVisible = parsed.v;
+          }
+        } catch {
+          // Fallback to 1280x800 when viewport evaluation is unavailable
         }
+        const x = Math.max(0, Math.round(safeXRatio * width));
+        const y = Math.max(0, Math.round(safeYRatio * height));
+        if (isVisible) {
+          try {
+            await send('Input.dispatchMouseEvent', {
+              type: 'mouseMoved',
+              x,
+              y,
+              button: 'none',
+              pointerType: 'mouse',
+            });
+            await send('Input.dispatchMouseEvent', {
+              type: 'mousePressed',
+              x,
+              y,
+              button: cdpButton,
+              clickCount: 1,
+              buttons: buttonsMask,
+              pointerType: 'mouse',
+            });
+            await send('Input.dispatchMouseEvent', {
+              type: 'mouseReleased',
+              x,
+              y,
+              button: cdpButton,
+              clickCount: 1,
+              buttons: 0,
+              pointerType: 'mouse',
+            });
+            return;
+          } catch (mouseErr) {
+            const msg = getCdpSyncErrMsg(mouseErr);
+            if (!msg.toLowerCase().includes('timeout')) {
+              throw mouseErr;
+            }
+            // If an occluded/minimized Chromium window stalls Viz frame ack on Input.dispatchMouseEvent,
+            // fall through to DOM MouseEvent dispatch so mirrored clicks still apply reliably.
+            log.debug('CDP Input.dispatchMouseEvent timed out; falling back to DOM click', {
+              err: msg,
+            });
+          }
+        }
+      }
 
-        ws.send(
-          JSON.stringify({
-            id: this.nextId(),
-            method: 'Runtime.evaluate',
-            params: {
-              expression: `(function(){
-  var x=Math.round(${xRatio}*window.innerWidth);
-  var y=Math.round(${yRatio}*window.innerHeight);
+      await send('Runtime.evaluate', {
+        expression: `(function(){
+  var x=Math.round(${safeXRatio}*window.innerWidth);
+  var y=Math.round(${safeYRatio}*window.innerHeight);
   var el=document.elementFromPoint(x,y);
   if(el){
     var o={bubbles:true,cancelable:true,view:window,clientX:x,clientY:y,button:${button}};
@@ -854,27 +1217,8 @@ export class CdpSynchronizer extends EventEmitter {
     if(el.matches&&el.matches('input,textarea,select,[contenteditable]'))el.focus();
   }
 })()`,
-            },
-          })
-        );
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'CONNECTED',
-          lastMirroredAt: new Date().toISOString(),
-        });
-        didMirror = true;
-      } catch (err: unknown) {
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'ERROR',
-          lastError: getCdpSyncErrMsg(err),
-        });
-        this.slaveWsCache.delete(slaveId);
-      }
-    }
-    if (didMirror) {
-      this.emit('action-mirrored');
-    }
+      });
+    });
   }
 
   /**
@@ -882,105 +1226,53 @@ export class CdpSynchronizer extends EventEmitter {
    */
   public async dispatchCdpType(
     text: string,
-    isEnter: boolean = false
+    isEnter: boolean = false,
+    emitMetric: boolean = true
   ): Promise<void> {
-    if (!this.active || this.isPausedState) return;
+    if (!this.active || this.isPausedState || !this.config.syncTyping) return;
 
-    let didMirror = false;
-    for (const slaveId of this.slaveProfileIds) {
-      if (slaveId === this.masterProfileId) continue;
-      try {
-        const ws = await this.getSlaveWs(slaveId);
-        if (ws?.readyState !== 1) {
-          this.slaveStatuses.set(slaveId, {
-            slaveId,
-            status: 'DISCONNECTED',
-            lastError: 'WebSocket socket closed or unavailable',
-          });
-          continue;
-        }
-
-        if (text) {
-          ws.send(
-            JSON.stringify({
-              id: this.nextId(),
-              method: 'Input.insertText',
-              params: { text },
-            })
-          );
-        }
-
-        if (isEnter) {
-          setTimeout(() => {
-            try {
-              ws.send(
-                JSON.stringify({
-                  id: this.nextId(),
-                  method: 'Input.dispatchKeyEvent',
-                  params: {
-                    type: 'rawKeyDown',
-                    windowsVirtualKeyCode: 13,
-                    nativeVirtualKeyCode: 13,
-                    unmodifiedText: '\r',
-                    text: '\r',
-                    key: 'Enter',
-                    code: 'Enter',
-                  },
-                })
-              );
-              ws.send(
-                JSON.stringify({
-                  id: this.nextId(),
-                  method: 'Input.dispatchKeyEvent',
-                  params: {
-                    type: 'keyUp',
-                    windowsVirtualKeyCode: 13,
-                    nativeVirtualKeyCode: 13,
-                    key: 'Enter',
-                    code: 'Enter',
-                  },
-                })
-              );
-            } catch (err) {
-              log.debug('Failed dispatching deferred Enter key to slave CDP', {
-                slaveId,
-                err: err instanceof Error ? err.message : String(err),
-              });
-            }
-          }, 30);
-        }
-
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'CONNECTED',
-          lastMirroredAt: new Date().toISOString(),
-        });
-        didMirror = true;
-      } catch (err: unknown) {
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'ERROR',
-          lastError: getCdpSyncErrMsg(err),
-        });
-        this.slaveWsCache.delete(slaveId);
+    await this.dispatchToSlaves(emitMetric, async (send) => {
+      if (text) {
+        await send('Input.insertText', { text });
       }
-    }
-    if (didMirror) {
-      this.emit('action-mirrored');
-    }
+      if (isEnter) {
+        if (text) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 25));
+        }
+        await send('Input.dispatchKeyEvent', {
+          type: 'rawKeyDown',
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+          unmodifiedText: '\r',
+          text: '\r',
+          key: 'Enter',
+          code: 'Enter',
+        });
+        await send('Input.dispatchKeyEvent', {
+          type: 'keyUp',
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+          key: 'Enter',
+          code: 'Enter',
+        });
+      }
+    });
   }
 
   /**
    * Dispatches a keyboard event (Enter, Backspace, Tab) to all slave tabs.
    */
-  public async dispatchCdpKey(key: string): Promise<void> {
-    if (!this.active || this.isPausedState) return;
+  public async dispatchCdpKey(
+    key: string,
+    emitMetric: boolean = true
+  ): Promise<void> {
+    if (!this.active || this.isPausedState || !this.config.syncTyping) return;
 
     const keyMap: Record<
       string,
-      { keyCode: number; key: string; code: string }
+      { keyCode: number; key: string; code: string; text?: string }
     > = {
-      Enter: { keyCode: 13, key: 'Enter', code: 'Enter' },
+      Enter: { keyCode: 13, key: 'Enter', code: 'Enter', text: '\r' },
       Backspace: { keyCode: 8, key: 'Backspace', code: 'Backspace' },
       Tab: { keyCode: 9, key: 'Tab', code: 'Tab' },
     };
@@ -988,115 +1280,41 @@ export class CdpSynchronizer extends EventEmitter {
     const info = keyMap[key];
     if (!info) return;
 
-    let didMirror = false;
-    for (const slaveId of this.slaveProfileIds) {
-      if (slaveId === this.masterProfileId) continue;
-      try {
-        const ws = await this.getSlaveWs(slaveId);
-        if (ws?.readyState !== 1) {
-          this.slaveStatuses.set(slaveId, {
-            slaveId,
-            status: 'DISCONNECTED',
-            lastError: 'WebSocket socket closed or unavailable',
-          });
-          continue;
-        }
-
-        ws.send(
-          JSON.stringify({
-            id: this.nextId(),
-            method: 'Input.dispatchKeyEvent',
-            params: {
-              type: 'rawKeyDown',
-              windowsVirtualKeyCode: info.keyCode,
-              nativeVirtualKeyCode: info.keyCode,
-              key: info.key,
-              code: info.code,
-            },
-          })
-        );
-        ws.send(
-          JSON.stringify({
-            id: this.nextId(),
-            method: 'Input.dispatchKeyEvent',
-            params: {
-              type: 'keyUp',
-              windowsVirtualKeyCode: info.keyCode,
-              nativeVirtualKeyCode: info.keyCode,
-              key: info.key,
-              code: info.code,
-            },
-          })
-        );
-
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'CONNECTED',
-          lastMirroredAt: new Date().toISOString(),
-        });
-        didMirror = true;
-      } catch (err: unknown) {
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'ERROR',
-          lastError: getCdpSyncErrMsg(err),
-        });
-        this.slaveWsCache.delete(slaveId);
-      }
-    }
-    if (didMirror) {
-      this.emit('action-mirrored');
-    }
+    await this.dispatchToSlaves(emitMetric, async (send) => {
+      await send('Input.dispatchKeyEvent', {
+        type: info.key === 'Enter' ? 'keyDown' : 'rawKeyDown',
+        windowsVirtualKeyCode: info.keyCode,
+        nativeVirtualKeyCode: info.keyCode,
+        key: info.key,
+        code: info.code,
+        ...(info.text ? { text: info.text, unmodifiedText: info.text } : {}),
+      });
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        windowsVirtualKeyCode: info.keyCode,
+        nativeVirtualKeyCode: info.keyCode,
+        key: info.key,
+        code: info.code,
+      });
+    });
   }
 
   /**
    * Dispatches scroll to all slave tabs using Runtime.evaluate.
    */
-  public async dispatchCdpScroll(scrollYRatio: number): Promise<void> {
-    if (!this.active || this.isPausedState) return;
+  public async dispatchCdpScroll(
+    scrollYRatio: number,
+    emitMetric: boolean = true
+  ): Promise<void> {
+    if (!this.active || this.isPausedState || !this.config.syncScroll) return;
 
-    let didMirror = false;
-    for (const slaveId of this.slaveProfileIds) {
-      if (slaveId === this.masterProfileId) continue;
-      try {
-        const ws = await this.getSlaveWs(slaveId);
-        if (ws?.readyState !== 1) {
-          this.slaveStatuses.set(slaveId, {
-            slaveId,
-            status: 'DISCONNECTED',
-            lastError: 'WebSocket socket closed or unavailable',
-          });
-          continue;
-        }
+    const safeRatio = Number.isFinite(scrollYRatio) ? Math.max(0, Math.min(1, scrollYRatio)) : 0;
 
-        ws.send(
-          JSON.stringify({
-            id: this.nextId(),
-            method: 'Runtime.evaluate',
-            params: {
-              expression: `window.scrollTo({top:${scrollYRatio}*(document.documentElement.scrollHeight-window.innerHeight),behavior:'smooth'})`,
-            },
-          })
-        );
-
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'CONNECTED',
-          lastMirroredAt: new Date().toISOString(),
-        });
-        didMirror = true;
-      } catch (err: unknown) {
-        this.slaveStatuses.set(slaveId, {
-          slaveId,
-          status: 'ERROR',
-          lastError: getCdpSyncErrMsg(err),
-        });
-        this.slaveWsCache.delete(slaveId);
-      }
-    }
-    if (didMirror) {
-      this.emit('action-mirrored');
-    }
+    await this.dispatchToSlaves(emitMetric, async (send) => {
+      await send('Runtime.evaluate', {
+        expression: `window.scrollTo({top:${safeRatio}*Math.max(0,document.documentElement.scrollHeight-window.innerHeight),behavior:'auto'})`,
+      });
+    });
   }
 }
 

@@ -35,6 +35,11 @@
 }
 
 @layer base {
+  /* Match GoLogin's slightly larger, crisper desktop scale across all rem-based layout & typography */
+  html {
+    font-size: 18px;
+  }
+
   * {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -137,4 +142,12 @@ img[src*="/brand/"] {
   transform: scale(0.98);
 }
 
+/* Custom Electron TitleBar Drag Regions */
+.app-region-drag {
+  -webkit-app-region: drag;
+}
+
+.app-region-no-drag {
+  -webkit-app-region: no-drag;
+}
 

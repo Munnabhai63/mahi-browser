@@ -128,7 +128,7 @@ export function registerProfileIpcHandlers(): void {
   ipcMain.handle('profiles:permanentDelete', async (_event, id: string) => {
     try {
       const activeOwnerId = getActiveOwnerId();
-      const existing = getProfileById(id, activeOwnerId);
+      const existing = getProfileById(id, activeOwnerId, { includeDeleted: true });
       if (!existing) {
         throw new Error(`Profile ${id} not found or access denied`);
       }

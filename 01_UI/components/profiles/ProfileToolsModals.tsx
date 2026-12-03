@@ -416,30 +416,30 @@ export const CookieWarmerIndicator: React.FC<{
   targetProfileName?: string;
   selectedCount: number;
 }> = memo(({ warmerMode, targetProfileName, selectedCount }) => (
-  <div className="fixed bottom-6 right-6 z-40 bg-slate-900/95 backdrop-blur-md border border-amber-500/30 rounded-2xl shadow-2xl p-4 w-80 text-xs animate-in slide-in-from-bottom-3 duration-200">
+  <div className="fixed bottom-6 right-6 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-amber-300 dark:border-amber-500/30 rounded-2xl shadow-2xl p-4 w-80 text-xs animate-in slide-in-from-bottom-3 duration-200">
     <div className="flex items-center justify-between mb-2">
       <div className="flex items-center space-x-2">
         <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping" />
-        <span className="font-bold text-slate-100 flex items-center gap-1.5">
-          <Cookie className="w-3.5 h-3.5 text-amber-400" />
+        <span className="font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+          <Cookie className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
           <span>Smart Cookie Warmer Active</span>
         </span>
       </div>
-      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-bold uppercase">
+      <span className="text-[0.625rem] font-mono px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-500/20 font-bold uppercase">
         {warmerMode}
       </span>
     </div>
-    <p className="text-[11px] text-slate-400 mb-2.5">
+    <p className="text-[0.6875rem] text-slate-500 dark:text-slate-400 mb-2.5">
       {targetProfileName
         ? `Farming organic trust cookies for "${targetProfileName}"...`
         : `Bulk warming across ${selectedCount} selected profiles...`}
     </p>
-    <div className="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden">
-      <div className="bg-gradient-to-r from-amber-500 to-teal-400 h-1.5 rounded-full animate-pulse w-3/4 transition-all duration-500" />
+    <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
+      <div className="bg-gradient-to-r from-amber-500 to-emerald-500 h-1.5 rounded-full animate-pulse w-3/4 transition-all duration-500" />
     </div>
-    <div className="flex items-center justify-between mt-2 text-[10px] text-slate-400">
+    <div className="flex items-center justify-between mt-2 text-[0.625rem] text-slate-500 dark:text-slate-400">
       <span>Simulating natural navigation</span>
-      <span className="text-amber-400 font-semibold">Running...</span>
+      <span className="text-amber-600 dark:text-amber-400 font-semibold">Running...</span>
     </div>
   </div>
 ));

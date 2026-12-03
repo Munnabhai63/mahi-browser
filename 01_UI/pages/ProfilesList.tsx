@@ -4,27 +4,39 @@ import { useProfileStore } from '../stores/useProfileStore.js';
 import { useProxyStore } from '../stores/useProxyStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { reduceSyncProgressMap } from '../utils/phase1-ui-helpers.js';
-import type { Profile } from '../../10_CONFIG/shared/types/profile.js';
+import {
+  activateProfilesWithSync,
+  mergePreservedProfileSettings,
+} from '../utils/profile-sync-helpers.js';
+import type { Profile, ProfileBookmark } from '../../10_CONFIG/shared/types/profile.js';
 import type { ProxyItem } from '../../10_CONFIG/shared/types/proxy.js';
-import { getDefaultProfileSettings } from '../../10_CONFIG/shared/constants/defaults.js';
+import {
+  getDefaultProfileSettings,
+  generateConsistentEnvironmentSettings,
+} from '../../10_CONFIG/shared/constants/defaults.js';
 import { ConfirmModal } from '../components/ConfirmModal.js';
 import type { NavigationPage } from '../components/Sidebar.js';
 import { getFlagEmoji, getCountryNameFromCode } from '../components/CountryFlag.js';
 import { useAccountStore } from '../stores/useAccountStore.js';
+import { useAutomationStore } from '../stores/useAutomationStore.js';
+import { useUiStore } from '../stores/useUiStore.js';
 import { PageLoadingFallback } from '../components/PageFallback.js';
 import { parseProxyString } from '../components/profiles/profile-proxy-utils.js';
 import { ProfileToolbar, type MobileRotatorSummary } from '../components/profiles/ProfileToolbar.js';
 import { ProfileTable } from '../components/profiles/ProfileTable.js';
 import { QuickCreateModal, BulkCreateModal } from '../components/profiles/ProfileCreationModals.js';
-import { StaggerLaunchModal, BulkProxyModal, BulkEditModal } from '../components/profiles/ProfileBulkModals.js';
+import { StaggerLaunchModal, BulkProxyModal } from '../components/profiles/ProfileBulkModals.js';
 import {
-  UniversalProxyModal,
-  StealthTesterModal,
-  SingleWarmerModal,
-  BulkWarmerModal,
-  CookieWarmerIndicator,
-  type WarmerDepth,
-} from '../components/profiles/ProfileToolsModals.js';
+  BulkFolderModal,
+  BulkTagsModal,
+  BulkExtensionsModal,
+  BulkBookmarksModal,
+  BulkRenameModal,
+  BulkShareModal,
+  BulkAutomationModal,
+} from '../components/profiles/ProfileExtendedBulkModals.js';
+import { UniversalProxyModal } from '../components/profiles/ProfileToolsModals.js';
+import { QuickProfileDrawer } from '../components/profiles/QuickProfileDrawer.js';
 
 const ProxyConfigModal = lazy(() =>
   import('../components/ProxyConfigModal.js').then((m) => ({ default: m.ProxyConfigModal }))
@@ -65,8 +77,6 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
     cloneProfile,
     setSelectedProfileId,
     updateProfile,
-    warmProfile,
-    warmBulkProfiles,
   } = useProfileStore();
 
   const { proxies, fetchProxies, parseAndCreateProxy } = useProxyStore();
@@ -77,10 +87,25 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
     checkUnassignedGuestProfiles,
     claimGuestProfiles,
     dismissGuestProfilesBanner,
+    hasCapability,
   } = useAccountStore();
+  const { workflows, fetchWorkflows, runWorkflow, runWorkflowBatch } = useAutomationStore();
+  const {
+    visibleColumns,
+    toggleColumn,
+    resetColumns,
+    requestedProfileModal,
+    clearRequestedProfileModal,
+    quickDrawerProfileId,
+    openQuickDrawer,
+    closeQuickDrawer,
+    setActiveProfileFolderTab,
+    markProxyUsed,
+  } = useUiStore();
 
   const [isClaimingGuest, setIsClaimingGuest] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [actionTargetIds, setActionTargetIds] = useState<string[] | null>(null);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
   const [quickCreating, setQuickCreating] = useState(false);
@@ -88,7 +113,9 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
   const [isBulking, setIsBulking] = useState(false);
   const [isUniversalImportOpen, setIsUniversalImportOpen] = useState(false);
   const [isSynchronizerModalOpen, setIsSynchronizerModalOpen] = useState(false);
+  const [syncInitialProfileIds, setSyncInitialProfileIds] = useState<string[] | undefined>(undefined);
   const [activeFolderTab, setActiveFolderTab] = useState<string>('ALL');
+  const [savedFolderNames, setSavedFolderNames] = useState<string[]>([]);
   const [syncStatuses, setSyncStatuses] = useState<Record<string, string>>({});
   const [syncProgressMap, setSyncProgressMap] = useState<Record<string, { percent: number; stage: string }>>({});
   const [pingingProxyIds, setPingingProxyIds] = useState<Record<string, boolean>>({});
@@ -103,16 +130,17 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
   } | null>(null);
   const [isBulkProxyModalOpen, setIsBulkProxyModalOpen] = useState(false);
   const [isBulkProxySaving, setIsBulkProxySaving] = useState(false);
-  const [isBulkEditModalOpen, setIsBulkEditModalOpen] = useState(false);
-  const [isBulkEditSaving, setIsBulkEditSaving] = useState(false);
+  const [isBulkFolderModalOpen, setIsBulkFolderModalOpen] = useState(false);
+  const [isBulkTagsModalOpen, setIsBulkTagsModalOpen] = useState(false);
+  const [isBulkExtensionsModalOpen, setIsBulkExtensionsModalOpen] = useState(false);
+  const [isBulkBookmarksModalOpen, setIsBulkBookmarksModalOpen] = useState(false);
+  const [isBulkRenameModalOpen, setIsBulkRenameModalOpen] = useState(false);
+  const [isBulkShareModalOpen, setIsBulkShareModalOpen] = useState(false);
+  const [isBulkAutomationModalOpen, setIsBulkAutomationModalOpen] = useState(false);
+  const [isBulkActionSaving, setIsBulkActionSaving] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
   const [universalProxyModalProfile, setUniversalProxyModalProfile] = useState<Profile | null>(null);
-  const [stealthTestProfile, setStealthTestProfile] = useState<Profile | null>(null);
-  const [warmerTargetProfile, setWarmerTargetProfile] = useState<Profile | null>(null);
-  const [isBulkWarmModalOpen, setIsBulkWarmModalOpen] = useState(false);
-  const [warmerMode, setWarmerMode] = useState<WarmerDepth>('quick');
-  const [isWarming, setIsWarming] = useState(false);
   const [isSyncActive, setIsSyncActive] = useState(false);
   const [mobileModeEnabled, setMobileModeEnabled] = useState(false);
   const [isTogglingMobileMode, setIsTogglingMobileMode] = useState(false);
@@ -128,11 +156,42 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
   const [isFolderOverflowOpen, setIsFolderOverflowOpen] = useState(false);
   const [fleetResources, setFleetResources] = useState<Record<string, { pid?: number; memoryMB: number; cpuPercent: number }>>({});
   const [isOptimizingMemory, setIsOptimizingMemory] = useState(false);
-  const [proxyModalProfile, setProxyModalProfile] = useState<Profile | null>(null);
+  const [proxyConfigTarget, setProxyConfigTarget] = useState<{
+    profile: Profile;
+    initialProxy?: ProxyItem;
+  } | null>(null);
   const [savingProxy, setSavingProxy] = useState(false);
   const [instantCreating, setInstantCreating] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
+
+  useEffect(() => {
+    if (requestedProfileModal === 'quick-create') {
+      setIsQuickCreateOpen(true);
+      clearRequestedProfileModal();
+    } else if (requestedProfileModal === 'bulk-create') {
+      setIsBulkModalOpen(true);
+      clearRequestedProfileModal();
+    } else if (requestedProfileModal === 'universal-import') {
+      setIsUniversalImportOpen(true);
+      clearRequestedProfileModal();
+    }
+  }, [requestedProfileModal, clearRequestedProfileModal]);
+
+  useEffect(() => {
+    if (window.mahiAPI?.getFolders) {
+      window.mahiAPI
+        .getFolders()
+        .then((list) => {
+          if (Array.isArray(list)) {
+            setSavedFolderNames(list.map((f) => f.name).filter(Boolean));
+          }
+        })
+        .catch(() => {
+          /* ignore optional folder preload */
+        });
+    }
+  }, []);
 
   useEffect(() => {
     if (accountSession?.token) {
@@ -252,7 +311,26 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
     return map;
   }, [proxies]);
 
+  const quickDrawerProfile = useMemo(
+    () => (quickDrawerProfileId ? profiles.find((p) => p.id === quickDrawerProfileId) || null : null),
+    [quickDrawerProfileId, profiles]
+  );
+
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectedProfiles = useMemo(
+    () => profiles.filter((p) => selectedIdSet.has(p.id)),
+    [profiles, selectedIdSet]
+  );
+
+  const effectiveTargetIds = useMemo(
+    () => actionTargetIds ?? selectedIds,
+    [actionTargetIds, selectedIds]
+  );
+  const effectiveTargetIdSet = useMemo(() => new Set(effectiveTargetIds), [effectiveTargetIds]);
+  const effectiveTargetProfiles = useMemo(
+    () => profiles.filter((p) => effectiveTargetIdSet.has(p.id)),
+    [profiles, effectiveTargetIdSet]
+  );
 
   const runningCount = useMemo(
     () => profiles.filter((p) => p.status === 'RUNNING' || p.status === 'STARTING').length,
@@ -260,31 +338,42 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
   );
 
   const folders = useMemo(
-    () => ['ALL', ...Array.from(new Set(profiles.map((p) => p.folder || 'General')))],
-    [profiles]
+    () => [
+      'ALL',
+      'General',
+      ...Array.from(
+        new Set([
+          ...savedFolderNames,
+          ...profiles.map((p) => p.folder || 'General'),
+        ])
+      ).filter((name) => name !== 'General' && name !== 'ALL'),
+    ],
+    [profiles, savedFolderNames]
   );
 
   const filteredProfiles = useMemo(
     () =>
-      profiles.filter((p) => {
-        if (activeFolderTab === 'ANDROID_MOBILE') {
-          const isAndroid =
-            p.settings?.browser?.userAgent?.includes('Android') ||
-            p.settings?.mobile?.enable ||
-            p.tags?.includes('Android');
-          if (!isAndroid) return false;
-        } else if (activeFolderTab !== 'ALL' && (p.folder || 'General') !== activeFolderTab) {
-          return false;
-        }
-        if (filter.searchQuery) {
-          const q = filter.searchQuery.toLowerCase();
-          const matchName = p.name.toLowerCase().includes(q);
-          const matchNotes = (p.notes || '').toLowerCase().includes(q);
-          const matchFolder = (p.folder || '').toLowerCase().includes(q);
-          if (!matchName && !matchNotes && !matchFolder) return false;
-        }
-        return true;
-      }),
+      profiles
+        .filter((p) => {
+          if (activeFolderTab === 'ANDROID_MOBILE') {
+            const isAndroid =
+              p.settings?.browser?.userAgent?.includes('Android') ||
+              p.settings?.mobile?.enable ||
+              p.tags?.includes('Android');
+            if (!isAndroid) return false;
+          } else if (activeFolderTab !== 'ALL' && (p.folder || 'General') !== activeFolderTab) {
+            return false;
+          }
+          if (filter.searchQuery) {
+            const q = filter.searchQuery.toLowerCase();
+            const matchName = p.name.toLowerCase().includes(q);
+            const matchNotes = (p.notes || '').toLowerCase().includes(q);
+            const matchFolder = (p.folder || '').toLowerCase().includes(q);
+            if (!matchName && !matchNotes && !matchFolder) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))),
     [profiles, activeFolderTab, filter.searchQuery]
   );
 
@@ -321,45 +410,6 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
       setIsOptimizingMemory(false);
     }
   }, [showToast]);
-
-  const handleTestProxyForProfile = useCallback(
-    async (p: Profile) => {
-      const proxyId = p.settings?.network?.proxyId;
-      if (!proxyId) {
-        showToast({ type: 'info', title: 'Direct Connection', message: `Profile "${p.name}" has no proxy configured.` });
-        return;
-      }
-      const proxy = proxyMap.get(proxyId);
-      if (!proxy) {
-        showToast({ type: 'error', title: 'Proxy Not Found', message: 'Configured proxy was not found in database.' });
-        return;
-      }
-
-      showToast({ type: 'info', title: 'Testing Proxy...', message: `Checking connection to ${proxy.host}:${proxy.port}...` });
-      try {
-        const res = await window.mahiAPI.testProxy({
-          proxyId: proxy.id,
-          host: proxy.host,
-          port: proxy.port,
-          protocol: proxy.protocol,
-          username: proxy.username,
-        });
-        if (res.success) {
-          showToast({
-            type: 'success',
-            title: '● Proxy Live',
-            message: `${getFlagEmoji(res.countryCode)} ${res.country || 'Location'} • ${res.latencyMs} ms latency`,
-          });
-          await fetchProxies();
-        } else {
-          showToast({ type: 'error', title: '● Proxy Failed', message: res.errorMessage || 'Connection failed' });
-        }
-      } catch (err: unknown) {
-        showToast({ type: 'error', title: 'Test Failed', message: err instanceof Error ? err.message : String(err) });
-      }
-    },
-    [proxyMap, showToast, fetchProxies]
-  );
 
   const handleLaunchWithMobileMode = useCallback(
     async (p: Profile) => {
@@ -502,7 +552,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
 
   const handleRunOrStop = useCallback(
     async (p: Profile) => {
-      if (p.status === 'RUNNING') await stopProfile(p.id);
+      if (p.status === 'RUNNING' || p.status === 'STARTING') await stopProfile(p.id);
       else await handleLaunchWithMobileMode(p);
     },
     [stopProfile, handleLaunchWithMobileMode]
@@ -580,112 +630,6 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
     [selectedIds, parseAndCreateProxy, bulkAssignProxies, showToast]
   );
 
-  const handleExecuteBulkEdit = useCallback(
-    async (data: { folder: string; addTags: string; removeTags: string }) => {
-      if (selectedIds.length === 0) return;
-      setIsBulkEditSaving(true);
-      try {
-        const addTags = data.addTags.split(',').map((t) => t.trim()).filter(Boolean);
-        const removeTags = data.removeTags.split(',').map((t) => t.trim()).filter(Boolean);
-        await bulkUpdateProfiles({
-          profileIds: selectedIds,
-          folder: data.folder.trim() || undefined,
-          addTags: addTags.length > 0 ? addTags : undefined,
-          removeTags: removeTags.length > 0 ? removeTags : undefined,
-        });
-        setIsBulkEditModalOpen(false);
-      } catch (err: unknown) {
-        showToast({ type: 'error', title: 'Batch Edit Failed', message: err instanceof Error ? err.message : 'Failed to update profiles' });
-      } finally {
-        setIsBulkEditSaving(false);
-      }
-    },
-    [selectedIds, bulkUpdateProfiles, showToast]
-  );
-
-  const handleBulkDelete = useCallback(async () => {
-    if (selectedIds.length === 0) return;
-    setIsBulkDeleting(true);
-    try {
-      const count = selectedIds.length;
-      for (const id of selectedIds) await deleteProfile(id);
-      setSelectedIds([]);
-      setIsBulkDeleteModalOpen(false);
-      showToast({ type: 'info', title: 'Profiles Deleted', message: `Successfully deleted ${count} profiles.` });
-    } catch (err: unknown) {
-      showToast({ type: 'error', title: 'Bulk Delete Error', message: err instanceof Error ? err.message : 'Failed to delete some profiles' });
-    } finally {
-      setIsBulkDeleting(false);
-    }
-  }, [selectedIds, deleteProfile, showToast]);
-
-  const handleExecuteSingleWarmup = useCallback(async () => {
-    if (!warmerTargetProfile) return;
-    setIsWarming(true);
-    const target = warmerTargetProfile;
-    try {
-      showToast({
-        type: 'info',
-        title: '🚜 Cookie Warmer Started',
-        message: `Farming cookies for "${target.name}" (${warmerMode} mode)...`,
-      });
-      const res = await warmProfile(target.id, { mode: warmerMode });
-      setWarmerTargetProfile(null);
-      showToast({
-        type: 'success',
-        title: '🍪 Profile Warmed Successfully!',
-        message: `Farmed ${res.farmedCookiesCount} cookies across ${res.visitedSitesCount} top domains.`,
-      });
-    } catch (err: unknown) {
-      showToast({ type: 'error', title: 'Warmup Error', message: err instanceof Error ? err.message : 'Failed to warm profile' });
-    } finally {
-      setIsWarming(false);
-    }
-  }, [warmerTargetProfile, warmerMode, warmProfile, showToast]);
-
-  const handleExecuteBulkWarmup = useCallback(async () => {
-    if (selectedIds.length === 0) return;
-    setIsWarming(true);
-    const count = selectedIds.length;
-    try {
-      showToast({
-        type: 'info',
-        title: '🚜 Bulk Warmup Started',
-        message: `Farming ${count} selected profiles in ${warmerMode} mode...`,
-      });
-      const res = await warmBulkProfiles(selectedIds, { mode: warmerMode });
-      setIsBulkWarmModalOpen(false);
-      showToast({
-        type: 'success',
-        title: '🍪 Bulk Warmup Complete!',
-        message: `Successfully warmed ${res.successCount} of ${count} profiles.`,
-      });
-    } catch (err: unknown) {
-      showToast({ type: 'error', title: 'Bulk Warmup Error', message: err instanceof Error ? err.message : 'Failed to warm profiles' });
-    } finally {
-      setIsWarming(false);
-    }
-  }, [selectedIds, warmerMode, warmBulkProfiles, showToast]);
-
-  const handleLaunchStealthChecker = useCallback(
-    async (url: string) => {
-      if (!stealthTestProfile) return;
-      const targetP = stealthTestProfile;
-      setStealthTestProfile(null);
-      try {
-        const curSettings = targetP.settings || getDefaultProfileSettings();
-        await updateProfile(targetP.id, {
-          settings: { ...curSettings, browser: { ...curSettings.browser, startupUrl: url } },
-        });
-        showToast({ type: 'info', title: 'Launching Stealth Test', message: `Opening ${url} with "${targetP.name}"...` });
-        await handleLaunchWithMobileMode(targetP);
-      } catch (err: unknown) {
-        showToast({ type: 'error', title: 'Launch Failed', message: err instanceof Error ? err.message : 'Could not launch browser' });
-      }
-    },
-    [stealthTestProfile, updateProfile, showToast, handleLaunchWithMobileMode]
-  );
-
   const handleInstantCreate = useCallback(async () => {
     if (instantCreating) return;
     setInstantCreating(true);
@@ -757,6 +701,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           ip: publicIp,
         });
         if (newProxy) {
+          markProxyUsed(newProxy.id);
           const { updateProfile: upd } = useProfileStore.getState();
           const defaults = getDefaultProfileSettings();
           await upd(profileId, {
@@ -776,7 +721,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         setSavingProxy(false);
       }
     },
-    [fetchProfiles, fetchProxies, showToast]
+    [fetchProfiles, fetchProxies, showToast, markProxyUsed]
   );
 
   const handlePasteFromClipboard = useCallback(
@@ -794,22 +739,6 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
       }
     },
     [savingProxy, parseAndApplyProxy, showToast]
-  );
-
-  const handleBackupToCloud = useCallback(
-    async (p: Profile) => {
-      try {
-        showToast({ type: 'info', title: 'Cloud Sync', message: `Backing up "${p.name}" to cloud...` });
-        await window.mahiAPI.uploadProfileToCloud(p.id);
-        showToast({ type: 'success', title: 'Cloud Sync', message: `"${p.name}" backed up successfully.` });
-        if (window.mahiAPI?.getAllProfilesSyncStatus) {
-          setSyncStatuses(await window.mahiAPI.getAllProfilesSyncStatus());
-        }
-      } catch (err: unknown) {
-        showToast({ type: 'error', title: 'Sync Failed', message: err instanceof Error ? err.message : String(err) });
-      }
-    },
-    [showToast]
   );
 
   const handleClaimGuest = useCallback(async () => {
@@ -844,35 +773,106 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
 
   const handleRowContextMenu = useCallback((e: React.MouseEvent, profile: Profile) => {
     e.preventDefault();
-    const x = Math.min(e.clientX, window.innerWidth - 208 - 16);
-    const y = Math.min(e.clientY, window.innerHeight - 260 - 16);
+    const x = Math.min(e.clientX, window.innerWidth - 224 - 16);
+    const y = Math.min(e.clientY, window.innerHeight - 380 - 16);
     setContextMenu({ x, y, profile });
   }, []);
 
-  const handleCopyProxy = useCallback(
+  const handleOpenMoreMenu = useCallback((e: React.MouseEvent<HTMLButtonElement>, profile: Profile) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(12, Math.min(rect.right - 224, window.innerWidth - 236));
+    const y = Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 380));
+    setContextMenu((prev) => (prev?.profile.id === profile.id ? null : { x, y, profile }));
+  }, []);
+
+  const handleOpenQuickSettings = useCallback(
+    (id: string) => {
+      setSelectedProfileId(id);
+      openQuickDrawer(id);
+    },
+    [setSelectedProfileId, openQuickDrawer]
+  );
+
+  const handleOpenHistory = useCallback(
+    (id: string) => {
+      closeQuickDrawer();
+      setSelectedProfileId(id);
+      onNavigate('history');
+    },
+    [closeQuickDrawer, setSelectedProfileId, onNavigate]
+  );
+
+  const handleOpenFolderForProfile = useCallback((id: string) => {
+    setActionTargetIds([id]);
+    setIsBulkFolderModalOpen(true);
+  }, []);
+
+  const handleOpenShareForProfile = useCallback((id: string) => {
+    setActionTargetIds([id]);
+    setIsBulkShareModalOpen(true);
+  }, []);
+
+  const handleOpenAutomationForProfile = useCallback(
+    (id: string) => {
+      setActionTargetIds([id]);
+      void fetchWorkflows();
+      setIsBulkAutomationModalOpen(true);
+    },
+    [fetchWorkflows]
+  );
+
+  const handleCopyRunLink = useCallback(
     async (profile: Profile) => {
-      const proxyId = profile.settings?.network?.proxyId;
-      const proxy = proxyId ? proxyMap.get(proxyId) : undefined;
-      if (proxy) {
-        const proxyStr = `${proxy.protocol}://${proxy.host}:${proxy.port}`;
-        await navigator.clipboard.writeText(proxyStr);
-        showToast({ type: 'success', title: 'Proxy Copied', message: `Copied ${proxyStr} to clipboard.` });
-      } else {
-        showToast({ type: 'info', title: 'Direct Connection', message: 'This profile uses direct connection (no proxy).' });
+      const link = `mahibrowser://run/${profile.id}`;
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast({ type: 'success', title: 'Run Link Copied', message: `Copied ${link}` });
+      } catch {
+        showToast({ type: 'info', title: 'Run Link', message: link });
       }
     },
-    [proxyMap, showToast]
+    [showToast]
+  );
+
+  const handleCopyProfileId = useCallback(
+    async (profile: Profile) => {
+      try {
+        await navigator.clipboard.writeText(profile.id);
+        showToast({ type: 'success', title: 'Profile ID Copied', message: profile.id });
+      } catch {
+        showToast({ type: 'info', title: 'Profile ID', message: profile.id });
+      }
+    },
+    [showToast]
+  );
+
+  const handleTogglePin = useCallback(
+    async (profile: Profile) => {
+      const nextPinned = !profile.pinned;
+      await updateProfile(profile.id, { pinned: nextPinned });
+      showToast({
+        type: 'success',
+        title: nextPinned ? 'Profile Pinned' : 'Profile Unpinned',
+        message: nextPinned ? `"${profile.name}" pinned to top of table.` : `"${profile.name}" unpinned.`,
+      });
+    },
+    [updateProfile, showToast]
   );
 
   const handleRefreshProfiles = useCallback(() => {
     void fetchProfiles();
   }, [fetchProfiles]);
 
-  const handleSelectFolderTab = useCallback((folder: string) => {
-    startTransition(() => {
-      setActiveFolderTab(folder);
-    });
-  }, []);
+  const handleSelectFolderTab = useCallback(
+    (folder: string) => {
+      startTransition(() => {
+        setActiveFolderTab(folder);
+        setActiveProfileFolderTab(folder);
+      });
+    },
+    [setActiveProfileFolderTab]
+  );
 
   const handleToggleFolderOverflow = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
@@ -887,8 +887,9 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
     setFilter({ searchQuery: '' });
     startTransition(() => {
       setActiveFolderTab('ALL');
+      setActiveProfileFolderTab('ALL');
     });
-  }, [setFilter]);
+  }, [setFilter, setActiveProfileFolderTab]);
 
   const handlePrevPage = useCallback(() => {
     setCurrentPage((p) => Math.max(1, p - 1));
@@ -900,10 +901,11 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
 
   const handleOpenSettings = useCallback(
     (id: string) => {
+      closeQuickDrawer();
       setSelectedProfileId(id);
       onNavigate('profile-settings');
     },
-    [setSelectedProfileId, onNavigate]
+    [closeQuickDrawer, setSelectedProfileId, onNavigate]
   );
 
   const handleCloseContextMenu = useCallback(() => {
@@ -912,14 +914,559 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
 
   const handleExportCookies = useCallback(
     (id: string) => {
+      closeQuickDrawer();
       setSelectedProfileId(id);
       onNavigate('cookies');
     },
-    [setSelectedProfileId, onNavigate]
+    [closeQuickDrawer, setSelectedProfileId, onNavigate]
+  );
+
+  const handleCreateFolder = useCallback(
+    async (name: string) => {
+      const cleanName = name.trim();
+      if (!cleanName) return;
+      try {
+        if (window.mahiAPI?.createFolder) {
+          await window.mahiAPI.createFolder({ name: cleanName });
+        }
+        setSavedFolderNames((prev) => (prev.includes(cleanName) ? prev : [...prev, cleanName]));
+        setActiveFolderTab(cleanName);
+        setActiveProfileFolderTab(cleanName);
+        showToast({ type: 'success', title: 'Folder Created', message: `Folder "${cleanName}" ready.` });
+      } catch (err: unknown) {
+        showToast({
+          type: 'error',
+          title: 'Folder Create Failed',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [showToast, setActiveProfileFolderTab]
+  );
+
+  const handleBulkDelete = useCallback(async () => {
+    if (selectedIds.length === 0) return;
+    setIsBulkDeleting(true);
+    try {
+      const count = selectedIds.length;
+      for (const id of selectedIds) await deleteProfile(id);
+      setSelectedIds([]);
+      setIsBulkDeleteModalOpen(false);
+      showToast({ type: 'info', title: 'Profiles Deleted', message: `Successfully moved ${count} profile(s) to Trash.` });
+    } catch (err: unknown) {
+      showToast({ type: 'error', title: 'Bulk Delete Error', message: err instanceof Error ? err.message : 'Failed to delete some profiles' });
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  }, [selectedIds, deleteProfile, showToast]);
+
+  const handleRunSelectedProfiles = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    if (mobileModeEnabled && selectedIds.length > 1) {
+      showToast({
+        type: 'warning',
+        title: 'Mobile Mode: 1 Profile Limit',
+        message: 'Mobile Mode allows only 1 active profile at a time. Run profiles one-by-one or turn off Mobile Mode.',
+      });
+      return;
+    }
+    if (selectedIds.length === 1 && selectedProfiles[0]) {
+      void handleLaunchWithMobileMode(selectedProfiles[0]);
+      return;
+    }
+    setIsStaggerLaunchModalOpen(true);
+  }, [selectedIds.length, selectedProfiles, mobileModeEnabled, showToast, handleLaunchWithMobileMode]);
+
+  const handleRunWithSync = useCallback(async () => {
+    if (!hasCapability('automation.synchronizer')) {
+      showToast({
+        type: 'warning',
+        title: 'Synchronizer Plan Required',
+        message: 'Upgrade to Growth or Ultimate to mirror actions across windows.',
+      });
+      return;
+    }
+    if (mobileModeEnabled) {
+      showToast({
+        type: 'warning',
+        title: 'Mobile Mode Conflict',
+        message: 'Turn off Mobile Mode to run multiple synced windows.',
+      });
+      return;
+    }
+    if (selectedProfiles.length < 2) {
+      showToast({
+        type: 'info',
+        title: 'Select 2+ Profiles',
+        message: 'Select at least 2 profiles to run with Multi-Window Synchronizer.',
+      });
+      return;
+    }
+    const orderedIds = await activateProfilesWithSync({
+      selectedProfiles,
+      selectedIds,
+      bulkStartProfiles,
+      fetchProfiles,
+      showToast,
+    });
+    setSyncInitialProfileIds(orderedIds);
+    setIsSynchronizerModalOpen(true);
+  }, [hasCapability, mobileModeEnabled, selectedProfiles, selectedIds, bulkStartProfiles, fetchProfiles, showToast]);
+
+  const handleBulkFolderSave = useCallback(
+    async (folderName: string) => {
+      if (effectiveTargetIds.length === 0 || !folderName.trim()) return;
+      setIsBulkActionSaving(true);
+      const cleanFolder = folderName.trim();
+      try {
+        if (!folders.includes(cleanFolder) && window.mahiAPI?.createFolder) {
+          await window.mahiAPI.createFolder({ name: cleanFolder }).catch(() => undefined);
+          setSavedFolderNames((prev) => (prev.includes(cleanFolder) ? prev : [...prev, cleanFolder]));
+        }
+        await bulkUpdateProfiles({ profileIds: effectiveTargetIds, folder: cleanFolder });
+        setIsBulkFolderModalOpen(false);
+        setActionTargetIds(null);
+      } finally {
+        setIsBulkActionSaving(false);
+      }
+    },
+    [effectiveTargetIds, folders, bulkUpdateProfiles]
+  );
+
+  const handleBulkTagsSave = useCallback(
+    async (data: { addTags: string; removeTags: string }) => {
+      if (selectedIds.length === 0) return;
+      setIsBulkActionSaving(true);
+      try {
+        const addTags = data.addTags.split(',').map((t) => t.trim()).filter(Boolean);
+        const removeTags = data.removeTags.split(',').map((t) => t.trim()).filter(Boolean);
+        await bulkUpdateProfiles({
+          profileIds: selectedIds,
+          addTags: addTags.length > 0 ? addTags : undefined,
+          removeTags: removeTags.length > 0 ? removeTags : undefined,
+        });
+        setIsBulkTagsModalOpen(false);
+      } finally {
+        setIsBulkActionSaving(false);
+      }
+    },
+    [selectedIds, bulkUpdateProfiles]
+  );
+
+  const handleBulkShareSave = useCallback(
+    async (workspaceId: string, permissionLevel: 'VIEW' | 'RUN' | 'EDIT' | 'ADMIN') => {
+      if (effectiveTargetProfiles.length === 0 || !window.mahiAPI?.teamWorkspaceShareProfile) return;
+      let sharedCount = 0;
+      for (const p of effectiveTargetProfiles) {
+        let cloudId = p.id;
+        if (window.mahiAPI.uploadProfileToCloud) {
+          try {
+            const uploadRes = await window.mahiAPI.uploadProfileToCloud(p.id);
+            if (uploadRes?.cloudProfile?.id) cloudId = uploadRes.cloudProfile.id;
+          } catch {
+            /* continue with profile ID if local share or already uploaded */
+          }
+        }
+        await window.mahiAPI.teamWorkspaceShareProfile(workspaceId, {
+          cloudProfileId: cloudId,
+          localProfileId: p.id,
+          permissionLevel,
+        });
+        sharedCount++;
+      }
+      showToast({
+        type: 'success',
+        title: 'Profiles Shared',
+        message: `Shared ${sharedCount} profile(s) to workspace.`,
+      });
+      setIsBulkShareModalOpen(false);
+      setActionTargetIds(null);
+    },
+    [effectiveTargetProfiles, showToast]
+  );
+
+  const handleBulkInstallWebStore = useCallback(
+    async (url: string) => {
+      if (!window.mahiAPI?.installFromWebStoreUrl) return;
+      let ok = 0;
+      for (const id of selectedIds) {
+        try {
+          await window.mahiAPI.installFromWebStoreUrl(id, url);
+          ok++;
+        } catch (err: unknown) {
+          showToast({
+            type: 'error',
+            title: 'Extension Install Error',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      if (ok > 0) {
+        showToast({ type: 'success', title: 'Extensions Updated', message: `Installed extension on ${ok} profile(s).` });
+      }
+    },
+    [selectedIds, showToast]
+  );
+
+  const handleBulkInstallLocalExt = useCallback(
+    async (folderPath: string, customName?: string) => {
+      if (!window.mahiAPI?.installExtension) return;
+      let ok = 0;
+      for (const id of selectedIds) {
+        try {
+          await window.mahiAPI.installExtension({ profileId: id, sourcePath: folderPath, name: customName });
+          ok++;
+        } catch (err: unknown) {
+          showToast({
+            type: 'error',
+            title: 'Extension Install Error',
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      if (ok > 0) {
+        showToast({ type: 'success', title: 'Extensions Updated', message: `Installed local extension on ${ok} profile(s).` });
+      }
+    },
+    [selectedIds, showToast]
+  );
+
+  const handleBulkRemoveExt = useCallback(
+    async (extensionId: string) => {
+      if (!window.mahiAPI?.removeExtension) return;
+      let ok = 0;
+      for (const id of selectedIds) {
+        try {
+          await window.mahiAPI.removeExtension(id, extensionId);
+          ok++;
+        } catch {
+          /* skip profiles where extension isn't installed */
+        }
+      }
+      if (ok > 0) {
+        showToast({ type: 'info', title: 'Extension Removed', message: `Removed from ${ok} profile(s).` });
+      }
+    },
+    [selectedIds, showToast]
+  );
+
+  const handleBulkBookmarksSave = useCallback(
+    async (bookmarks: ProfileBookmark[]) => {
+      if (selectedProfiles.length === 0) return;
+      setIsBulkActionSaving(true);
+      try {
+        for (const p of selectedProfiles) {
+          const base = p.settings || getDefaultProfileSettings();
+          await updateProfile(p.id, {
+            settings: {
+              ...base,
+              browser: { ...base.browser, bookmarks },
+            },
+          });
+        }
+        setIsBulkBookmarksModalOpen(false);
+      } finally {
+        setIsBulkActionSaving(false);
+      }
+    },
+    [selectedProfiles, updateProfile]
+  );
+
+  const handleBulkRenameSingle = useCallback(
+    async (profileId: string, newName: string) => {
+      setIsBulkActionSaving(true);
+      try {
+        await updateProfile(profileId, { name: newName });
+        setIsBulkRenameModalOpen(false);
+      } finally {
+        setIsBulkActionSaving(false);
+      }
+    },
+    [updateProfile]
+  );
+
+  const handleBulkRenameBatch = useCallback(
+    async (prefix: string, startIndex: number) => {
+      setIsBulkActionSaving(true);
+      try {
+        for (let i = 0; i < selectedIds.length; i++) {
+          await updateProfile(selectedIds[i], { name: `${prefix} ${startIndex + i}` });
+        }
+        setIsBulkRenameModalOpen(false);
+      } finally {
+        setIsBulkActionSaving(false);
+      }
+    },
+    [selectedIds, updateProfile]
+  );
+
+  const handleBulkClone = useCallback(async () => {
+    if (selectedProfiles.length === 0) return;
+    let cloned = 0;
+    for (const p of selectedProfiles) {
+      const res = await cloneProfile({
+        sourceProfileId: p.id,
+        newName: `${p.name} (Copy)`,
+        copyCookies: true,
+        copyHistory: false,
+        copyExtensions: true,
+        copyBrowserSettings: true,
+      });
+      if (!res) break;
+      cloned++;
+    }
+    if (cloned > 1) {
+      showToast({ type: 'success', title: 'Profiles Cloned', message: `Cloned ${cloned} profiles.` });
+    }
+  }, [selectedProfiles, cloneProfile, showToast]);
+
+  const handleBulkExportProfiles = useCallback(async () => {
+    if (selectedProfiles.length === 0) return;
+    if (!window.mahiAPI?.openSaveDialog) {
+      onNavigate('export');
+      return;
+    }
+    try {
+      const isSingle = selectedProfiles.length === 1;
+      const defaultPath = isSingle
+        ? `${selectedProfiles[0].name.replace(/[^a-zA-Z0-9_-]/g, '_')}.mahi-profile`
+        : `MAHI_Profiles_${selectedProfiles.length}_${new Date().toISOString().slice(0, 10)}.mahi-backup`;
+      const savePath = await window.mahiAPI.openSaveDialog({
+        title: isSingle ? `Export ${selectedProfiles[0].name}` : `Export ${selectedProfiles.length} Profiles`,
+        defaultPath,
+        filters: [
+          {
+            name: isSingle ? 'Mahi Profile Archive (*.mahi-profile)' : 'Mahi Workspace Backup (*.mahi-backup)',
+            extensions: [isSingle ? 'mahi-profile' : 'mahi-backup'],
+          },
+        ],
+      });
+      if (!savePath) return;
+
+      if (isSingle) {
+        const res = await window.mahiAPI.exportProfile({
+          profileId: selectedProfiles[0].id,
+          targetFilePath: savePath,
+          includeCookies: true,
+          includeHistory: false,
+          includeExtensions: true,
+          includeBrowserSettings: true,
+        });
+        if (res.success) {
+          showToast({ type: 'success', title: 'Export Complete', message: `Saved to ${res.filePath}` });
+        }
+      } else {
+        const res = await window.mahiAPI.exportBulkProfiles({
+          profileIds: selectedIds,
+          targetFilePath: savePath,
+          includeCookies: true,
+          includeHistory: false,
+          includeExtensions: true,
+        });
+        if (res.success) {
+          showToast({ type: 'success', title: 'Bulk Export Complete', message: `Archived ${res.profileCount} profiles.` });
+        }
+      }
+    } catch (err: unknown) {
+      showToast({ type: 'error', title: 'Export Failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  }, [selectedProfiles, selectedIds, onNavigate, showToast]);
+
+  const handleBulkExportCookies = useCallback(async () => {
+    if (selectedProfiles.length === 0 || !window.mahiAPI) return;
+    try {
+      if (selectedProfiles.length === 1) {
+        const p = selectedProfiles[0];
+        const savePath = await window.mahiAPI.openSaveDialog({
+          title: `Export Cookies - ${p.name}`,
+          defaultPath: `${p.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_cookies.txt`,
+          filters: [{ name: 'Netscape Cookie File (*.txt)', extensions: ['txt'] }],
+        });
+        if (!savePath) return;
+        await window.mahiAPI.exportNetscapeCookies(p.id, savePath);
+        showToast({ type: 'success', title: 'Cookies Exported', message: `Saved Netscape cookies to ${savePath}` });
+        return;
+      }
+
+      const bundle: Array<{ profileId: string; profileName: string; cookies: unknown }> = [];
+      for (const p of selectedProfiles) {
+        const raw = await window.mahiAPI.exportCookies({
+          profileId: p.id,
+          format: 'json',
+          includeSensitive: true,
+        });
+        let parsed: unknown = raw;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = raw;
+        }
+        bundle.push({ profileId: p.id, profileName: p.name, cookies: parsed });
+      }
+      const jsonStr = JSON.stringify(bundle, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mahi_cookies_${selectedProfiles.length}_profiles.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast({
+        type: 'success',
+        title: 'Cookies Exported',
+        message: `Exported cookies for ${selectedProfiles.length} profiles.`,
+      });
+    } catch (err: unknown) {
+      showToast({ type: 'error', title: 'Cookie Export Failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  }, [selectedProfiles, showToast]);
+
+  const applyRefreshedFingerprint = useCallback(
+    async (p: Profile) => {
+      const currentUa = p.settings?.browser?.userAgent || '';
+      const isAndroid = currentUa.includes('Android') || Boolean(p.settings?.mobile?.enable);
+      const os: 'windows' | 'macos' | 'linux' | 'android' = isAndroid
+        ? 'android'
+        : currentUa.includes('Macintosh')
+          ? 'macos'
+          : currentUa.includes('Linux')
+            ? 'linux'
+            : 'windows';
+      const freshSettings = window.mahiAPI?.generateStatisticalFingerprint
+        ? await window.mahiAPI.generateStatisticalFingerprint({
+            os,
+            engine: p.settings?.browser?.engine || 'chrome',
+            deviceCategory: isAndroid ? 'mobile' : 'desktop',
+          })
+        : generateConsistentEnvironmentSettings({
+            os,
+            engine: p.settings?.browser?.engine || 'chrome',
+            deviceCategory: isAndroid ? 'mobile' : 'desktop',
+          });
+
+      await updateProfile(p.id, {
+        settings: mergePreservedProfileSettings(p.settings, freshSettings),
+      });
+    },
+    [updateProfile]
+  );
+
+  const handleRefreshProfileFingerprint = useCallback(
+    async (p: Profile) => {
+      await applyRefreshedFingerprint(p);
+      showToast({
+        type: 'success',
+        title: 'Fingerprint Refreshed',
+        message: `Generated a new coherent fingerprint for "${p.name}".`,
+      });
+    },
+    [applyRefreshedFingerprint, showToast]
+  );
+
+  const handleAssignProxyToProfile = useCallback(
+    async (profileId: string, proxyId: string | undefined) => {
+      const target = profiles.find((item) => item.id === profileId);
+      const currentNetwork = target?.settings?.network || getDefaultProfileSettings().network;
+      if (proxyId) {
+        markProxyUsed(proxyId);
+      }
+      await updateProfile(profileId, {
+        settings: {
+          network: {
+            ...currentNetwork,
+            directConnection: !proxyId,
+            proxyId,
+          },
+        },
+      });
+      await fetchProfiles({ silent: true });
+    },
+    [profiles, updateProfile, fetchProfiles, markProxyUsed]
+  );
+
+  const handleSaveProfileNote = useCallback(
+    async (profileId: string, notes: string) => {
+      await updateProfile(profileId, { notes });
+    },
+    [updateProfile]
+  );
+
+  const handleOpenAddProxyForProfile = useCallback((profile: Profile) => {
+    setProxyConfigTarget({ profile, initialProxy: undefined });
+  }, []);
+
+  const handleOpenEditProxyForProfile = useCallback((profile: Profile, proxy: ProxyItem) => {
+    setProxyConfigTarget({ profile, initialProxy: proxy });
+  }, []);
+
+  const handleNavigateToProxies = useCallback(() => {
+    closeQuickDrawer();
+    onNavigate('proxies');
+  }, [closeQuickDrawer, onNavigate]);
+
+  const handleTestProxyItem = useCallback(
+    async (proxy: ProxyItem) => {
+      const res = await window.mahiAPI.testProxy({
+        proxyId: proxy.id,
+        host: proxy.host,
+        port: proxy.port,
+        protocol: proxy.protocol,
+        username: proxy.username,
+      });
+      await fetchProxies();
+      if (res.success) {
+        showToast({
+          type: 'success',
+          title: 'Proxy Live',
+          message: `${getFlagEmoji(res.countryCode)} ${res.country || proxy.countryName || proxy.host} • ${res.latencyMs}ms`,
+        });
+      } else {
+        showToast({
+          type: 'error',
+          title: 'Proxy Test Failed',
+          message: res.errorMessage || 'Could not reach proxy server.',
+        });
+      }
+    },
+    [fetchProxies, showToast]
+  );
+
+  const handleBulkUpdateFingerprint = useCallback(async () => {
+    if (selectedProfiles.length === 0) return;
+    let updatedCount = 0;
+    for (const p of selectedProfiles) {
+      await applyRefreshedFingerprint(p);
+      updatedCount++;
+    }
+    showToast({
+      type: 'success',
+      title: 'Fingerprints Updated',
+      message: `Generated fresh coherent fingerprints for ${updatedCount} profile(s).`,
+    });
+  }, [selectedProfiles, applyRefreshedFingerprint, showToast]);
+
+  const handleOpenBulkAutomation = useCallback(() => {
+    setActionTargetIds(null);
+    void fetchWorkflows();
+    setIsBulkAutomationModalOpen(true);
+  }, [fetchWorkflows]);
+
+  const handleRunBulkAutomation = useCallback(
+    async (workflowId: string, delayMs: number) => {
+      if (effectiveTargetIds.length === 0) return;
+      if (effectiveTargetIds.length === 1) {
+        await runWorkflow({ workflowId, profileId: effectiveTargetIds[0] });
+      } else {
+        await runWorkflowBatch({ workflowId, profileIds: effectiveTargetIds, delayMs });
+      }
+      setIsBulkAutomationModalOpen(false);
+      setActionTargetIds(null);
+    },
+    [effectiveTargetIds, runWorkflow, runWorkflowBatch]
   );
 
   return (
-    <div className="h-full flex flex-col bg-slate-50 dark:bg-slate-950 overflow-hidden font-sans">
+    <div className="h-full flex flex-col bg-white dark:bg-slate-950 overflow-hidden font-sans">
       <ProfileToolbar
         hasSessionToken={Boolean(accountSession?.token)}
         unassignedGuestCount={unassignedGuestProfiles?.length || 0}
@@ -929,6 +1476,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         folders={folders}
         activeFolderTab={activeFolderTab}
         onSelectFolderTab={handleSelectFolderTab}
+        onCreateFolder={handleCreateFolder}
         isFolderOverflowOpen={isFolderOverflowOpen}
         onToggleFolderOverflow={handleToggleFolderOverflow}
         onCloseFolderOverflow={handleCloseFolderOverflow}
@@ -942,32 +1490,42 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         onSearchChange={(q) => setFilter({ searchQuery: q })}
         loading={loading}
         onRefreshProfiles={handleRefreshProfiles}
-        onOpenQuickCreate={() => setIsQuickCreateOpen(true)}
-        onOpenBulkCreate={() => setIsBulkModalOpen(true)}
         onOpenUniversalImport={() => setIsUniversalImportOpen(true)}
         isSyncActive={isSyncActive}
-        onOpenSynchronizer={() => setIsSynchronizerModalOpen(true)}
+        onOpenSynchronizer={() => {
+          setSyncInitialProfileIds(undefined);
+          setIsSynchronizerModalOpen(true);
+        }}
         runningCount={runningCount}
         isOptimizingMemory={isOptimizingMemory}
         onOptimizeMemory={handleOptimizeMemory}
+        visibleColumns={visibleColumns}
+        onToggleColumn={toggleColumn}
+        onResetColumns={resetColumns}
         selectedIdsCount={selectedIds.length}
         onClearSelection={() => setSelectedIds([])}
-        onOpenStaggerLaunch={() => {
-          if (mobileModeEnabled && selectedIds.length > 1) {
-            showToast({
-              type: 'warning',
-              title: 'Mobile Mode: 1 Profile Limit',
-              message: 'Mobile Mode allows only 1 active profile at a time. Run profiles one-by-one or turn off Mobile Mode.',
-            });
-            return;
-          }
-          setIsStaggerLaunchModalOpen(true);
-        }}
+        onOpenStaggerLaunch={handleRunSelectedProfiles}
+        onRunWithSync={handleRunWithSync}
         onBulkStop={handleBulkStop}
+        onOpenBulkFolder={() => {
+          setActionTargetIds(null);
+          setIsBulkFolderModalOpen(true);
+        }}
         onOpenBulkProxy={() => setIsBulkProxyModalOpen(true)}
-        onOpenBulkEdit={() => setIsBulkEditModalOpen(true)}
-        onOpenBulkWarm={() => setIsBulkWarmModalOpen(true)}
+        onOpenBulkShare={() => {
+          setActionTargetIds(null);
+          setIsBulkShareModalOpen(true);
+        }}
+        onOpenBulkTags={() => setIsBulkTagsModalOpen(true)}
+        onOpenBulkExtensions={() => setIsBulkExtensionsModalOpen(true)}
+        onOpenBulkBookmarks={() => setIsBulkBookmarksModalOpen(true)}
+        onOpenBulkRename={() => setIsBulkRenameModalOpen(true)}
+        onBulkClone={handleBulkClone}
+        onBulkExportProfiles={handleBulkExportProfiles}
+        onBulkExportCookies={handleBulkExportCookies}
+        onBulkUpdateFingerprint={handleBulkUpdateFingerprint}
         onOpenBulkDelete={() => setIsBulkDeleteModalOpen(true)}
+        onOpenBulkAutomation={handleOpenBulkAutomation}
       />
 
       {activeFolderTab === 'CLOUD_SYNC' ? (
@@ -977,7 +1535,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           </Suspense>
         </div>
       ) : activeFolderTab === 'STARTER_TEMPLATES' || profiles.length === 0 ? (
-        <div className="flex-1 overflow-auto bg-slate-950">
+        <div className="flex-1 overflow-auto bg-slate-50 dark:bg-slate-950">
           <Suspense fallback={<PageLoadingFallback label="Loading Templates..." />}>
             <StarterProfilesSection
               onNavigate={onNavigate}
@@ -993,7 +1551,9 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           loading={loading}
           filteredProfiles={filteredProfiles}
           paginatedProfiles={paginatedProfiles}
+          proxies={proxies}
           proxyMap={proxyMap}
+          visibleColumns={visibleColumns}
           selectedIdSet={selectedIdSet}
           mobileModeEnabled={mobileModeEnabled}
           launchingMobileId={launchingMobileId}
@@ -1014,39 +1574,53 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           onPrevPage={handlePrevPage}
           onNextPage={handleNextPage}
           onContextMenu={handleRowContextMenu}
+          onOpenMoreMenu={handleOpenMoreMenu}
+          onOpenQuickSettings={handleOpenQuickSettings}
           onRunOrStop={handleRunOrStop}
+          onSaveNote={handleSaveProfileNote}
           onPingProxy={handlePingProxy}
-          onOpenUniversalProxy={setUniversalProxyModalProfile}
+          onAssignProxy={handleAssignProxyToProfile}
+          onOpenAddProxy={handleOpenAddProxyForProfile}
+          onOpenEditProxy={handleOpenEditProxyForProfile}
           onPasteFromClipboard={handlePasteFromClipboard}
-          onOpenWarmer={setWarmerTargetProfile}
-          onOpenStealthTest={setStealthTestProfile}
-          onBackupToCloud={handleBackupToCloud}
+          onNavigateToProxies={handleNavigateToProxies}
           onOpenSettings={handleOpenSettings}
-          onTestProxyForProfile={handleTestProxyForProfile}
+          onOpenFolderForProfile={handleOpenFolderForProfile}
+          onOpenShareForProfile={handleOpenShareForProfile}
           onClone={handleClone}
+          onOpenCookies={handleExportCookies}
+          onOpenHistory={handleOpenHistory}
+          onCopyRunLink={handleCopyRunLink}
+          onCopyProfileId={handleCopyProfileId}
+          onTogglePin={handleTogglePin}
           onDelete={setDeleteTargetId}
+          onOpenAutomationForProfile={handleOpenAutomationForProfile}
           contextMenu={contextMenu}
           onCloseContextMenu={handleCloseContextMenu}
-          onStopProfile={stopProfile}
-          onCopyProxy={handleCopyProxy}
-          onExportCookies={handleExportCookies}
         />
       )}
 
       <Suspense fallback={null}>
-        {proxyModalProfile && (
+        {proxyConfigTarget && (
           <ProxyConfigModal
-            profile={proxyModalProfile}
-            initialProxy={proxyModalProfile.settings?.network?.proxyId ? proxyMap.get(proxyModalProfile.settings.network.proxyId) : undefined}
+            profile={proxyConfigTarget.profile}
+            initialProxy={proxyConfigTarget.initialProxy}
             isOpen={true}
-            onClose={() => setProxyModalProfile(null)}
+            onClose={() => setProxyConfigTarget(null)}
           />
         )}
         {isUniversalImportOpen && (
           <UniversalBulkImportModal isOpen={true} onClose={() => setIsUniversalImportOpen(false)} />
         )}
         {isSynchronizerModalOpen && (
-          <SynchronizerModal isOpen={true} onClose={() => setIsSynchronizerModalOpen(false)} />
+          <SynchronizerModal
+            isOpen={true}
+            initialProfileIds={syncInitialProfileIds}
+            onClose={() => {
+              setIsSynchronizerModalOpen(false);
+              setSyncInitialProfileIds(undefined);
+            }}
+          />
         )}
       </Suspense>
 
@@ -1079,36 +1653,6 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         />
       )}
 
-      {stealthTestProfile && (
-        <StealthTesterModal
-          profile={stealthTestProfile}
-          onClose={() => setStealthTestProfile(null)}
-          onLaunchChecker={handleLaunchStealthChecker}
-        />
-      )}
-
-      {warmerTargetProfile && (
-        <SingleWarmerModal
-          profile={warmerTargetProfile}
-          warmerMode={warmerMode}
-          isWarming={isWarming}
-          onChangeMode={setWarmerMode}
-          onClose={() => setWarmerTargetProfile(null)}
-          onStart={handleExecuteSingleWarmup}
-        />
-      )}
-
-      {isBulkWarmModalOpen && (
-        <BulkWarmerModal
-          selectedCount={selectedIds.length}
-          warmerMode={warmerMode}
-          isWarming={isWarming}
-          onChangeMode={setWarmerMode}
-          onClose={() => setIsBulkWarmModalOpen(false)}
-          onStart={handleExecuteBulkWarmup}
-        />
-      )}
-
       {isStaggerLaunchModalOpen && (
         <StaggerLaunchModal
           selectedCount={selectedIds.length}
@@ -1129,12 +1673,79 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         />
       )}
 
-      {isBulkEditModalOpen && (
-        <BulkEditModal
-          selectedCount={selectedIds.length}
-          isSaving={isBulkEditSaving}
-          onClose={() => setIsBulkEditModalOpen(false)}
-          onSave={handleExecuteBulkEdit}
+      {isBulkFolderModalOpen && (
+        <BulkFolderModal
+          selectedCount={effectiveTargetIds.length}
+          existingFolders={folders}
+          isSaving={isBulkActionSaving}
+          onClose={() => {
+            setIsBulkFolderModalOpen(false);
+            setActionTargetIds(null);
+          }}
+          onApply={handleBulkFolderSave}
+        />
+      )}
+
+      {isBulkTagsModalOpen && (
+        <BulkTagsModal
+          selectedProfiles={selectedProfiles}
+          isSaving={isBulkActionSaving}
+          onClose={() => setIsBulkTagsModalOpen(false)}
+          onSave={handleBulkTagsSave}
+        />
+      )}
+
+      {isBulkExtensionsModalOpen && (
+        <BulkExtensionsModal
+          selectedProfiles={selectedProfiles}
+          onClose={() => setIsBulkExtensionsModalOpen(false)}
+          onInstallWebStore={handleBulkInstallWebStore}
+          onInstallLocal={handleBulkInstallLocalExt}
+          onRemoveExtension={handleBulkRemoveExt}
+        />
+      )}
+
+      {isBulkBookmarksModalOpen && (
+        <BulkBookmarksModal
+          selectedProfiles={selectedProfiles}
+          isSaving={isBulkActionSaving}
+          onClose={() => setIsBulkBookmarksModalOpen(false)}
+          onSave={handleBulkBookmarksSave}
+        />
+      )}
+
+      {isBulkRenameModalOpen && (
+        <BulkRenameModal
+          selectedProfiles={selectedProfiles}
+          isSaving={isBulkActionSaving}
+          onClose={() => setIsBulkRenameModalOpen(false)}
+          onSaveSingle={handleBulkRenameSingle}
+          onSaveBatch={handleBulkRenameBatch}
+        />
+      )}
+
+      {isBulkShareModalOpen && (
+        <BulkShareModal
+          selectedProfiles={effectiveTargetProfiles}
+          onClose={() => {
+            setIsBulkShareModalOpen(false);
+            setActionTargetIds(null);
+          }}
+          onNavigate={onNavigate}
+          onShare={handleBulkShareSave}
+        />
+      )}
+
+      {isBulkAutomationModalOpen && (
+        <BulkAutomationModal
+          selectedProfiles={effectiveTargetProfiles}
+          workflows={workflows}
+          onClose={() => {
+            setIsBulkAutomationModalOpen(false);
+            setActionTargetIds(null);
+          }}
+          onNavigate={onNavigate}
+          onRunWorkflow={handleRunBulkAutomation}
         />
       )}
 
@@ -1163,14 +1774,6 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
         onCancel={() => setIsBulkDeleteModalOpen(false)}
       />
 
-      {isWarming && (
-        <CookieWarmerIndicator
-          warmerMode={warmerMode}
-          targetProfileName={warmerTargetProfile?.name}
-          selectedCount={selectedIds.length}
-        />
-      )}
-
       <ConfirmModal
         isOpen={Boolean(mobileConflictTarget)}
         title="Mobile Mode: Stop Running Profile First?"
@@ -1186,6 +1789,34 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           if (!isSwitchingMobileProfile) setMobileConflictTarget(null);
         }}
       />
+
+      {quickDrawerProfile && (
+        <QuickProfileDrawer
+          profile={quickDrawerProfile}
+          proxies={proxies}
+          proxy={
+            quickDrawerProfile.settings?.network?.proxyId
+              ? proxyMap.get(quickDrawerProfile.settings.network.proxyId)
+              : undefined
+          }
+          folders={folders}
+          onClose={closeQuickDrawer}
+          onUpdateProfile={updateProfile}
+          onCreateFolder={handleCreateFolder}
+          onRunOrStop={handleRunOrStop}
+          onRefreshFingerprint={handleRefreshProfileFingerprint}
+          onOpenProxySelector={setUniversalProxyModalProfile}
+          onPasteProxyFromClipboard={handlePasteFromClipboard}
+          onAssignProxy={handleAssignProxyToProfile}
+          onTestProxy={handleTestProxyItem}
+          onOpenCookies={handleExportCookies}
+          onOpenHistory={handleOpenHistory}
+          onOpenFullSettings={handleOpenSettings}
+          onClone={handleClone}
+          onDelete={setDeleteTargetId}
+          onShowToast={showToast}
+        />
+      )}
     </div>
   );
 };

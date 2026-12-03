@@ -59,6 +59,18 @@ export {
 } from './cloud-sync/sync-restore.js';
 
 export {
+  PROFILE_CACHE_FILENAME,
+  type ProfileCacheMetadata,
+  getProfileCacheMetadataPath,
+  normalizeEpochMs,
+  readProfileCacheMetadata,
+  readProfileCacheMetadataAsync,
+  writeProfileCacheMetadata,
+  writeProfileCacheMetadataAsync,
+  isLocalProfileCacheFresh,
+} from './cloud-sync/sync-cache.js';
+
+export {
   getActiveLockHeartbeatCount,
   acquireCloudLock,
   renewCloudLock,

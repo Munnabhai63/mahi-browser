@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Profile, ProfileSettings, PartialProfileSettings } from '../10_CONFIG/shared/types/profile.js';
+import { normalizeCustomStartupUrls } from '../10_CONFIG/shared/utils/launch-arguments.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 
 interface ChromiumPreferencesDocument {
@@ -64,7 +65,15 @@ export function injectNativeStealthPreferences(
   storageDir: string,
   profile: Profile,
   settings: StealthPreferencesInputSettings,
-  proxyIp?: string
+  proxyIp?: string,
+  options?: {
+    dnsServer?: string;
+    proxyPref?: {
+      mode: 'fixed_servers' | 'direct';
+      server?: string;
+      bypassList?: string;
+    };
+  }
 ): void {
   try {
     const defaultDir = path.join(storageDir, 'Default');
@@ -229,10 +238,10 @@ export function injectNativeStealthPreferences(
 
       // 9. Media Devices Enumeration
       mediaDevices: {
-        enable: true,
-        audioInputs: 1,
-        audioOutputs: 1,
-        videoInputs: 1,
+        enable: fp.mediaDevices?.enableMasking !== false,
+        audioInputs: typeof fp.mediaDevices?.audioInputs === 'number' ? fp.mediaDevices.audioInputs : 1,
+        audioOutputs: typeof fp.mediaDevices?.audioOutputs === 'number' ? fp.mediaDevices.audioOutputs : 1,
+        videoInputs: typeof fp.mediaDevices?.videoInputs === 'number' ? fp.mediaDevices.videoInputs : 1,
         uid: `mahi_media_${profile.id.substring(0, 8)}`,
       },
 
@@ -250,8 +259,9 @@ export function injectNativeStealthPreferences(
         flash_enable: false,
       },
       profile_id: profile.id,
-      startupUrl: '',
-      startup_urls: [],
+      startupUrl: normalizeCustomStartupUrls(settings?.browser?.startupUrl)[0] || '',
+      startup_urls: normalizeCustomStartupUrls(settings?.browser?.startupUrl, settings?.browser?.startupUrls),
+      ...(options?.dnsServer ? { dns: options.dnsServer } : {}),
     };
 
     // Timezone injection
@@ -265,25 +275,62 @@ export function injectNativeStealthPreferences(
     if (settings?.permissions?.geolocationData) {
       const geo = settings.permissions.geolocationData;
       nativeMahiStealthConfig.geoLocation = {
-        mode: 'prompt',
+        mode: settings.permissions.geolocation || 'prompt',
+        fillBasedOnIp: geo.fillBasedOnIp ?? !geo.customize,
+        customize: Boolean(geo.customize),
         latitude: geo.latitude,
         longitude: geo.longitude,
         accuracy: geo.accuracy || 100,
       };
     }
 
-    // WebRTC Public IP & ICE blackhole spoofing
-    if (proxyIp) {
+    // WebRTC mode & Public IP / ICE blackhole spoofing
+    const configuredWebrtc = (settings?.network?.webrtc || '').toLowerCase();
+    if (configuredWebrtc === 'disabled') {
+      nativeMahiStealthConfig.webrtc = {
+        enable: false,
+        mode: 'disabled',
+        isEmptyIceList: true,
+        should_fill_empty_ice_list: true,
+      };
+    } else if (
+      proxyIp ||
+      configuredWebrtc === 'based_on_ip' ||
+      configuredWebrtc === 'public_interface_only' ||
+      configuredWebrtc === 'default_public_interface_only' ||
+      configuredWebrtc === 'disable_non_proxied_udp' ||
+      configuredWebrtc === 'proxy_only'
+    ) {
       nativeMahiStealthConfig.webrtc = {
         enable: true,
         mode: 'alerted',
-        publicIP: proxyIp,
+        fillBasedOnIp: configuredWebrtc === 'based_on_ip' || configuredWebrtc === 'public_interface_only' || Boolean(proxyIp),
+        ...(proxyIp ? { publicIP: proxyIp } : {}),
         should_fill_empty_ice_list: true,
       };
-      nativeMahiStealthConfig.network = {
-        enable: true,
-        mask: true,
-      };
+      if (proxyIp) {
+        nativeMahiStealthConfig.network = {
+          enable: true,
+          mask: true,
+        };
+      }
+    }
+
+    // Chrome >= 135 Preferences.proxy support
+    if (options?.proxyPref) {
+      if (options.proxyPref.mode === 'fixed_servers' && options.proxyPref.server) {
+        prefs.proxy = {
+          mode: 'fixed_servers',
+          server: options.proxyPref.server,
+          bypass_list: options.proxyPref.bypassList || '<-loopback>',
+        };
+        nativeMahiStealthConfig.proxy = {
+          mode: 'fixed_servers',
+          server: options.proxyPref.server,
+        };
+      } else if (options.proxyPref.mode === 'direct') {
+        prefs.proxy = { mode: 'direct' };
+      }
     }
 
     // Attach native schema to the root of Chromium Preferences
@@ -297,6 +344,7 @@ export function injectNativeStealthPreferences(
       }
       prefs.intl.accept_languages = languagesList.join(',');
       prefs.intl.selected_languages = languagesList.join(',');
+      prefs.intl.app_locale = languagesList[0];
     }
 
     // Disable HTTPS-First Mode interstitial to allow seamless proxy & HTTP testing

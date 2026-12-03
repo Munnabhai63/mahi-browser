@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { getProfiles } from '../../02_BROWSER/services/profile-service.js';
+import { getProfileById, getProfiles } from '../../02_BROWSER/services/profile-service.js';
+import { isLocalProfileCacheFresh } from './sync-cache.js';
 import {
   log,
   pathExists,
@@ -231,8 +232,19 @@ export async function syncProfileIfCloudNewer(profileId: string): Promise<boolea
     const payload = JSON.parse(res.body.toString('utf8'));
     const cloudProfile = payload.profile || payload.data || payload;
     const cloudVersion = cloudProfile.current_version || cloudProfile.version || 0;
+    const cloudLastDate =
+      cloudProfile.lastDate ?? cloudProfile.last_date ?? cloudProfile.updated_at ?? cloudProfile.updatedAt;
 
     if (cloudVersion > binding.lastSyncedVersion) {
+      const localProfile = getProfileById(profileId);
+      if (
+        localProfile?.storagePath &&
+        cloudLastDate &&
+        isLocalProfileCacheFresh(localProfile.storagePath, cloudLastDate, cloudVersion)
+      ) {
+        return false;
+      }
+
       broadcastProgress({
         stage: 'DOWNLOADING',
         profileId,
@@ -240,7 +252,12 @@ export async function syncProfileIfCloudNewer(profileId: string): Promise<boolea
         message: `Newer cloud version detected (v${cloudVersion} > v${binding.lastSyncedVersion}). Synchronizing profile before launch...`,
       });
 
-      await downloadAndRestoreProfile(binding.cloudProfileId, { targetLocalProfileId: profileId });
+      await downloadAndRestoreProfile(binding.cloudProfileId, {
+        targetLocalProfileId: profileId,
+        skipIfCacheFresh: Boolean(cloudLastDate),
+        cloudLastDate,
+        version: cloudVersion,
+      });
       return true;
     }
 

@@ -94,6 +94,29 @@ function parseBuilderYamlManifest(ymlContent) {
   return { version, releaseDate, path: topPath, sha512: topSha512, files };
 }
 
+function resolveChangelogReleaseNotes(version) {
+  try {
+    const changelogPath = path.join(__dirname, '..', 'CHANGELOG.md');
+    if (!fs.existsSync(changelogPath)) return null;
+    const raw = fs.readFileSync(changelogPath, 'utf8');
+    const escaped = String(version).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const headingMatch = raw.match(new RegExp(`^##\\s+\\[?v?${escaped}\\]?[^\\r\\n]*$`, 'm'));
+    if (!headingMatch || headingMatch.index === undefined) return null;
+    const afterHeading = raw.slice(headingMatch.index + headingMatch[0].length);
+    const nextHeadingIdx = afterHeading.search(/^##\s+/m);
+    const section = (nextHeadingIdx >= 0 ? afterHeading.slice(0, nextHeadingIdx) : afterHeading).trim();
+    const bullets = section
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('- '))
+      .map((line) => line.slice(2).trim())
+      .filter(Boolean);
+    return bullets.length > 0 ? bullets.join('\n') : null;
+  } catch {
+    return null;
+  }
+}
+
 function generateReleaseManifest(options = {}) {
   const releaseDir = options.releaseDir || path.join(__dirname, '..', 'release');
   const pkgPath = path.join(__dirname, '..', 'package.json');
@@ -104,6 +127,7 @@ function generateReleaseManifest(options = {}) {
   const releaseNotes =
     options.releaseNotes ||
     process.env.MAHI_RELEASE_NOTES ||
+    resolveChangelogReleaseNotes(version) ||
     `MAHI Browser v${version}: Stability, anti-detect fingerprint, and security updates.`;
 
   if (!fs.existsSync(releaseDir)) {

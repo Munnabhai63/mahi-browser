@@ -132,7 +132,9 @@ import type {
   TeamWorkspaceMember,
   TeamRole,
   TeamWorkspaceInvitation,
+  TeamWorkspaceInviteOptions,
   TeamWorkspaceInviteResult,
+  TeamWorkspaceInvitePreview,
   TeamProfileShare,
   TeamWorkspaceAuditLog,
 } from './workspace.js';
@@ -356,14 +358,17 @@ export interface MahiBrowserAPI {
   teamWorkspaceDelete: (workspaceId: string) => Promise<boolean>;
   teamWorkspaceTransferOwnership: (workspaceId: string, newOwnerId: string) => Promise<boolean>;
   teamWorkspaceGetMembers: (workspaceId: string) => Promise<TeamWorkspaceMember[]>;
-  teamWorkspaceInviteMember: (workspaceId: string, email: string, role: TeamRole) => Promise<TeamWorkspaceInviteResult>;
+  teamWorkspaceInviteMember: (workspaceId: string, email: string, role: TeamRole, options?: TeamWorkspaceInviteOptions) => Promise<TeamWorkspaceInviteResult>;
   teamWorkspaceUpdateMemberRole: (workspaceId: string, memberUserId: string, role: TeamRole) => Promise<boolean>;
   teamWorkspaceRemoveMember: (workspaceId: string, memberUserId: string) => Promise<boolean>;
   teamWorkspaceListInvitations: (workspaceId: string) => Promise<TeamWorkspaceInvitation[]>;
   teamWorkspaceRevokeInvitation: (workspaceId: string, inviteId: string) => Promise<boolean>;
+  teamWorkspacePreviewInvitation: (token: string) => Promise<TeamWorkspaceInvitePreview>;
   teamWorkspaceAcceptInvitation: (token: string) => Promise<{ success: boolean; workspaceId: string; role: TeamRole }>;
+  teamWorkspaceConsumePendingInvite: () => Promise<string | null>;
+  onWorkspaceInviteReceived: (callback: (payload: { token: string }) => void) => () => void;
   teamWorkspaceListProfiles: (workspaceId: string) => Promise<TeamProfileShare[]>;
-  teamWorkspaceShareProfile: (workspaceId: string, input: { cloudProfileId: string; permissionLevel?: 'VIEW' | 'RUN' | 'EDIT' | 'ADMIN'; encryptedKeyEnvelope: string }) => Promise<TeamProfileShare>;
+  teamWorkspaceShareProfile: (workspaceId: string, input: { cloudProfileId: string; localProfileId?: string; permissionLevel?: 'VIEW' | 'RUN' | 'EDIT' | 'ADMIN'; encryptedKeyEnvelope?: string }) => Promise<TeamProfileShare>;
   teamWorkspaceRevokeProfileShare: (workspaceId: string, cloudProfileId: string) => Promise<boolean>;
   teamWorkspaceGetAuditLogs: (workspaceId: string, limit?: number) => Promise<TeamWorkspaceAuditLog[]>;
 

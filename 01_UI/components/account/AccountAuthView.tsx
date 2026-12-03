@@ -102,14 +102,14 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
     <div>
       {/* Top Navigation Tabs: Sign In is Primary, Create Account is Secondary */}
       {(activeTab === 'signup' || activeTab === 'signin') && (
-        <div className="flex p-1 bg-slate-950 rounded-2xl mb-5 border border-slate-800">
+        <div className="flex p-1 bg-slate-100 dark:bg-slate-950 rounded-2xl mb-5 border border-slate-200 dark:border-slate-800">
           <button
             type="button"
             onClick={() => { onSetActiveTab('signin'); onClearNotices(); }}
             className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition ${
               activeTab === 'signin'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Sign In to Existing Account
@@ -119,8 +119,8 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
             onClick={() => { onSetActiveTab('signup'); onClearNotices(); }}
             className={`flex-1 py-2.5 text-xs font-bold rounded-xl transition ${
               activeTab === 'signup'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-white'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             Create Account with Email
@@ -130,7 +130,7 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
 
       {/* Error Alert */}
       {errorMessage && (
-        <div className="p-3 mb-4 rounded-xl bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs flex items-start gap-2">
+        <div className="p-3 mb-4 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/80 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2">
           <AlertTriangle size={15} className="shrink-0 mt-0.5" />
           <div className="flex-1">
             <span>{errorMessage}</span>
@@ -139,7 +139,7 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                 <button
                   type="button"
                   onClick={onSwitchDeviceClick}
-                  className="px-3 py-1 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-[11px] font-bold transition"
+                  className="px-3 py-1 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-[0.6875rem] font-bold transition"
                 >
                   Switch Active Device to this PC
                 </button>
@@ -151,8 +151,8 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
 
       {/* Success Info Alert */}
       {successInfo && (
-        <div className="p-3 mb-4 rounded-xl bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs flex items-start gap-2">
-          <CheckCircle2 size={15} className="shrink-0 mt-0.5" />
+        <div className="p-3 mb-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/80 text-emerald-800 dark:text-emerald-300 text-xs flex items-start gap-2">
+          <CheckCircle2 size={15} className="shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
           <span>{successInfo}</span>
         </div>
       )}
@@ -160,8 +160,8 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
       {/* TAB 1: SIGN IN (PRIMARY / DEFAULT) */}
       {activeTab === 'signin' && (
         <div className="space-y-4">
-          <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80">
-            <p className="text-xs text-slate-300 leading-relaxed">
+          <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200/80 dark:border-slate-800/80">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Use the same MAHI account you created on our website. All your profiles, trial days, and entitlements sync automatically.
             </p>
           </div>
@@ -171,22 +171,22 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
             type="button"
             onClick={onGoogleLogin}
             disabled={isLoading || isGoogleLoading}
-            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs shadow-md transition flex items-center justify-center gap-2.5 active:scale-[0.99]"
+            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-950 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 font-bold text-xs shadow-xs transition flex items-center justify-center gap-2.5 active:scale-[0.99]"
           >
             <GoogleLogoIcon />
             <span>{isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
           </button>
 
           {isGoogleLoading && (
-            <div className="p-3 rounded-xl bg-teal-950/40 border border-teal-800/60 flex items-center justify-between text-xs text-teal-300 animate-fadeIn">
+            <div className="p-3 rounded-xl bg-sky-50 dark:bg-teal-950/40 border border-sky-200 dark:border-teal-800/60 flex items-center justify-between text-xs text-sky-900 dark:text-teal-300 animate-fadeIn">
               <div className="flex items-center gap-2">
-                <span className="inline-block w-2 h-2 rounded-full bg-teal-400 animate-ping" />
+                <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
                 <span>Sign in in browser window to continue...</span>
               </div>
               <button
                 type="button"
                 onClick={onCancelGoogleLogin}
-                className="text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800"
+                className="text-[0.6875rem] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
               >
                 Cancel
               </button>
@@ -195,16 +195,16 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
 
           {/* Or Divider */}
           <div className="flex items-center gap-3 my-1">
-            <div className="flex-1 h-px bg-slate-800"></div>
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">or sign in with email</span>
-            <div className="flex-1 h-px bg-slate-800"></div>
+            <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800"></div>
+            <span className="text-[0.625rem] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">or sign in with email</span>
+            <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800"></div>
           </div>
 
           <form onSubmit={onLoginSubmit} className="space-y-3.5">
             <div>
-              <label htmlFor="field-003" className="block text-xs font-semibold text-slate-400 mb-1">Email Address</label>
+              <label htmlFor="field-003" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Email Address</label>
               <div className="relative">
-                <Mail size={15} className="absolute left-3.5 top-3 text-slate-500" />
+                <Mail size={15} className="absolute left-3.5 top-3 text-slate-400" />
                 <input
                   id="field-003"
                   type="email"
@@ -212,24 +212,24 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                   value={email}
                   onChange={(e) => onEmailChange(e.target.value)}
                   placeholder="yourname@domain.com"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                  className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
                 />
               </div>
             </div>
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label htmlFor="field-004" className="text-xs font-semibold text-slate-400">Password</label>
+                <label htmlFor="field-004" className="text-xs font-semibold text-slate-600 dark:text-slate-400">Password</label>
                 <button
                   type="button"
                   onClick={() => { onSetActiveTab('forgot'); onClearNotices(); }}
-                  className="text-[11px] text-teal-400 hover:underline"
+                  className="text-[0.6875rem] text-emerald-600 dark:text-teal-400 hover:underline font-medium"
                 >
                   Forgot Password?
                 </button>
               </div>
               <div className="relative">
-                <Lock size={15} className="absolute left-3.5 top-3 text-slate-500" />
+                <Lock size={15} className="absolute left-3.5 top-3 text-slate-400" />
                 <input
                   id="field-004"
                   type="password"
@@ -237,7 +237,7 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                   value={password}
                   onChange={(e) => onPasswordChange(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                  className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
                 />
               </div>
             </div>
@@ -245,15 +245,15 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-950/40 transition flex items-center justify-center gap-2 mt-1"
+              className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm shadow-emerald-600/20 transition flex items-center justify-center gap-2 mt-1"
             >
               {isLoading ? <span>Signing In...</span> : <span>Sign In</span>}
             </button>
 
             {/* Web Token Paste Option (For smooth desktop handoff from browser) */}
             {showTokenInput ? (
-              <div className="mt-3 p-3 rounded-xl bg-slate-950 border border-teal-800/60 space-y-2">
-                <label htmlFor="field-005" className="block text-[11px] font-semibold text-teal-400">
+              <div className="mt-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-teal-800/60 space-y-2">
+                <label htmlFor="field-005" className="block text-[0.6875rem] font-semibold text-emerald-700 dark:text-teal-400">
                   Paste Session Token from Browser:
                 </label>
                 <div className="flex gap-2">
@@ -263,13 +263,13 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                     value={tokenInput}
                     onChange={(e) => onTokenInputChange(e.target.value)}
                     placeholder="Paste token from web dashboard"
-                    className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono placeholder-slate-600 focus:outline-none focus:border-teal-500"
+                    className="flex-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white font-mono placeholder:text-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     type="button"
                     onClick={onTokenLoginSubmit}
                     disabled={isLoading}
-                    className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
                   >
                     Connect
                   </button>
@@ -280,36 +280,36 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                 <button
                   type="button"
                   onClick={onShowTokenInput}
-                  className="text-[11px] text-slate-500 hover:text-slate-300 underline"
+                  className="text-[0.6875rem] text-slate-500 hover:text-slate-800 dark:hover:text-slate-300 underline"
                 >
                   Have a session token from website? Paste it here
                 </button>
               </div>
             )}
 
-            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-800/60">
+            <div className="flex items-center justify-between text-[0.6875rem] text-slate-500 pt-2 border-t border-slate-200/80 dark:border-slate-800/60">
               <button
                 type="button"
                 onClick={() => { onSetActiveTab('verify'); onClearErrorOnly(); }}
-                className="text-slate-400 hover:text-emerald-400"
+                className="text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400"
               >
                 Verify Email Token
               </button>
               <button
                 type="button"
                 onClick={() => { onSetActiveTab('reset'); onClearErrorOnly(); }}
-                className="text-slate-400 hover:text-teal-400"
+                className="text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-teal-400"
               >
                 Have a Reset Code?
               </button>
             </div>
 
-            <div className="pt-2 text-center text-[11px] text-slate-400">
+            <div className="pt-2 text-center text-[0.6875rem] text-slate-500 dark:text-slate-400">
               <span>Don't have an account yet? </span>
               <button
                 type="button"
                 onClick={() => { onSetActiveTab('signup'); onClearErrorOnly(); }}
-                className="text-emerald-400 hover:underline font-bold"
+                className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold"
               >
                 Create Account (7-Day Trial)
               </button>
@@ -321,22 +321,22 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
       {/* TAB 2: SIGN UP (SECONDARY) */}
       {activeTab === 'signup' && (
         <div>
-          <div className="p-4 rounded-2xl bg-gradient-to-b from-emerald-950/40 to-slate-900 border border-emerald-800/50 mb-4">
-            <div className="flex items-center gap-2 mb-2 text-emerald-400">
+          <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-gradient-to-b dark:from-emerald-950/40 dark:to-slate-900 border border-emerald-200/80 dark:border-emerald-800/50 mb-4">
+            <div className="flex items-center gap-2 mb-2 text-emerald-700 dark:text-emerald-400">
               <Sparkles size={16} />
-              <h4 className="font-bold text-sm text-white">Start Your 7-Day Free Trial</h4>
+              <h4 className="font-bold text-sm text-slate-900 dark:text-white">Start Your 7-Day Free Trial</h4>
             </div>
-            <ul className="text-xs text-slate-300 space-y-1.5">
+            <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
               <li className="flex items-center gap-2">
-                <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span><strong>50 anti-detect profiles</strong> with isolated fingerprints &amp; unlimited tabs</span>
               </li>
               <li className="flex items-center gap-2">
-                <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span><strong>Encrypted cloud session sync</strong> across devices</span>
               </li>
               <li className="flex items-center gap-2">
-                <CheckCircle2 size={13} className="text-emerald-400 shrink-0" />
+                <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <span>Starter, Growth &amp; Ultimate plans available anytime</span>
               </li>
             </ul>
@@ -347,23 +347,23 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
             type="button"
             onClick={onGoogleLogin}
             disabled={isLoading || isGoogleLoading}
-            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs shadow-md transition flex items-center justify-center gap-2.5 active:scale-[0.99] mb-3"
+            className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-950 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 font-bold text-xs shadow-xs transition flex items-center justify-center gap-2.5 active:scale-[0.99] mb-3"
           >
             <GoogleLogoIcon />
             <span>{isGoogleLoading ? 'Connecting to Google...' : 'Continue with Google (Start 7-Day Trial)'}</span>
           </button>
 
           <div className="flex items-center gap-3 mb-3">
-            <div className="flex-1 h-px bg-slate-800"></div>
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">or register with email</span>
-            <div className="flex-1 h-px bg-slate-800"></div>
+            <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800"></div>
+            <span className="text-[0.625rem] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">or register with email</span>
+            <div className="flex-1 h-px bg-slate-200 dark:bg-slate-800"></div>
           </div>
 
           <form onSubmit={onSignupSubmit} className="space-y-3.5">
             <div>
-              <label htmlFor="field-006" className="block text-xs font-semibold text-slate-400 mb-1">Email Address</label>
+              <label htmlFor="field-006" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Email Address</label>
               <div className="relative">
-                <Mail size={15} className="absolute left-3.5 top-3 text-slate-500" />
+                <Mail size={15} className="absolute left-3.5 top-3 text-slate-400" />
                 <input
                   id="field-006"
                   type="email"
@@ -371,16 +371,16 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                   value={email}
                   onChange={(e) => onEmailChange(e.target.value)}
                   placeholder="yourname@domain.com"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                  className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label htmlFor="field-007" className="block text-xs font-semibold text-slate-400 mb-1">Password</label>
+                <label htmlFor="field-007" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Password</label>
                 <div className="relative">
-                  <Lock size={15} className="absolute left-3.5 top-3 text-slate-500" />
+                  <Lock size={15} className="absolute left-3.5 top-3 text-slate-400" />
                   <input
                     id="field-007"
                     type="password"
@@ -389,15 +389,15 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                     value={password}
                     onChange={(e) => onPasswordChange(e.target.value)}
                     placeholder="Min 8 chars"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                    className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
                   />
                 </div>
               </div>
 
               <div>
-                <label htmlFor="field-008" className="block text-xs font-semibold text-slate-400 mb-1">Confirm Password</label>
+                <label htmlFor="field-008" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Confirm Password</label>
                 <div className="relative">
-                  <Lock size={15} className="absolute left-3.5 top-3 text-slate-500" />
+                  <Lock size={15} className="absolute left-3.5 top-3 text-slate-400" />
                   <input
                     id="field-008"
                     type="password"
@@ -406,7 +406,7 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
                     value={confirmPassword}
                     onChange={(e) => onConfirmPasswordChange(e.target.value)}
                     placeholder="Re-type"
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
+                    className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder-slate-600 focus:outline-none focus:border-emerald-500 transition"
                   />
                 </div>
               </div>
@@ -415,17 +415,17 @@ export const AccountAuthView: React.FC<AccountAuthViewProps> = ({
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-lg shadow-emerald-950 transition flex items-center justify-center gap-2 mt-2"
+              className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm shadow-emerald-600/20 transition flex items-center justify-center gap-2 mt-2"
             >
               {isLoading ? <span>Creating Account...</span> : <span>Create Account & Start Trial</span>}
             </button>
 
-            <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+            <div className="flex items-center justify-between text-[0.6875rem] text-slate-500 pt-1">
               <span>Already registered on website?</span>
               <button
                 type="button"
                 onClick={() => { onSetActiveTab('signin'); onClearErrorOnly(); }}
-                className="text-emerald-400 hover:underline font-bold"
+                className="text-emerald-600 dark:text-emerald-400 hover:underline font-bold"
               >
                 Sign In with existing account
               </button>

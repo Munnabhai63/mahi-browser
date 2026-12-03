@@ -167,9 +167,11 @@ export async function launchCamoufoxProfile(
     const finalUserJs = cleanedUserJs ? `${cleanedUserJs}\n\n${prefLines.join('\n')}\n` : `${prefLines.join('\n')}\n`;
     fs.writeFileSync(userJsPath, finalUserJs, 'utf8');
 
-    // Startup URL
-    const startupUrl = settings?.browser?.startupUrl?.trim() || 'about:blank';
-    args.push(startupUrl);
+    // Startup URL (only push when explicitly set and non-blank)
+    const rawStartup = settings?.browser?.startupUrl?.trim() || '';
+    if (rawStartup && rawStartup.toLowerCase() !== 'about:blank' && rawStartup.toLowerCase() !== 'chrome://newtab') {
+      args.push(rawStartup);
+    }
 
     // Resolve ISO 3166-1 alpha-2 region code and base language
     const rawLang = loc.language || 'en-US';

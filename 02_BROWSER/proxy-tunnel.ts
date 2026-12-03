@@ -205,8 +205,17 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
       }
     };
     clientReq.on('aborted', destroyUpstream);
+    clientReq.on('error', destroyUpstream);
     clientRes.on('close', () => {
       if (!clientRes.writableEnded) destroyUpstream();
+    });
+
+    proxyReq.on('timeout', () => {
+      destroyUpstream();
+      if (!clientRes.headersSent) {
+        clientRes.writeHead(504, { 'Content-Type': 'text/plain' });
+        clientRes.end('Proxy Tunnel Error: Upstream timeout');
+      }
     });
 
     proxyReq.on('error', (err) => {
@@ -345,6 +354,7 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
     upstreamSocket.on('timeout', () => {
       cleanupSockets('Upstream socket timeout');
     });
+    upstreamSocket.on('close', () => cleanupSockets());
 
     clientSocket.on('error', (err) => cleanupSockets(`Client error: ${err.message}`));
     clientSocket.on('close', () => cleanupSockets());
@@ -384,3 +394,9 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
     },
   };
 }
+
+export {
+  createSocks5Relay,
+  type Socks5RelayOptions,
+  type Socks5RelayHandle,
+} from './local-socks-relay.js';

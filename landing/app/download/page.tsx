@@ -6,12 +6,12 @@ import { BRAND } from '../../lib/brand';
 export const metadata: Metadata = {
   title: 'Download Desktop Client — Windows, Mac, Linux',
   description:
-    'Download MAHI Browser v1.6.0 for Windows 10/11 x64, macOS Apple Silicon/Intel, and Linux AppImage/deb. 15 local profiles included free forever.',
+    'Download MAHI Browser v1.7.0 for Windows 10/11 x64, macOS Apple Silicon/Intel, and Linux AppImage/deb. 15 local profiles included free forever.',
   alternates: {
     canonical: '/download',
   },
   openGraph: {
-    title: 'Download MAHI Browser v1.6.0 — Windows, macOS & Linux',
+    title: 'Download MAHI Browser v1.7.0 — Windows, macOS & Linux',
     description:
       'Install MAHI Browser with 15 free air-gapped profiles, Chromium 138 MV3 stealth, and on-demand Camoufox C++ Gecko.',
     url: `${BRAND.website}/download`,
@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Download MAHI Browser v1.6.0 — Windows, macOS & Linux',
+    title: 'Download MAHI Browser v1.7.0 — Windows, macOS & Linux',
     description:
       'Start free with 15 local profiles across Windows, macOS, and Linux.',
     images: [BRAND.assets.ogImage],

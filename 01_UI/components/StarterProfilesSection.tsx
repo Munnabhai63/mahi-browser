@@ -263,20 +263,19 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
   return (
     <div className="w-full flex flex-col p-6 space-y-6 max-w-7xl mx-auto">
       {/* Onboarding Hero Banner */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-slate-900 via-slate-900 to-teal-950/60 border border-slate-800 p-8 shadow-xl">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="relative overflow-hidden rounded-3xl bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900 dark:to-teal-950/60 border border-slate-200 dark:border-slate-800 p-8 shadow-sm">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-teal-500/10 border border-teal-500/20 text-teal-400 text-xs font-bold">
+            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-50 dark:bg-teal-500/10 border border-emerald-200 dark:border-teal-500/20 text-emerald-700 dark:text-teal-400 text-xs font-bold">
               <Sparkles className="w-3.5 h-3.5" />
               <span>{isStandaloneTab ? 'Starter Templates Catalog' : 'Welcome to MAHI Browser'}</span>
             </div>
-            <h1 className="text-2xl font-black text-white tracking-tight">
+            <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
               {isStandaloneTab
                 ? 'Reference Profile Blueprints & Starter Configurations'
                 : 'Clean Onboarding: Starter Demo Profiles'}
             </h1>
-            <p className="text-xs text-slate-300 leading-relaxed">
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {isStandaloneTab
                 ? 'Clone any pre-configured template below to instantly create an isolated browser profile pre-tuned for specific use cases.'
                 : 'Get started immediately with high-performance starter templates, or create your own custom isolated browser fingerprint with 1-click.'}
@@ -284,19 +283,21 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button"
+            <button
+              type="button"
               onClick={() => onNavigate('create-profile')}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-teal-500/25 flex items-center space-x-2 active:scale-95 transition-all"
+              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm shadow-emerald-600/20 flex items-center space-x-2 active:scale-95 transition-all"
             >
               <Plus className="w-4 h-4" />
               <span>+ Create My Profile</span>
             </button>
             {onOpenUniversalImport && (
-              <button type="button"
+              <button
+                type="button"
                 onClick={onOpenUniversalImport}
-                className="px-4 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-200 font-semibold text-xs border border-slate-700/60 flex items-center space-x-2 transition-colors"
+                className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs border border-slate-200 dark:border-slate-700/60 flex items-center space-x-2 transition-colors"
               >
-                <Upload className="w-3.5 h-3.5 text-slate-400" />
+                <Upload className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                 <span>Import Profiles</span>
               </button>
             )}
@@ -308,16 +309,16 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
       <div>
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center space-x-2">
-            <Layers className="w-4 h-4 text-teal-400" />
-            <h2 className="text-sm font-bold text-slate-200">
+            <Layers className="w-4 h-4 text-emerald-600 dark:text-teal-400" />
+            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
               {templates.length} Starter / Demo Templates
             </h2>
-            <span className="text-[10px] bg-slate-800 text-slate-400 font-bold px-2 py-0.5 rounded-full">
+            <span className="text-[0.625rem] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-bold px-2 py-0.5 rounded-full border border-slate-200 dark:border-transparent">
               Zero Quota Used
             </span>
           </div>
-          <div className="flex items-center space-x-1.5 text-[11px] text-slate-400">
-            <Info className="w-3.5 h-3.5 text-teal-400" />
+          <div className="flex items-center space-x-1.5 text-[0.6875rem] text-slate-500 dark:text-slate-400">
+            <Info className="w-3.5 h-3.5 text-emerald-600 dark:text-teal-400" />
             <span>Templates are isolated and contain no real session data</span>
           </div>
         </div>
@@ -326,32 +327,32 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
           {templates.map((tpl) => (
             <div
               key={tpl.id}
-              className="group relative bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-teal-500/40 rounded-2xl p-5 shadow-md hover:shadow-teal-500/5 transition-all flex flex-col justify-between"
+              className="group relative bg-white dark:bg-slate-900/90 hover:bg-slate-50/40 dark:hover:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-teal-500/40 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
             >
               <div>
                 {/* Header row */}
                 <div className="flex items-start justify-between gap-2 mb-3">
                   <div className="flex items-center space-x-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-slate-800 flex items-center justify-center border border-slate-700/60 group-hover:scale-105 transition-transform">
+                    <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center border border-slate-200 dark:border-slate-700/60 group-hover:scale-105 transition-transform">
                       {getCategoryIcon(tpl.category)}
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-white group-hover:text-teal-300 transition-colors">
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white group-hover:text-emerald-700 dark:group-hover:text-teal-300 transition-colors">
                         {tpl.name}
                       </h3>
-                      <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                      <span className="text-[0.625rem] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                         {tpl.category}
                       </span>
                     </div>
                   </div>
 
                   <span
-                    className={`text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border ${
+                    className={`text-[0.5625rem] font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wider border ${
                       tpl.badge === 'STARTER'
-                        ? 'bg-teal-500/10 text-teal-300 border-teal-500/20'
+                        ? 'bg-emerald-50 dark:bg-teal-500/10 text-emerald-700 dark:text-teal-300 border-emerald-200 dark:border-teal-500/20'
                         : tpl.badge === 'DEMO'
-                        ? 'bg-sky-500/10 text-sky-300 border-sky-500/20'
-                        : 'bg-purple-500/10 text-purple-300 border-purple-500/20'
+                        ? 'bg-sky-50 dark:bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/20'
+                        : 'bg-purple-50 dark:bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/20'
                     }`}
                   >
                     {tpl.badge}
@@ -359,23 +360,23 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
                 </div>
 
                 {/* Description */}
-                <p className="text-xs text-slate-400 leading-relaxed mb-4 line-clamp-2">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-4 line-clamp-2">
                   {tpl.description}
                 </p>
 
                 {/* Specs pill preview */}
-                <div className="space-y-1.5 p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-[11px] font-mono text-slate-400 mb-4">
+                <div className="space-y-1.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 text-[0.6875rem] font-mono text-slate-600 dark:text-slate-400 mb-4">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Platform:</span>
-                    <span className="text-slate-300">{tpl.browser || 'Chromium 138 / Windows'}</span>
+                    <span className="text-slate-800 dark:text-slate-300">{tpl.browser || 'Chromium 138 / Windows'}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Screen:</span>
-                    <span className="text-slate-300">{tpl.fingerprintPreview?.screenResolution || '1920x1080'}</span>
+                    <span className="text-slate-800 dark:text-slate-300">{tpl.fingerprintPreview?.screenResolution || '1920x1080'}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500">Protection:</span>
-                    <span className="text-emerald-400 font-sans font-bold text-[10px]">
+                    <span className="text-emerald-600 dark:text-emerald-400 font-sans font-bold text-[0.625rem]">
                       Canvas + Audio Noise Active
                     </span>
                   </div>
@@ -384,18 +385,19 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
 
               {/* Action Buttons */}
               <div className="flex items-center space-x-2">
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => handleCreateProfile(tpl)}
                   disabled={creatingTemplateId !== null}
-                  className={`flex-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center space-x-1.5 transition-all active:scale-95 shadow-sm ${
+                  className={`flex-1 py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center space-x-1.5 transition-all active:scale-95 shadow-xs ${
                     creatingTemplateId === tpl.id
-                      ? 'bg-teal-500/80 text-slate-950 cursor-wait'
-                      : 'bg-teal-500/10 hover:bg-teal-500 text-teal-400 hover:text-slate-950 border border-teal-500/20 hover:border-transparent group-hover:shadow-md'
+                      ? 'bg-emerald-600 text-white cursor-wait'
+                      : 'bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white dark:bg-teal-500/10 dark:hover:bg-teal-500 dark:text-teal-400 dark:hover:text-slate-950 border border-emerald-200 dark:border-teal-500/20 hover:border-transparent'
                   } disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
                   {creatingTemplateId === tpl.id ? (
                     <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-950" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
                       <span>Creating Profile...</span>
                     </>
                   ) : (
@@ -405,11 +407,12 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
                     </>
                   )}
                 </button>
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => handleOpenCloneModal(tpl)}
                   disabled={creatingTemplateId !== null}
                   title="Customize profile name before creating"
-                  className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700/60 transition-colors disabled:opacity-40"
+                  className="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700/60 transition-colors disabled:opacity-40"
                 >
                   <Copy className="w-3.5 h-3.5" />
                 </button>
@@ -421,24 +424,25 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
 
       {/* Template Conversion / Custom Name Modal */}
       {selectedTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in select-none">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative">
-            <div className="flex items-center justify-between p-5 border-b border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in select-none">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative">
+            <div className="flex items-center justify-between p-5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40">
               <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-xl bg-teal-500/10 text-teal-400 flex items-center justify-center border border-teal-500/20">
+                <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-teal-500/10 text-emerald-600 dark:text-teal-400 flex items-center justify-center border border-emerald-200 dark:border-teal-500/20">
                   <Copy className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Create Profile From Template</h3>
-                  <span className="text-[10px] text-teal-400 font-semibold uppercase">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Create Profile From Template</h3>
+                  <span className="text-[0.625rem] text-emerald-600 dark:text-teal-400 font-semibold uppercase">
                     {selectedTemplate.name}
                   </span>
                 </div>
               </div>
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => setSelectedTemplate(null)}
                 disabled={creatingTemplateId !== null}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 disabled:opacity-40"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 disabled:opacity-40"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -446,42 +450,45 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
 
             <div className="p-6 space-y-4">
               <div>
-                <label htmlFor="field-001" className="block text-xs font-bold text-slate-300 mb-1.5">
+                <label htmlFor="field-001" className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                   Profile Name
                 </label>
                 <input
+                  id="field-001"
                   type="text"
                   value={customProfileName}
                   onChange={(e) => setCustomProfileName(e.target.value)}
                   placeholder="Enter profile name..."
                   disabled={creatingTemplateId !== null}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-teal-500 disabled:opacity-50"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-50"
                 />
               </div>
 
-              <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs space-y-2 text-slate-300">
-                <div className="flex items-center space-x-2 text-teal-400 font-semibold">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200/80 dark:border-slate-800/80 text-xs space-y-2 text-slate-600 dark:text-slate-300">
+                <div className="flex items-center space-x-2 text-emerald-700 dark:text-teal-400 font-semibold">
                   <Shield className="w-4 h-4" />
                   <span>Isolated Hardware Profile</span>
                 </div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
+                <p className="text-[0.6875rem] text-slate-500 dark:text-slate-400 leading-relaxed">
                   A fresh isolated browser container will be initialized with matching noise and user-agent parameters. No shared data or historical sessions are inherited.
                 </p>
               </div>
             </div>
 
-            <div className="p-5 bg-slate-950/80 border-t border-slate-800 flex items-center justify-end space-x-3">
-              <button type="button"
+            <div className="p-5 bg-slate-50/90 dark:bg-slate-950/80 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-end space-x-3">
+              <button
+                type="button"
                 onClick={() => setSelectedTemplate(null)}
                 disabled={creatingTemplateId !== null}
-                className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white disabled:opacity-40"
+                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-40"
               >
                 Cancel
               </button>
-              <button type="button"
+              <button
+                type="button"
                 onClick={handleConfirmCreate}
                 disabled={creatingTemplateId !== null}
-                className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-lg shadow-teal-600/25 flex items-center space-x-2 disabled:opacity-50"
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm flex items-center space-x-2 disabled:opacity-50"
               >
                 {creatingTemplateId !== null ? (
                   <>
@@ -499,39 +506,40 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
 
       {/* Desktop Application Required Modal (Chrome Preview Guard) */}
       {desktopRequiredModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in select-none">
-          <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative">
-            <div className="flex items-center justify-between p-5 border-b border-slate-800 bg-slate-950/40">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/80 backdrop-blur-xs animate-in fade-in select-none">
+          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative">
+            <div className="flex items-center justify-between p-5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40">
               <div className="flex items-center space-x-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-200 dark:border-amber-500/20">
                   <Laptop className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Desktop Application Required</h3>
-                  <span className="text-[10px] text-amber-400 font-semibold uppercase tracking-wider">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Desktop Application Required</h3>
+                  <span className="text-[0.625rem] text-amber-600 dark:text-amber-400 font-semibold uppercase tracking-wider">
                     Web Preview Mode Detected
                   </span>
                 </div>
               </div>
-              <button type="button"
+              <button
+                type="button"
                 onClick={() => setDesktopRequiredModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-6 space-y-4">
-              <p className="text-xs text-slate-300 leading-relaxed">
-                You are currently previewing MAHI Browser inside a web browser window. Creating and running isolated antidetect browser profiles requires the native <strong className="text-teal-400">MAHI Browser Desktop Application</strong>.
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                You are currently previewing MAHI Browser inside a web browser window. Creating and running isolated antidetect browser profiles requires the native <strong className="text-emerald-700 dark:text-teal-400">MAHI Browser Desktop Application</strong>.
               </p>
 
-              <div className="space-y-2 p-3.5 rounded-2xl bg-slate-950/80 border border-slate-800 text-[11px] text-slate-400">
-                <div className="text-slate-300 font-semibold flex items-center space-x-1.5">
-                  <Shield className="w-3.5 h-3.5 text-teal-400" />
+              <div className="space-y-2 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-[0.6875rem] text-slate-600 dark:text-slate-400">
+                <div className="text-slate-800 dark:text-slate-300 font-semibold flex items-center space-x-1.5">
+                  <Shield className="w-3.5 h-3.5 text-emerald-600 dark:text-teal-400" />
                   <span>Desktop-Exclusive Capabilities:</span>
                 </div>
-                <ul className="space-y-1 pl-5 list-disc text-slate-400">
+                <ul className="space-y-1 pl-5 list-disc text-slate-600 dark:text-slate-400">
                   <li>Direct Chromium process spawning with independent storage partitions</li>
                   <li>Local encrypted SQLite persistence &amp; master key security</li>
                   <li>Kernel-level Canvas, WebGL, Audio &amp; ClientRects noise injection</li>
@@ -539,12 +547,12 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
                 </ul>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
-                <span className="text-[11px] font-bold text-slate-400 flex items-center space-x-1.5">
-                  <Terminal className="w-3.5 h-3.5 text-teal-400" />
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
+                <span className="text-[0.6875rem] font-bold text-slate-600 dark:text-slate-400 flex items-center space-x-1.5">
+                  <Terminal className="w-3.5 h-3.5 text-emerald-600 dark:text-teal-400" />
                   <span>Launch Verified Desktop Application:</span>
                 </span>
-                <code className="block p-2 rounded-xl bg-slate-900 border border-slate-800 text-[10px] font-mono text-teal-300 break-all select-all">
+                <code className="block p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[0.625rem] font-mono text-emerald-700 dark:text-teal-300 break-all select-all">
                   {typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent)
                     ? '/Applications/MAHI BROWSER.app'
                     : typeof navigator !== 'undefined' && /linux/i.test(navigator.userAgent)
@@ -554,12 +562,13 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
               </div>
             </div>
 
-            <div className="p-5 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between">
-              <span className="text-[10px] text-slate-500 font-medium">
+            <div className="p-5 bg-slate-50/90 dark:bg-slate-950/80 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+              <span className="text-[0.625rem] text-slate-500 font-medium">
                 Or launch from Applications / Start Menu / Desktop shortcut
               </span>
               <div className="flex items-center space-x-2">
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => {
                     const launchTarget =
                       typeof navigator !== 'undefined' && /mac/i.test(navigator.userAgent)
@@ -573,12 +582,12 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
                       setTimeout(() => setCopiedAppPath(false), 2000);
                     }
                   }}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 flex items-center space-x-1.5"
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold border border-slate-200 dark:border-slate-700 flex items-center space-x-1.5"
                 >
                   {copiedAppPath ? (
                     <>
-                      <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
-                      <span className="text-emerald-400">Copied!</span>
+                      <CheckCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span className="text-emerald-600 dark:text-emerald-400">Copied!</span>
                     </>
                   ) : (
                     <>
@@ -587,9 +596,10 @@ export const StarterProfilesSection: React.FC<StarterProfilesSectionProps> = ({
                     </>
                   )}
                 </button>
-                <button type="button"
+                <button
+                  type="button"
                   onClick={() => setDesktopRequiredModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs shadow-md"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs"
                 >
                   Close
                 </button>

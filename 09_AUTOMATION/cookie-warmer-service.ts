@@ -408,25 +408,38 @@ export async function warmProfile(
         proxy: proxyConfig,
       });
     } else {
-      if (!wasRunning) {
+      let debugPort = wasRunning ? processManager.getDebugPort(profileId) : undefined;
+      if (wasRunning && !debugPort) {
+        // Profile launched normally in pipe mode without a TCP CDP port; relaunch with automation CDP port enabled
+        await processManager.stopProfile(profileId).catch((stopErr) => {
+          log.debug('cookie-warmer pre-restart stopProfile failed', { profileId, err: stopErr });
+        });
+        await processManager.startProfile(profileId, {
+          mode: 'automation',
+          allowCdpDebugPort: true,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        debugPort = processManager.getDebugPort(profileId);
+      } else if (!wasRunning) {
         await processManager.startProfile(profileId, {
           mode: 'automation',
           allowCdpDebugPort: true,
         });
         // Wait for browser to initialize
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        debugPort = processManager.getDebugPort(profileId);
       }
 
-      const debugPort = getProfileDebugPort(profileId);
+      const resolvedDebugPort = debugPort || processManager.getDebugPort(profileId) || getProfileDebugPort(profileId);
       let connectErr: unknown = null;
-      for (let cdpAttempt = 0; cdpAttempt < 5; cdpAttempt++) {
+      for (let cdpAttempt = 0; cdpAttempt < 8; cdpAttempt++) {
         try {
-          browserObj = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`, { timeout: 10000 });
+          browserObj = await chromium.connectOverCDP(`http://127.0.0.1:${resolvedDebugPort}`, { timeout: 10000 });
           connectErr = null;
           break;
         } catch (err) {
           connectErr = err;
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 800));
         }
       }
       if (!browserObj) {

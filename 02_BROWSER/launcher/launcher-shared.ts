@@ -200,7 +200,8 @@ export function resolveEffectiveWebrtcPolicy(
   }
   if (
     rawNetwork === 'default_public_interface_only' ||
-    rawNetwork === 'public_interface_only'
+    rawNetwork === 'public_interface_only' ||
+    rawNetwork === 'based_on_ip'
   ) {
     return 'default_public_interface_only';
   }

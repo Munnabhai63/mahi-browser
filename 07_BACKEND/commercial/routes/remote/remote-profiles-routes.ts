@@ -14,9 +14,13 @@ import {
   listUserTeamWorkspacesAsync as listUserTeamWorkspaces,
   getWorkspaceMembersAsync as getWorkspaceMembers,
   inviteWorkspaceMember,
+  listWorkspaceInvitationsAsync as listWorkspaceInvitations,
+  revokeWorkspaceInvitationAsync as revokeWorkspaceInvitation,
+  acceptWorkspaceInvitationAsync as acceptWorkspaceInvitation,
   updateMemberRoleAsync as updateMemberRole,
   removeWorkspaceMemberAsync as removeWorkspaceMember,
   shareProfileToWorkspaceAsync as shareProfileToWorkspace,
+  revokeProfileShareAsync as revokeProfileShare,
   listWorkspaceProfilesAsync as listWorkspaceProfiles,
 } from '../../../services/team-workspace-service.js';
 import { canCreateProfileAsync as canCreateProfile } from '../../commercial-entitlement-service.js';
@@ -493,6 +497,21 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
     return true;
   }
 
+  if (route === 'workspaces/invitations/accept' && method === 'POST') {
+    if (!(await requireAccess('workspace:read'))) return true;
+
+    const body = await parseBody<{ token?: string }>(req);
+    const token = (body.token || '').trim();
+    if (!token) {
+      sendRemoteJSON(req, res, 400, { success: false, error: { code: 'VALIDATION_ERROR', message: 'Invitation token is required' } }, requestId, rateLimit);
+      return true;
+    }
+
+    const result = await acceptWorkspaceInvitation(auth.userId, token);
+    sendRemoteJSON(req, res, 200, { success: true, data: result }, requestId, rateLimit);
+    return true;
+  }
+
   const wsMembersMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/members$/);
   if (wsMembersMatch && method === 'GET') {
     const wsId = wsMembersMatch[1];
@@ -503,13 +522,35 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
     return true;
   }
 
+  const wsInvitationsListMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/invitations$/);
+  if (wsInvitationsListMatch && method === 'GET') {
+    const wsId = wsInvitationsListMatch[1];
+    if (!(await requireAccess('workspace:read', 'WORKSPACE_VIEW', wsId))) return true;
+
+    const invitations = await listWorkspaceInvitations(auth.userId, wsId);
+    sendRemoteJSON(req, res, 200, { success: true, data: invitations }, requestId, rateLimit);
+    return true;
+  }
+
+  const wsRevokeInviteMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/invitations\/([a-zA-Z0-9_-]+)\/revoke$/);
+  if (wsRevokeInviteMatch && method === 'POST') {
+    const wsId = wsRevokeInviteMatch[1];
+    const inviteId = wsRevokeInviteMatch[2];
+    if (!(await requireAccess('workspace:manage', 'MEMBER_INVITE', wsId))) return true;
+
+    const revoked = await revokeWorkspaceInvitation(auth.userId, wsId, inviteId);
+    sendRemoteJSON(req, res, 200, { success: true, data: { revoked, inviteId } }, requestId, rateLimit);
+    return true;
+  }
+
   const wsInviteMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/members\/invite$/);
   if (wsInviteMatch && method === 'POST') {
     const wsId = wsInviteMatch[1];
     if (!(await requireAccess('workspace:manage', 'MEMBER_INVITE', wsId))) return true;
 
-    const body = await parseBody<{ email: string; role?: TeamRole }>(req);
-    if (!body.email) {
+    const body = await parseBody<{ email?: string; role?: TeamRole; mode?: 'email' | 'link'; maxUses?: number }>(req);
+    const mode = body.mode === 'link' ? 'link' : 'email';
+    if (mode === 'email' && !body.email?.trim()) {
       sendRemoteJSON(req, res, 400, { success: false, error: { code: 'VALIDATION_ERROR', message: 'Invitee email is required' } }, requestId, rateLimit);
       return true;
     }
@@ -517,12 +558,13 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
     const invitation = await inviteWorkspaceMember(
       auth.userId,
       wsId,
-      body.email,
-      body.role || 'MEMBER'
+      body.email || '',
+      body.role || 'MEMBER',
+      { mode, maxUses: body.maxUses }
     );
 
     await webhookService
-      .dispatchEvent('workspace.member.invited', { workspaceId: wsId, email: body.email }, {
+      .dispatchEvent('workspace.member.invited', { workspaceId: wsId, email: invitation.email, mode }, {
         userId: auth.userId,
         workspaceId: wsId,
       })
@@ -588,6 +630,17 @@ export async function handleRemoteProfileAndWorkspaceRoutes(ctx: RemoteRouteCont
       encryptedKeyEnvelope: body.encryptedKeyEnvelope,
     });
     sendRemoteJSON(req, res, 201, { success: true, data: shareRecord }, requestId, rateLimit);
+    return true;
+  }
+
+  const wsRevokeShareMatch = route.match(/^workspaces\/([a-zA-Z0-9_-]+)\/profiles\/([a-zA-Z0-9_-]+)\/share$/);
+  if (wsRevokeShareMatch && method === 'DELETE') {
+    const wsId = wsRevokeShareMatch[1];
+    const cloudProfileId = wsRevokeShareMatch[2];
+    if (!(await requireAccess('workspace:manage', 'PROFILE_SHARE', wsId))) return true;
+
+    const revoked = await revokeProfileShare(auth.userId, wsId, cloudProfileId);
+    sendRemoteJSON(req, res, 200, { success: true, data: { revoked, cloudProfileId } }, requestId, rateLimit);
     return true;
   }
 

@@ -801,13 +801,43 @@ export async function runWorkflow(dto: RunWorkflowDTO): Promise<WorkflowExecutio
       const cleanChromiumArgs = [
         '--no-first-run',
         '--no-default-browser-check',
-        '--disable-blink-features=AutomationControlled',
+        '--disable-infobars',
         '--mahi-cdp-isolated',
       ];
 
+      const connectWithRetry = async (port: number): Promise<Browser> => {
+        let connectErr: unknown = null;
+        for (let cdpAttempt = 0; cdpAttempt < 8; cdpAttempt++) {
+          try {
+            return await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 8000 });
+          } catch (err) {
+            connectErr = err;
+            await new Promise((resolve) => setTimeout(resolve, 600));
+          }
+        }
+        throw connectErr instanceof Error
+          ? connectErr
+          : new Error('Failed to attach Playwright over CDP');
+      };
+
       if (isAlreadyRunning) {
-        const debugPort = getProfileDebugPort(profile.id);
-        browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`, { timeout: 8000 });
+        let debugPort = processManager.getDebugPort(profile.id);
+        if (!debugPort) {
+          await processManager.stopProfile(profile.id).catch((stopErr) => {
+            log.debug('automation-engine pre-restart stopProfile failed', { profileId: profile.id, err: stopErr });
+          });
+          const relaunchRes = await processManager.startProfile(profile.id, {
+            mode: 'automation',
+            allowCdpDebugPort: true,
+          });
+          if (relaunchRes.success) {
+            startedByAutomation = true;
+            debugPort = processManager.getDebugPort(profile.id) || getProfileDebugPort(profile.id);
+          } else {
+            debugPort = getProfileDebugPort(profile.id);
+          }
+        }
+        browser = await connectWithRetry(debugPort);
         runController.browser = browser;
         const contexts = browser.contexts();
         context = contexts.length > 0 ? contexts[0] : await browser.newContext();
@@ -821,21 +851,14 @@ export async function runWorkflow(dto: RunWorkflowDTO): Promise<WorkflowExecutio
         if (launchRes.success) {
           startedByAutomation = true;
           const debugPort = processManager.getDebugPort(profile.id) || getProfileDebugPort(profile.id);
-          let connectErr: unknown = null;
-          for (let cdpAttempt = 0; cdpAttempt < 8; cdpAttempt++) {
-            try {
-              browser = await chromium.connectOverCDP(`http://127.0.0.1:${debugPort}`, { timeout: 8000 });
-              connectErr = null;
-              break;
-            } catch (err) {
-              connectErr = err;
-              await new Promise((resolve) => setTimeout(resolve, 600));
-            }
-          }
-          if (!browser) {
-            await processManager.stopProfile(profile.id).catch((stopErr) => { log.debug('automation-engine cleanup stopProfile failed', { profileId: profile.id, err: stopErr }); });
+          try {
+            browser = await connectWithRetry(debugPort);
+          } catch (connectErr) {
+            await processManager.stopProfile(profile.id).catch((stopErr) => {
+              log.debug('automation-engine cleanup stopProfile failed', { profileId: profile.id, err: stopErr });
+            });
             startedByAutomation = false;
-            throw connectErr instanceof Error ? connectErr : new Error('Failed to attach Playwright over CDP');
+            throw connectErr;
           }
           runController.browser = browser;
           const contexts = browser.contexts();
@@ -847,6 +870,7 @@ export async function runWorkflow(dto: RunWorkflowDTO): Promise<WorkflowExecutio
           context = await chromium.launchPersistentContext(profile.storagePath, {
             executablePath,
             headless: false,
+            ignoreDefaultArgs: ['--enable-automation'],
             viewport: {
               width: profile.settings.display.screenWidth,
               height: profile.settings.display.screenHeight,
@@ -867,7 +891,37 @@ export async function runWorkflow(dto: RunWorkflowDTO): Promise<WorkflowExecutio
     }
 
     const pages = context.pages();
-    const page = pages.length > 0 ? pages[0] : await context.newPage();
+    const nonBlankPages = pages.filter((p) => {
+      const u = p.url();
+      return u && u !== 'about:blank';
+    });
+    let page: Page;
+    if (nonBlankPages.length > 0) {
+      page = nonBlankPages[0];
+      // Close spurious Playwright about:blank tabs when a real/newtab page already exists
+      for (const extraPage of pages) {
+        if (extraPage !== page && extraPage.url() === 'about:blank') {
+          try {
+            await extraPage.close();
+          } catch {
+            // ignore closing already-closed tab
+          }
+        }
+      }
+    } else if (pages.length > 0) {
+      page = pages[0];
+      for (let idx = 1; idx < pages.length; idx++) {
+        if (pages[idx].url() === 'about:blank') {
+          try {
+            await pages[idx].close();
+          } catch {
+            // ignore closing duplicate blank tab
+          }
+        }
+      }
+    } else {
+      page = await context.newPage();
+    }
 
     // ========================================================================
     // STEP EXECUTION LOOP WITH PAUSE / RESUME / RETRY / CONDITIONS

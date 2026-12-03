@@ -293,8 +293,18 @@ function createWindow(): void {
     minHeight: 680,
     title: 'MAHI BROWSER',
     icon: iconPath,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#ffffff',
     show: false,
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const }
+      : {
+          titleBarStyle: 'hidden' as const,
+          titleBarOverlay: {
+            color: '#ffffff',
+            symbolColor: '#475569',
+            height: 40,
+          },
+        }),
     webPreferences: {
       preload: preloadPath,
       sandbox: true,
@@ -601,8 +611,61 @@ export async function handleDeepLinkUrl(urlStr: string): Promise<boolean> {
     logCheckpoint('DeepLink: Processing auth handoff signal', redactSensitiveTokens(urlStr));
     const parsed = new URL(urlStr);
     const isValidProtocol = parsed.protocol === 'mahibrowser:' || parsed.protocol === 'mahi:';
+    if (!isValidProtocol) return false;
+
+    if (parsed.hostname === 'run') {
+      const targetProfileId = (parsed.pathname.replace(/^\/+/, '').split('/')[0] || parsed.searchParams.get('profileId') || '').trim();
+      if (!/^[a-zA-Z0-9_-]{4,64}$/.test(targetProfileId)) {
+        return false;
+      }
+      const { getProfileById } = await import('../02_BROWSER/services/profile-service.js');
+      const { getActiveOwnerId } = await import('./ipc/handlers/ipc-shared.js');
+      const existing = getProfileById(targetProfileId, getActiveOwnerId());
+      if (!existing) {
+        return false;
+      }
+      const res = await processManager.startProfile(targetProfileId);
+      return Boolean(res.success);
+    }
+
+    if (parsed.hostname === 'invite') {
+      const inviteToken = (
+        parsed.searchParams.get('inviteToken') ||
+        parsed.searchParams.get('token') ||
+        parsed.pathname.replace(/^\/+/, '').split('/')[0] ||
+        ''
+      ).trim();
+      if (!inviteToken) {
+        return false;
+      }
+
+      const { setPendingWorkspaceInviteToken } = await import('../08_SECURITY/team-workspace-client.js');
+      setPendingWorkspaceInviteToken(inviteToken);
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+
+        const emitInvite = () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('workspace:inviteReceived', { token: inviteToken });
+          }
+        };
+
+        if (mainWindow.webContents.isLoading()) {
+          mainWindow.webContents.once('did-finish-load', () => {
+            setTimeout(emitInvite, 300);
+          });
+        } else {
+          emitInvite();
+        }
+      }
+      return true;
+    }
+
     const isValidHost = parsed.hostname === 'auth' || parsed.hostname === 'auth-callback';
-    if (!isValidProtocol || !isValidHost) return false;
+    if (!isValidHost) return false;
 
     const handoff = parsed.searchParams.get('handoff');
     const token = parsed.searchParams.get('token');

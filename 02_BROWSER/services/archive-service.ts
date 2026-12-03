@@ -163,7 +163,8 @@ export function isPathExcludedFromSync(relPath: string): boolean {
     fileName.endsWith('.journal') ||
     fileName.startsWith('singleton') || // SingletonLock, SingletonCookie, SingletonSocket
     fileName === '.ds_store' ||
-    fileName === 'thumbs.db'
+    fileName === 'thumbs.db' ||
+    fileName === 'mahi-profile-cache.json'
   ) {
     return true;
   }

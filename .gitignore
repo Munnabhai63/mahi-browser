@@ -31,3 +31,5 @@ landing/out/
 landing/node_modules/
 *.tsbuildinfo
 build-info.json
+.tmp_inspect/
+gologin_architecture_spec.md

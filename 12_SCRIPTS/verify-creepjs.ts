@@ -136,7 +136,6 @@ async function verifyCreepJs() {
     const launchArgs1 = [
       '--no-first-run',
       '--no-default-browser-check',
-      '--disable-blink-features=AutomationControlled',
       '--mahi-cdp-isolated',
       '--headless=new',
       `--load-extension=${extDir1}`,
@@ -146,6 +145,7 @@ async function verifyCreepJs() {
     const context1 = await chromium.launchPersistentContext(tempDir1, {
       executablePath: execPath,
       headless: false,
+      ignoreDefaultArgs: ['--enable-automation'],
       args: launchArgs1,
     });
 
@@ -199,7 +199,6 @@ async function verifyCreepJs() {
     const launchArgs2 = [
       '--no-first-run',
       '--no-default-browser-check',
-      '--disable-blink-features=AutomationControlled',
       '--mahi-cdp-isolated',
       '--headless=new',
       `--load-extension=${extDir2}`,
@@ -208,6 +207,7 @@ async function verifyCreepJs() {
     const context2 = await chromium.launchPersistentContext(tempDir2, {
       executablePath: execPath,
       headless: false,
+      ignoreDefaultArgs: ['--enable-automation'],
       args: launchArgs2,
     });
 
@@ -253,6 +253,7 @@ async function verifyCreepJs() {
       const liveContext = await chromium.launchPersistentContext(tempDir1, {
         executablePath: execPath,
         headless: false,
+        ignoreDefaultArgs: ['--enable-automation'],
         args: launchArgs1,
       });
       const livePage = await liveContext.newPage();

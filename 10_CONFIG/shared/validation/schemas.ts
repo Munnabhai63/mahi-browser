@@ -6,17 +6,44 @@ import {
   STEP_LOOP_TYPES,
 } from '../types/automation.js';
 
+export const ProfileBookmarkSchema = z.looseObject({
+  id: z.string().optional(),
+  title: z.string(),
+  url: z.string(),
+  folder: z.string().optional(),
+});
+
+export const StoragePreferencesConfigSchema = z
+  .looseObject({
+    bookmarks: z.boolean().optional(),
+    history: z.boolean().optional(),
+    passwords: z.boolean().optional(),
+    localStorage: z.boolean().optional(),
+    extensions: z.boolean().optional(),
+    session: z.boolean().optional(),
+    indexedDb: z.boolean().optional(),
+  })
+  .optional();
+
 export const BrowserConfigSchema = z
   .looseObject({
     engine: z.enum(['chromium', 'chrome', 'edge', 'camoufox']),
     version: z.string().default('131.0.0.0'),
     customExecutablePath: z.string().optional(),
     userAgent: z.string().min(5),
-    startupUrl: z.url().or(z.string().min(1)).optional().default('about:blank'),
-    homepage: z.url().or(z.string().min(1)).optional().default('about:blank'),
+    startupUrl: z.string().optional().default(''),
+    startupUrls: z.array(z.string()).optional(),
+    homepage: z.string().optional().default(''),
     additionalArgs: z.array(z.string()).default([]),
     enableExtensions: z.boolean().default(true),
+    enableSystemExtensions: z.boolean().optional(),
     hardwareAcceleration: z.boolean().default(true),
+    restoreSessionOnStartup: z.boolean().optional(),
+    imagesEnabled: z.boolean().optional(),
+    mediaAutoplayEnabled: z.boolean().optional(),
+    googleServicesEnabled: z.boolean().optional(),
+    disableEncryption: z.boolean().optional(),
+    bookmarks: z.array(ProfileBookmarkSchema).optional(),
   });
 
 export const DisplayConfigSchema = z
@@ -44,6 +71,7 @@ export const NetworkConfigSchema = z
         'default',
         'disabled',
         'public_interface_only',
+        'based_on_ip',
         'proxy_only',
         'disable_non_proxied_udp',
         'allow_all',
@@ -60,6 +88,15 @@ export const PermissionsConfigSchema = z
     geolocation: z.enum(['prompt', 'allow', 'block']).default('prompt'),
     notifications: z.enum(['prompt', 'allow', 'block']).default('prompt'),
     midi: z.enum(['prompt', 'allow', 'block']).default('prompt'),
+    geolocationData: z
+      .looseObject({
+        fillBasedOnIp: z.boolean().optional(),
+        customize: z.boolean().optional(),
+        latitude: z.number().optional(),
+        longitude: z.number().optional(),
+        accuracy: z.number().optional(),
+      })
+      .optional(),
   });
 
 export const FingerprintConfigSchema = z
@@ -78,6 +115,14 @@ export const FingerprintConfigSchema = z
     maxTouchPoints: z.number().optional(),
     fonts: z.array(z.string()).optional(),
     isM1: z.boolean().optional(),
+    mediaDevices: z
+      .looseObject({
+        enableMasking: z.boolean().optional(),
+        audioInputs: z.number().int().min(0).max(16).optional(),
+        audioOutputs: z.number().int().min(0).max(16).optional(),
+        videoInputs: z.number().int().min(0).max(16).optional(),
+      })
+      .optional(),
   })
   .optional();
 
@@ -106,6 +151,7 @@ export const ProfileSettingsSchema = z
     locale: LocaleConfigSchema,
     network: NetworkConfigSchema,
     permissions: PermissionsConfigSchema,
+    storage: StoragePreferencesConfigSchema,
     fakeVideoCapture: FakeVideoCaptureSchema,
     mobile: MobileConfigSchema,
   });

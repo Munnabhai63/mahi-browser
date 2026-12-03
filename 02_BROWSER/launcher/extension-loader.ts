@@ -418,6 +418,21 @@ export function resolveCdpUserAgentOverride(
 }
 
 /**
+ * Resolves MAIN-world stealth injection script payload for extensionless CDP injection
+ * (`Page.addScriptToEvaluateOnNewDocument`) so stock Chromium runs without a visible toolbar extension.
+ */
+export function resolveStealthScriptPayload(
+  profileId: string,
+  profileName: string,
+  settings?: LauncherProfileSettings | null,
+  explicitDebugPort?: number,
+  binaryVersion?: string
+): string {
+  const ctx = resolveStealthContext(profileId, profileName, settings, explicitDebugPort, binaryVersion);
+  return buildStealthCoreScript(ctx);
+}
+
+/**
  * Creates or updates the MAHI Anti-Detect & Fingerprint Guard Extension in the profile directory.
  * Injects deterministic Canvas, WebGL, Audio noise, and removes all automation traces.
  */
@@ -426,11 +441,14 @@ export function ensureProfileStealthExtension(
   profileId: string,
   profileName: string,
   settings?: LauncherProfileSettings | null,
-  options?: { nativeStealthActive?: boolean; debugPort?: number; binaryVersion?: string } | boolean
+  options?:
+    | { nativeStealthActive?: boolean; debugPort?: number; binaryVersion?: string; omitAction?: boolean }
+    | boolean
 ): string {
   const isNativeStealth = typeof options === 'boolean' ? options : Boolean(options?.nativeStealthActive);
   const explicitDebugPort = typeof options === 'object' ? options?.debugPort : undefined;
   const explicitBinaryVersion = typeof options === 'object' ? options?.binaryVersion : undefined;
+  const omitAction = typeof options === 'object' ? Boolean(options?.omitAction) : false;
   const extDir = path.join(storageDir, 'mahi_title_extension');
   if (!fs.existsSync(extDir)) {
     fs.mkdirSync(extDir, { recursive: true });
@@ -440,7 +458,7 @@ export function ensureProfileStealthExtension(
   const omitMainWorldStealth = isNativeStealth || Boolean(ctx.realHardwareMode);
 
   // Manifest V3 Extension with declarativeNetRequest Client Hints spoofing
-  const manifest = {
+  const manifest: Record<string, unknown> = {
     manifest_version: 3,
     name: `${profileName}`,
     version: '2.0.0',
@@ -450,9 +468,13 @@ export function ensureProfileStealthExtension(
     background: {
       service_worker: 'background.js',
     },
-    action: {
-      default_title: `${profileName}`,
-    },
+    ...(omitAction && !ctx.showProfileBadge
+      ? {}
+      : {
+          action: {
+            default_title: `${profileName}`,
+          },
+        }),
     declarative_net_request: {
       rule_resources: [
         {

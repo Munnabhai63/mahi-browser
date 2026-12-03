@@ -188,7 +188,28 @@ export class PlatformAdapter {
   // 4. PROCESS TREE TERMINATION & WINDOW FOCUS
   // ==========================================================================
 
-  public async terminateProcess(pid: number, gracefulTimeoutMs = 1500): Promise<boolean> {
+  private isProcessAlive(pid: number): boolean {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      return code === 'EPERM';
+    }
+  }
+
+  private async waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (this.isProcessAlive(pid)) {
+      if (Date.now() >= deadline) {
+        return false;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return true;
+  }
+
+  public async terminateProcess(pid: number, gracefulTimeoutMs = 3500): Promise<boolean> {
     const safePid = Math.trunc(Number(pid));
     if (!Number.isFinite(safePid) || safePid <= 0) {
       return false;
@@ -196,7 +217,12 @@ export class PlatformAdapter {
 
     if (this.isWindows()) {
       try {
-        await execFileAsync('taskkill', ['/F', '/T', '/PID', String(safePid)], { timeout: 5000 });
+        // First request graceful window close (WM_CLOSE) WITHOUT /F so Chromium flushes Sessions/ and exits cleanly
+        await execFileAsync('taskkill', ['/PID', String(safePid)], { timeout: 5000 }).catch(() => null);
+        const exitedGracefully = await this.waitForProcessExit(safePid, gracefulTimeoutMs);
+        if (!exitedGracefully && this.isProcessAlive(safePid)) {
+          await execFileAsync('taskkill', ['/F', '/T', '/PID', String(safePid)], { timeout: 5000 }).catch(() => null);
+        }
         winCpuPrevSamples.delete(safePid);
         return true;
       } catch {
@@ -204,7 +230,7 @@ export class PlatformAdapter {
       }
     }
 
-    // POSIX (macOS & Linux): kill process group
+    // POSIX (macOS & Linux): send SIGTERM and wait cleanly before SIGKILL fallback
     try {
       try {
         process.kill(-safePid, 'SIGTERM');
@@ -212,12 +238,17 @@ export class PlatformAdapter {
         process.kill(safePid, 'SIGTERM');
       }
 
-      await new Promise((r) => setTimeout(r, gracefulTimeoutMs));
-
-      try {
-        process.kill(-safePid, 'SIGKILL');
-      } catch (groupErr) {
-        try { process.kill(safePid, 'SIGKILL'); } catch (pidErr) { log.debug('platform-adapter SIGKILL fallback skipped', { pid: safePid, groupErr, pidErr }); }
+      const exitedGracefully = await this.waitForProcessExit(safePid, gracefulTimeoutMs);
+      if (!exitedGracefully && this.isProcessAlive(safePid)) {
+        try {
+          process.kill(-safePid, 'SIGKILL');
+        } catch (groupErr) {
+          try {
+            process.kill(safePid, 'SIGKILL');
+          } catch (pidErr) {
+            log.debug('platform-adapter SIGKILL fallback skipped', { pid: safePid, groupErr, pidErr });
+          }
+        }
       }
       return true;
     } catch {

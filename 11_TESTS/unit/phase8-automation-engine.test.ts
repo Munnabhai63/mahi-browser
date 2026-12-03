@@ -16,6 +16,9 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -54,6 +57,10 @@ import {
   countProfileCookies,
 } from '../../09_AUTOMATION/cookie-warmer-service.js';
 import { cdpSynchronizer } from '../../09_AUTOMATION/cdp-synchronizer.js';
+import {
+  attachCdpEmulationController,
+  getActiveCdpBridge,
+} from '../../02_BROWSER/launcher/cdp-attach-helper.js';
 import { automationScheduler } from '../../09_AUTOMATION/automation-scheduler.js';
 import { ROLE_PERMISSIONS, TeamRole } from '../../10_CONFIG/shared/types/workspace.js';
 
@@ -386,6 +393,187 @@ describe('Phase 8: Production Automation Studio & RPA Platform', () => {
       const statuses = cdpSynchronizer.getSlaveStatuses();
       expect(Array.isArray(statuses)).toBe(true);
       expect(statuses.length).toBe(0);
+    });
+
+    it('mirrors trusted clicks, typing, scrolling, and navigation across live pipe-mode bridges without TCP ports', async () => {
+      interface RecordedCdpCall {
+        method: string;
+        params?: Record<string, unknown>;
+        sessionId?: string;
+      }
+
+      const createFakePipeProcess = (profileId: string, initialUrl: string) => {
+        const pipeWrite = new PassThrough();
+        const pipeRead = new PassThrough();
+        const childEmitter = new EventEmitter() as EventEmitter & {
+          exitCode: number | null;
+          stdio: unknown[];
+        };
+        childEmitter.exitCode = null;
+        childEmitter.stdio = [null, null, null, pipeWrite, pipeRead];
+
+        const recordedCalls: RecordedCdpCall[] = [];
+        let rxBuf = Buffer.alloc(0);
+
+        const sendFrame = (payload: Record<string, unknown>) => {
+          pipeRead.write(Buffer.from(`${JSON.stringify(payload)}\0`, 'utf8'));
+        };
+
+        pipeWrite.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+          rxBuf = Buffer.concat([rxBuf, buf]);
+          while (true) {
+            const zeroIdx = rxBuf.indexOf(0);
+            if (zeroIdx === -1) break;
+            const raw = rxBuf.subarray(0, zeroIdx).toString('utf8');
+            rxBuf = rxBuf.subarray(zeroIdx + 1);
+            if (!raw) continue;
+            const msg = JSON.parse(raw) as {
+              id: number;
+              method: string;
+              params?: Record<string, unknown>;
+              sessionId?: string;
+            };
+            recordedCalls.push({ method: msg.method, params: msg.params, sessionId: msg.sessionId });
+
+            if (msg.method === 'Target.getTargets') {
+              sendFrame({
+                id: msg.id,
+                result: {
+                  targetInfos: [
+                    { targetId: `${profileId}-page-1`, type: 'page', url: initialUrl, title: 'Tab 1' },
+                  ],
+                },
+              });
+            } else if (msg.method === 'Target.attachToTarget') {
+              sendFrame({ id: msg.id, result: { sessionId: `${profileId}-sess-1` } });
+            } else if (
+              msg.method === 'Runtime.evaluate' &&
+              typeof msg.params?.expression === 'string' &&
+              msg.params.expression.includes('innerWidth')
+            ) {
+              sendFrame({
+                id: msg.id,
+                result: { result: { type: 'string', value: JSON.stringify({ w: 1440, h: 900 }) } },
+              });
+            } else {
+              sendFrame({ id: msg.id, result: {} });
+            }
+          }
+        });
+
+        return { child: childEmitter as unknown as ChildProcess, sendFrame, recordedCalls, childEmitter };
+      };
+
+      const masterProc = createFakePipeProcess('pipe-master-1', 'https://example.com');
+      const slaveProc = createFakePipeProcess('pipe-slave-1', 'https://example.com');
+
+      const masterAttached = await attachCdpEmulationController({
+        profileId: 'pipe-master-1',
+        child: masterProc.child,
+        tz: 'America/New_York',
+        locale: 'en-US',
+      });
+      const slaveAttached = await attachCdpEmulationController({
+        profileId: 'pipe-slave-1',
+        child: slaveProc.child,
+        tz: 'America/New_York',
+        locale: 'en-US',
+      });
+
+      expect(masterAttached).toBe(true);
+      expect(slaveAttached).toBe(true);
+      expect(getActiveCdpBridge('pipe-master-1')?.mode).toBe('pipe');
+      expect(getActiveCdpBridge('pipe-slave-1')?.mode).toBe('pipe');
+
+      const mirroredEvents = { count: 0 };
+      const onMirrored = () => {
+        mirroredEvents.count++;
+      };
+      cdpSynchronizer.on('action-mirrored', onMirrored);
+
+      try {
+        const started = await cdpSynchronizer.start('pipe-master-1', ['pipe-slave-1'], {
+          syncClicks: true,
+          syncTyping: true,
+          syncScroll: true,
+          syncNavigation: true,
+          humanDelayMinMs: 0,
+          humanDelayMaxMs: 0,
+        });
+        expect(started).toBe(true);
+        expect(cdpSynchronizer.getSlaveStatuses()).toEqual([
+          expect.objectContaining({ slaveId: 'pipe-slave-1', status: 'CONNECTED' }),
+        ]);
+
+        // Master captures a click via Runtime.bindingCalled over pipe bridge
+        masterProc.sendFrame({
+          method: 'Runtime.bindingCalled',
+          sessionId: 'pipe-master-1-sess-1',
+          params: {
+            name: '__mahiSync',
+            payload: JSON.stringify({
+              type: 'CLICK',
+              payload: { xRatio: 0.5, yRatio: 0.25, button: 0 },
+              timestamp: Date.now(),
+            }),
+          },
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        const slaveMouseCalls = slaveProc.recordedCalls.filter((c) => c.method === 'Input.dispatchMouseEvent');
+        expect(slaveMouseCalls.map((c) => c.params?.type)).toEqual([
+          'mouseMoved',
+          'mousePressed',
+          'mouseReleased',
+        ]);
+        expect(slaveMouseCalls[1]?.params?.x).toBe(720);
+        expect(slaveMouseCalls[1]?.params?.y).toBe(225);
+        expect(mirroredEvents.count).toBeGreaterThanOrEqual(1);
+
+        await cdpSynchronizer.dispatchCdpType('hello world', true, true);
+        expect(
+          slaveProc.recordedCalls.some(
+            (c) => c.method === 'Input.insertText' && c.params?.text === 'hello world'
+          )
+        ).toBe(true);
+
+        await cdpSynchronizer.dispatchCdpScroll(0.5, true);
+        expect(
+          slaveProc.recordedCalls.some(
+            (c) =>
+              c.method === 'Runtime.evaluate' &&
+              String(c.params?.expression || '').includes('window.scrollTo')
+          )
+        ).toBe(true);
+
+        await cdpSynchronizer.replicateUrlToSlaves('https://example.org/pricing', true);
+        expect(
+          slaveProc.recordedCalls.some(
+            (c) =>
+              c.method === 'Page.navigate' &&
+              c.params?.url === 'https://example.org/pricing'
+          )
+        ).toBe(true);
+
+        // Config toggles are respected dynamically
+        const countBeforeDisable = slaveProc.recordedCalls.length;
+        cdpSynchronizer.updateConfig({ syncClicks: false, syncTyping: false });
+        await cdpSynchronizer.dispatchCdpClick(0.2, 0.2, 0, true);
+        await cdpSynchronizer.dispatchCdpType('ignored', false, true);
+        expect(slaveProc.recordedCalls.length).toBe(countBeforeDisable);
+      } finally {
+        cdpSynchronizer.off('action-mirrored', onMirrored);
+        cdpSynchronizer.stop();
+        masterProc.childEmitter.exitCode = 0;
+        masterProc.childEmitter.emit('exit');
+        slaveProc.childEmitter.exitCode = 0;
+        slaveProc.childEmitter.emit('exit');
+      }
+
+      expect(getActiveCdpBridge('pipe-master-1')).toBeUndefined();
+      expect(getActiveCdpBridge('pipe-slave-1')).toBeUndefined();
     });
   });
 

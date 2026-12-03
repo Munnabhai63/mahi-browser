@@ -28,6 +28,7 @@ import {
 } from './sync-state.js';
 import { computeProfileManifestHashAsync, applyCookiesDeltaPayload } from './sync-delta.js';
 import { type CloudSyncMode, type UploadProfileResult, uploadProfileToCloud } from './sync-upload.js';
+import { isLocalProfileCacheFresh, writeProfileCacheMetadataAsync } from './sync-cache.js';
 
 /**
  * Downloads and atomically restores a profile (or lightweight cookie delta) from cloud storage.
@@ -43,6 +44,9 @@ export async function downloadAndRestoreProfile(
     version?: number;
     targetLocalProfileId?: string;
     mode?: CloudSyncMode;
+    skipIfCacheFresh?: boolean;
+    cloudLastDate?: string | number | Date | null;
+    workspaceId?: string;
   }
 ): Promise<Profile> {
   // Resolve targetLocalId candidate:
@@ -70,6 +74,19 @@ export async function downloadAndRestoreProfile(
   }
 
   let localProfile = targetLocalId ? getProfileById(targetLocalId) : null;
+
+  // GoLogin Cache Coherence Check: skip cloud download if local cache is at least as fresh as cloud lastDate/version
+  if (
+    options?.skipIfCacheFresh &&
+    localProfile?.storagePath &&
+    isLocalProfileCacheFresh(localProfile.storagePath, options.cloudLastDate, options.version)
+  ) {
+    log.info('Local profile cache is fresh (lastCached >= cloud lastDate); skipping cloud download', {
+      profileId: localProfile.id,
+      cloudProfileId,
+    });
+    return localProfile;
+  }
 
   // CRITICAL QUOTA ENFORCEMENT:
   // Only verify creation capacity when creating a brand-new local profile!
@@ -151,7 +168,7 @@ export async function downloadAndRestoreProfile(
     );
   }
 
-  // 4. Decrypt via Client-Side Envelope Crypto
+  // 4. Decrypt via Client-Side Envelope Crypto (supports personal key or shared workspace key)
   let plaintextArchiveBuffer: Buffer;
   try {
     plaintextArchiveBuffer = decryptProfileArchive({
@@ -163,7 +180,35 @@ export async function downloadAndRestoreProfile(
       userMasterKey: effectivePassphrase,
     });
   } catch (decErr: unknown) {
-    throw new Error(`Decryption failed: ${decErr instanceof Error ? decErr.message : String(decErr)}`);
+    if (options?.workspaceId) {
+      try {
+        const keyRes = await requestApi(
+          `${baseUrl}/api/v1/workspaces/${encodeURIComponent(options.workspaceId)}/key`,
+          { method: 'GET', headers: authHeaders }
+        );
+        if (keyRes.statusCode >= 200 && keyRes.statusCode < 300) {
+          const parsedKey = JSON.parse(keyRes.body.toString('utf8')) as { keyEnvelope?: string | null };
+          if (parsedKey.keyEnvelope) {
+            plaintextArchiveBuffer = decryptProfileArchive({
+              ciphertext,
+              expectedChecksum: sessionData.checksumSha256,
+              encryptedDataKey: sessionData.encryptedDataKey,
+              iv: sessionData.iv,
+              authTag: sessionData.authTag,
+              userMasterKey: parsedKey.keyEnvelope,
+            });
+          } else {
+            throw decErr;
+          }
+        } else {
+          throw decErr;
+        }
+      } catch (wsDecErr: unknown) {
+        throw new Error(`Decryption failed: ${wsDecErr instanceof Error ? wsDecErr.message : String(wsDecErr)}`);
+      }
+    } else {
+      throw new Error(`Decryption failed: ${decErr instanceof Error ? decErr.message : String(decErr)}`);
+    }
   }
 
   if (!localProfile && !targetLocalId && sessionData.localProfileId) {
@@ -364,6 +409,14 @@ export async function downloadAndRestoreProfile(
       lastManifestHash: restoredManifestHash,
       lastSyncedMode: sessionData.cookieDelta ? 'cookies_only' : 'full',
       ...(sessionData.cookieDelta?.deltaVersion ? { lastDeltaVersion: sessionData.cookieDelta.deltaVersion } : {}),
+    });
+
+    await writeProfileCacheMetadataAsync(restored.storagePath, {
+      profileId: restored.id,
+      cloudProfileId,
+      lastCached: Date.now(),
+      cloudVersion: sessionData.version,
+      manifestHash: restoredManifestHash,
     });
 
     await updateLocalSyncStatusAsync(restored.id, 'SYNCED');

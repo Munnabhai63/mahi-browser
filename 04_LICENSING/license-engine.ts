@@ -16,6 +16,9 @@ import type {
 import { logActivity } from '../07_BACKEND/services/audit-service.js';
 import { getDeviceId, getLegacyDeviceId, getDeviceName } from '../03_HARDWARE/device-id.js';
 import { getInstallSecrets } from '../08_SECURITY/install-secrets.js';
+import { createLogger } from '../07_BACKEND/utils/logger.js';
+
+const log = createLogger('license-engine');
 
 interface SqliteLicenseRow {
   id: string;
@@ -601,7 +604,7 @@ export function revokeLicense(licenseId: string, reason = 'Revoked by administra
       console.warn('[LicenseEngine] Failed to deactivate license devices in PG:', errMsg(e));
     }
 
-    console.log('[LicenseEngine][PG_SKIP] local_license_cache is desktop-only; not applicable in Postgres');
+    log.debug('[LicenseEngine][PG_SKIP] local_license_cache is desktop-only; not applicable in Postgres');
 
     try {
       await prisma.commercial_audit_logs.create({

@@ -83,6 +83,19 @@ export function resolveMultiCoreExecutablePath(
     }
   }
 
+  // Respect explicit Microsoft Edge selection if installed on host
+  if (engine === 'edge') {
+    const edgeSys = detectSystemBrowsers().find((b) => b.engine === 'edge');
+    if (edgeSys && fs.existsSync(edgeSys.path)) {
+      return {
+        executablePath: edgeSys.path,
+        majorVersion: extractChromeMajorVersion(userAgent),
+        coreType: 'system-chromium',
+        isExactVersionMatch: false,
+      };
+    }
+  }
+
   const major = extractChromeMajorVersion(userAgent);
   const home = os.homedir();
   const exeName = os.platform() === 'win32' ? 'chrome.exe' : 'chrome';

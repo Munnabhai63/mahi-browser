@@ -209,6 +209,9 @@ export interface TeamWorkspaceInvitation {
   workspaceId: string;
   workspaceName?: string;
   email: string;
+  inviteMode?: 'email' | 'link';
+  maxUses?: number;
+  usedCount?: number;
   role: TeamRole;
   invitedBy: string;
   invitedByName?: string;
@@ -246,10 +249,32 @@ export interface TeamWorkspaceAuditLog {
   createdAt: string;
 }
 
+export interface TeamWorkspaceInviteOptions {
+  mode?: 'email' | 'link';
+  maxUses?: number;
+}
+
 export interface TeamWorkspaceInviteResult {
   invitationId: string;
   email: string;
+  inviteMode: 'email' | 'link';
+  maxUses?: number;
   role: TeamRole;
   token: string;
+  inviteUrl: string;
+  deepLinkUrl: string;
   expiresAt: string;
+}
+
+export interface TeamWorkspaceInvitePreview {
+  valid: boolean;
+  workspaceId?: string;
+  workspaceName?: string;
+  inviterName?: string;
+  role?: TeamRole;
+  inviteMode?: 'email' | 'link';
+  targetEmailMasked?: string;
+  status?: string;
+  expiresAt?: string;
+  reason?: string;
 }

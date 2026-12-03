@@ -20,6 +20,7 @@ import {
   inviteWorkspaceMember,
   listWorkspaceInvitations,
   revokeWorkspaceInvitation,
+  getInvitationPreviewAsync,
   acceptWorkspaceInvitation,
   shareProfileToWorkspace,
   revokeProfileShare,
@@ -387,6 +388,94 @@ describe('PHASE 3 UNIT: Team Workspaces, RBAC, Invitations & Profile Sharing', (
 
       expect(logs.length).toBeGreaterThanOrEqual(1);
       expect(logs.some(l => l.action === 'WORKSPACE_CREATED')).toBe(true);
+    });
+  });
+
+  // --------------------------------------------------------------------------
+  // 6. SHAREABLE OPEN LINKS, INVITE PREVIEW, KEY SYNC & DEEP-LINKS
+  // --------------------------------------------------------------------------
+  describe('Shareable Open Invite Links, Preview, Key Sync & Deep Links', () => {
+    let linkWsId: string;
+
+    beforeAll(() => {
+      const ws = createTeamWorkspace(userOwner.id, {
+        name: 'Shareable Link WS',
+        workspaceKeyEnvelope: 'ws_secret_hex_1234567890abcdef',
+      });
+      linkWsId = ws.id;
+    });
+
+    it('should create multi-use open link with maxUses, mask/preview cleanly, sync workspace key, and enforce maxUses', async () => {
+      const result = await inviteWorkspaceMember(userOwner.id, linkWsId, '', 'MEMBER', {
+        mode: 'link',
+        maxUses: 2,
+      });
+
+      expect(result.inviteMode).toBe('link');
+      expect(result.email).toBe('Anyone with link');
+      expect(result.inviteUrl).toContain('/invite?token=');
+      expect(result.deepLinkUrl).toBe(`mahibrowser://invite?token=${encodeURIComponent(result.token)}`);
+
+      const preview = await getInvitationPreviewAsync(result.token);
+      expect(preview.valid).toBe(true);
+      expect(preview.workspaceName).toBe('Shareable Link WS');
+      expect(preview.inviteMode).toBe('link');
+      expect(preview.targetEmailMasked).toBeUndefined();
+
+      const regA = await registerCentralUser({ email: 'open_a@agency.com', password: 'Password123!' });
+      const regB = await registerCentralUser({ email: 'open_b@agency.com', password: 'Password123!' });
+      const regC = await registerCentralUser({ email: 'open_c@agency.com', password: 'Password123!' });
+      getDatabase().prepare("UPDATE auth_users SET status = 'ACTIVE' WHERE id IN (?, ?, ?)").run(
+        regA.user!.id,
+        regB.user!.id,
+        regC.user!.id
+      );
+
+      // 1st teammate joins and inherits workspace key automatically
+      const acceptA = acceptWorkspaceInvitation(regA.user!.id, result.token);
+      expect(acceptA.success).toBe(true);
+      expect(getWorkspaceKeyEnvelope(regA.user!.id, linkWsId)).toBe('ws_secret_hex_1234567890abcdef');
+
+      // Listing shows usage count 1 / 2
+      const pendingList = listWorkspaceInvitations(userOwner.id, linkWsId);
+      const openItem = pendingList.find((item) => item.id === result.invitationId);
+      expect(openItem?.inviteMode).toBe('link');
+      expect(openItem?.usedCount).toBe(1);
+      expect(openItem?.maxUses).toBe(2);
+
+      // 2nd teammate joins -> reaches maxUses=2
+      const acceptB = acceptWorkspaceInvitation(regB.user!.id, result.token);
+      expect(acceptB.success).toBe(true);
+
+      // Preview & 3rd teammate blocked
+      const previewExhausted = await getInvitationPreviewAsync(result.token);
+      expect(previewExhausted.valid).toBe(false);
+      expect(() => acceptWorkspaceInvitation(regC.user!.id, result.token)).toThrow(/maximum number of uses/);
+    });
+
+    it('should queue mahibrowser://invite deep-link token and render invite HTML', async () => {
+      const { handleDeepLinkUrl } = await import('../../07_BACKEND/index.js');
+      const { consumePendingWorkspaceInviteToken } = await import('../../08_SECURITY/team-workspace-client.js');
+      const { getInviteLandingHtml } = await import('../../07_BACKEND/server/invite-page-html.js');
+
+      const handled = await handleDeepLinkUrl('mahibrowser://invite?token=deep_tok_987654');
+      expect(handled).toBe(true);
+      expect(consumePendingWorkspaceInviteToken()).toBe('deep_tok_987654');
+      expect(consumePendingWorkspaceInviteToken()).toBeNull();
+
+      const badHandled = await handleDeepLinkUrl('mahibrowser://invite');
+      expect(badHandled).toBe(false);
+
+      const html = getInviteLandingHtml('deep_tok_987654', {
+        valid: true,
+        workspaceName: 'Agency Alpha',
+        inviterName: 'Munaf',
+        role: 'MEMBER',
+        inviteMode: 'link',
+      });
+      expect(html).toContain('mahibrowser://invite?token=deep_tok_987654');
+      expect(html).toContain('Agency Alpha');
+      expect(html).toContain('/admin-assets/invite-page.js');
     });
   });
 });

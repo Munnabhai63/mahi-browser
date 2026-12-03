@@ -3,7 +3,9 @@ import {
   CANONICAL_PUBLIC_PAID_PLAN_IDS,
   DEFAULT_PUBLIC_PLAN_SPECS,
   formatUsdMonthlyRateText,
+  getPlanDisplaySummary,
   getTermMonthsForPublicPlan,
+  normalizeLegacyPlanId,
   type PublicPaidPlanId,
 } from '../../../10_CONFIG/shared/plans.js';
 import { getSiteConfig } from '../../../10_CONFIG/shared/site-config.js';
@@ -160,4 +162,110 @@ export function mergeDynamicPlans(pricingCatalog: AccountPricingCatalog | null):
       rateSubtextUsd: formatUsdMonthlySubtext(remotePriceUsd, months, savePct, suffix),
     };
   });
+}
+
+export interface LivePlanPresentation {
+  currentPlan: string;
+  badgeLabel: 'FREE' | 'TRIAL' | 'STARTER' | 'GROWTH' | 'ULTIMATE' | 'ENTERPRISE' | 'TEAM' | 'PRO';
+  displayName: string;
+  isPaidOrTrial: boolean;
+  isTopTier: boolean;
+  isPro: boolean;
+}
+
+/**
+ * Resolves live plan badge & human-friendly plan name without emitting legacy "BUSINESS" labels.
+ */
+export function getLivePlanPresentation(params: {
+  plan?: string | null;
+  fallbackPlanName?: string | null;
+  tier?: string | null;
+  isPro?: boolean;
+  isLicensePro?: boolean;
+}): LivePlanPresentation {
+  const summary = getPlanDisplaySummary(params);
+  const canonical = normalizeLegacyPlanId(summary.currentPlan, {
+    emptyFallback: null,
+    unknownFallback: null,
+  });
+
+  if (
+    canonical === 'mahi_ultimate' ||
+    summary.currentPlan === 'mahi_ultimate' ||
+    summary.currentPlan === 'ultimate' ||
+    summary.badgeLabel === 'BUSINESS'
+  ) {
+    return {
+      currentPlan: summary.currentPlan,
+      badgeLabel: 'ULTIMATE',
+      displayName: DEFAULT_PUBLIC_PLAN_SPECS.mahi_ultimate.name,
+      isPaidOrTrial: true,
+      isTopTier: true,
+      isPro: true,
+    };
+  }
+
+  if (canonical === 'mahi_growth' || summary.currentPlan === 'mahi_growth' || summary.currentPlan === 'growth') {
+    return {
+      currentPlan: summary.currentPlan,
+      badgeLabel: 'GROWTH',
+      displayName: DEFAULT_PUBLIC_PLAN_SPECS.mahi_growth.name,
+      isPaidOrTrial: true,
+      isTopTier: false,
+      isPro: true,
+    };
+  }
+
+  if (canonical === 'mahi_starter' || summary.currentPlan === 'mahi_starter' || summary.currentPlan === 'starter') {
+    return {
+      currentPlan: summary.currentPlan,
+      badgeLabel: 'STARTER',
+      displayName: DEFAULT_PUBLIC_PLAN_SPECS.mahi_starter.name,
+      isPaidOrTrial: true,
+      isTopTier: false,
+      isPro: true,
+    };
+  }
+
+  if (summary.badgeLabel === 'TRIAL') {
+    return {
+      currentPlan: summary.currentPlan,
+      badgeLabel: 'TRIAL',
+      displayName: '7-Day Trial',
+      isPaidOrTrial: true,
+      isTopTier: false,
+      isPro: summary.isPro,
+    };
+  }
+
+  if (summary.badgeLabel === 'ENTERPRISE' || summary.badgeLabel === 'TEAM') {
+    return {
+      currentPlan: summary.currentPlan,
+      badgeLabel: summary.badgeLabel,
+      displayName: summary.badgeLabel === 'TEAM' ? 'Team' : 'Enterprise',
+      isPaidOrTrial: true,
+      isTopTier: true,
+      isPro: true,
+    };
+  }
+
+  if (summary.isPaidOrTrial) {
+    return {
+      currentPlan: summary.currentPlan,
+      badgeLabel: 'PRO',
+      displayName: 'Growth',
+      isPaidOrTrial: true,
+      isTopTier: false,
+      isPro: true,
+    };
+  }
+
+  return {
+    currentPlan: summary.currentPlan,
+    badgeLabel: 'FREE',
+    displayName: DEFAULT_PUBLIC_PLAN_SPECS.free.name,
+    isPaidOrTrial: false,
+    isTopTier: false,
+    isPro: false,
+  };
 }

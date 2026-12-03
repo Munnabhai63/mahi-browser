@@ -8,6 +8,9 @@ import {
   type TeamWorkspace,
   type TeamWorkspaceMember,
   type TeamWorkspaceInvitation,
+  type TeamWorkspaceInviteOptions,
+  type TeamWorkspaceInviteResult,
+  type TeamWorkspaceInvitePreview,
   type TeamProfileShare,
   type TeamWorkspaceAuditLog,
 } from '../../10_CONFIG/shared/types/workspace.js';
@@ -559,20 +562,67 @@ export function removeWorkspaceMember(actorUserId: string, workspaceId: string, 
 // INVITATION LIFECYCLE
 // ============================================================================
 
-export interface InviteMemberResult {
-  invitationId: string;
-  email: string;
-  role: TeamRole;
-  token: string;
-  expiresAt: string;
+export const OPEN_LINK_EMAIL_PREFIX = '__mahi_open_link__:';
+
+export function buildOpenLinkSentinel(maxUses?: number): string {
+  const safeMax =
+    typeof maxUses === 'number' && Number.isFinite(maxUses) && maxUses > 0 ? Math.floor(maxUses) : 0;
+  return `${OPEN_LINK_EMAIL_PREFIX}${safeMax}`;
 }
+
+export function parseInvitationTarget(rawEmail: string): {
+  inviteMode: 'email' | 'link';
+  displayEmail: string;
+  maxUses?: number;
+} {
+  if (rawEmail.startsWith(OPEN_LINK_EMAIL_PREFIX)) {
+    const parsedMax = Number.parseInt(rawEmail.slice(OPEN_LINK_EMAIL_PREFIX.length), 10);
+    return {
+      inviteMode: 'link',
+      displayEmail: 'Anyone with link',
+      maxUses: Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : undefined,
+    };
+  }
+  return {
+    inviteMode: 'email',
+    displayEmail: rawEmail,
+  };
+}
+
+function maskInviteEmail(email: string): string {
+  const parts = email.split('@');
+  if (parts.length !== 2) return '***';
+  const [local, domain] = parts;
+  const maskedLocal = local.length <= 2 ? `${local[0] || '*'}*` : `${local.slice(0, 2)}***`;
+  return `${maskedLocal}@${domain}`;
+}
+
+export function buildInviteLinks(rawToken: string): { inviteUrl: string; deepLinkUrl: string } {
+  const encoded = encodeURIComponent(rawToken);
+  return {
+    inviteUrl: appUrl(`/invite?token=${encoded}`, { productionFallback: true }),
+    deepLinkUrl: `mahibrowser://invite?token=${encoded}`,
+  };
+}
+
+export type InviteMemberResult = TeamWorkspaceInviteResult;
 
 export async function inviteWorkspaceMember(
   inviterUserId: string,
   workspaceId: string,
   email: string,
-  role: TeamRole
+  role: TeamRole,
+  options?: TeamWorkspaceInviteOptions
 ): Promise<InviteMemberResult> {
+  const inviteMode: 'email' | 'link' = options?.mode === 'link' ? 'link' : 'email';
+  const maxUses =
+    inviteMode === 'link' &&
+    typeof options?.maxUses === 'number' &&
+    Number.isFinite(options.maxUses) &&
+    options.maxUses > 0
+      ? Math.floor(options.maxUses)
+      : undefined;
+
   const pg = resolvePgClient(PG_TEAM_MODELS, 'TeamWorkspaceService');
   if (pg) {
     if (!(await hasWorkspacePermissionAsync(inviterUserId, workspaceId, 'MEMBER_INVITE'))) {
@@ -587,35 +637,42 @@ export async function inviteWorkspaceMember(
       throw new Error('Forbidden: Managers can only invite members with MEMBER or VIEWER roles');
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!normalizedEmail?.includes('@')) {
-      throw new Error('Valid email address is required');
-    }
-
     const ws = await pg.team_workspaces.findUnique({ where: { id: workspaceId }, select: { name: true } });
     if (!ws) throw new Error('Workspace not found');
 
-    const existingUser = await getCentralUserByEmailAsync(normalizedEmail);
-    if (existingUser) {
-      const existingMember = await pg.team_workspace_members.findFirst({
-        where: { workspace_id: workspaceId, user_id: existingUser.id, status: 'ACTIVE' },
-      });
-      if (existingMember) {
-        throw new Error(`User with email "${normalizedEmail}" is already an active member of this workspace`);
-      }
-    }
-
     const now = new Date();
-    const pendingInvite = await pg.team_workspace_invitations.findFirst({
-      where: {
-        workspace_id: workspaceId,
-        email: normalizedEmail,
-        status: 'PENDING',
-        expires_at: { gt: now.toISOString() },
-      },
-    });
-    if (pendingInvite) {
-      throw new Error(`A pending invitation for "${normalizedEmail}" already exists`);
+    let storedEmail = '';
+    let normalizedEmail = '';
+    if (inviteMode === 'email') {
+      normalizedEmail = (email || '').trim().toLowerCase();
+      if (!normalizedEmail.includes('@')) {
+        throw new Error('Valid email address is required');
+      }
+
+      const existingUser = await getCentralUserByEmailAsync(normalizedEmail);
+      if (existingUser) {
+        const existingMember = await pg.team_workspace_members.findFirst({
+          where: { workspace_id: workspaceId, user_id: existingUser.id, status: 'ACTIVE' },
+        });
+        if (existingMember) {
+          throw new Error(`User with email "${normalizedEmail}" is already an active member of this workspace`);
+        }
+      }
+
+      const pendingInvite = await pg.team_workspace_invitations.findFirst({
+        where: {
+          workspace_id: workspaceId,
+          email: normalizedEmail,
+          status: 'PENDING',
+          expires_at: { gt: now.toISOString() },
+        },
+      });
+      if (pendingInvite) {
+        throw new Error(`A pending invitation for "${normalizedEmail}" already exists`);
+      }
+      storedEmail = normalizedEmail;
+    } else {
+      storedEmail = buildOpenLinkSentinel(maxUses);
     }
 
     const rawToken = crypto.randomBytes(32).toString('hex');
@@ -627,7 +684,7 @@ export async function inviteWorkspaceMember(
       data: {
         id: inviteId,
         workspace_id: workspaceId,
-        email: normalizedEmail,
+        email: storedEmail,
         role,
         token_hash: tokenHash,
         invited_by: inviterUserId,
@@ -637,31 +694,38 @@ export async function inviteWorkspaceMember(
       },
     });
 
-    const inviter = await getCentralUserByIdAsync(inviterUserId);
-    const inviterName = inviter ? inviter.name || inviter.email : 'Team Admin';
-    const inviteUrl = appUrl(`/invite?token=${rawToken}`, { productionFallback: true });
-
-    await getEmailProvider().sendWorkspaceInvitationEmail(
-      normalizedEmail,
-      rawToken,
-      ws.name,
-      inviterName,
-      inviteUrl
-    );
+    const { inviteUrl, deepLinkUrl } = buildInviteLinks(rawToken);
+    if (inviteMode === 'email') {
+      const inviter = await getCentralUserByIdAsync(inviterUserId);
+      const inviterName = inviter ? inviter.name || inviter.email : 'Team Admin';
+      await getEmailProvider().sendWorkspaceInvitationEmail(
+        normalizedEmail,
+        rawToken,
+        ws.name,
+        inviterName,
+        inviteUrl
+      );
+    }
 
     await logWorkspaceAuditAsync(
       workspaceId,
       inviterUserId,
       'MEMBER_INVITED',
-      `Invited ${normalizedEmail} as ${role}`,
+      inviteMode === 'link'
+        ? `Created shareable invite link for role ${role}${maxUses ? ` (max ${maxUses} uses)` : ''}`
+        : `Invited ${normalizedEmail} as ${role}`,
       inviteId
     );
 
     return {
       invitationId: inviteId,
-      email: normalizedEmail,
+      email: inviteMode === 'link' ? 'Anyone with link' : normalizedEmail,
+      inviteMode,
+      ...(maxUses ? { maxUses } : {}),
       role,
       token: rawToken,
+      inviteUrl,
+      deepLinkUrl,
       expiresAt,
     };
   }
@@ -682,37 +746,44 @@ export async function inviteWorkspaceMember(
     throw new Error('Forbidden: Managers can only invite members with MEMBER or VIEWER roles');
   }
 
-  const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail?.includes('@')) {
-    throw new Error('Valid email address is required');
-  }
-
   const db = getDatabase();
   const ws = db.prepare('SELECT name FROM team_workspaces WHERE id = ?').get(workspaceId) as { name: string } | undefined;
   if (!ws) throw new Error('Workspace not found');
 
-  // Check if already an active member
-  const existingUser = getCentralUserByEmail(normalizedEmail);
-  if (existingUser) {
-    const existingMember = db.prepare(`
-      SELECT * FROM team_workspace_members WHERE workspace_id = ? AND user_id = ? AND status = 'ACTIVE'
-    `).get(workspaceId, existingUser.id);
-    if (existingMember) {
-      throw new Error(`User with email "${normalizedEmail}" is already an active member of this workspace`);
+  let storedEmail = '';
+  let normalizedEmail = '';
+  if (inviteMode === 'email') {
+    normalizedEmail = (email || '').trim().toLowerCase();
+    if (!normalizedEmail.includes('@')) {
+      throw new Error('Valid email address is required');
     }
+
+    // Check if already an active member
+    const existingUser = getCentralUserByEmail(normalizedEmail);
+    if (existingUser) {
+      const existingMember = db.prepare(`
+        SELECT * FROM team_workspace_members WHERE workspace_id = ? AND user_id = ? AND status = 'ACTIVE'
+      `).get(workspaceId, existingUser.id);
+      if (existingMember) {
+        throw new Error(`User with email "${normalizedEmail}" is already an active member of this workspace`);
+      }
+    }
+
+    // Check if pending invitation exists
+    const pendingInvite = db.prepare(`
+      SELECT * FROM team_workspace_invitations
+      WHERE workspace_id = ? AND email = ? AND status = 'PENDING' AND expires_at > ?
+    `).get(workspaceId, normalizedEmail, new Date().toISOString()) as SqliteIdRow | undefined;
+
+    if (pendingInvite) {
+      throw new Error(`A pending invitation for "${normalizedEmail}" already exists`);
+    }
+    storedEmail = normalizedEmail;
+  } else {
+    storedEmail = buildOpenLinkSentinel(maxUses);
   }
 
-  // Check if pending invitation exists
-  const pendingInvite = db.prepare(`
-    SELECT * FROM team_workspace_invitations
-    WHERE workspace_id = ? AND email = ? AND status = 'PENDING' AND expires_at > ?
-  `).get(workspaceId, normalizedEmail, new Date().toISOString()) as SqliteIdRow | undefined;
-
-  if (pendingInvite) {
-    throw new Error(`A pending invitation for "${normalizedEmail}" already exists`);
-  }
-
-  // Generate cryptographically secure single-use token (256-bit)
+  // Generate cryptographically secure token (256-bit)
   const rawToken = crypto.randomBytes(32).toString('hex');
   const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
   const inviteId = crypto.randomUUID();
@@ -722,33 +793,40 @@ export async function inviteWorkspaceMember(
   db.prepare(`
     INSERT INTO team_workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, status, expires_at, created_at)
     VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)
-  `).run(inviteId, workspaceId, normalizedEmail, role, tokenHash, inviterUserId, expiresAt, now.toISOString());
+  `).run(inviteId, workspaceId, storedEmail, role, tokenHash, inviterUserId, expiresAt, now.toISOString());
 
-  const inviter = getCentralUserById(inviterUserId);
-  const inviterName = inviter ? (inviter.name || inviter.email) : 'Team Admin';
-  const inviteUrl = appUrl(`/invite?token=${rawToken}`, { productionFallback: true });
-
-  await getEmailProvider().sendWorkspaceInvitationEmail(
-    normalizedEmail,
-    rawToken,
-    ws.name,
-    inviterName,
-    inviteUrl
-  );
+  const { inviteUrl, deepLinkUrl } = buildInviteLinks(rawToken);
+  if (inviteMode === 'email') {
+    const inviter = getCentralUserById(inviterUserId);
+    const inviterName = inviter ? (inviter.name || inviter.email) : 'Team Admin';
+    await getEmailProvider().sendWorkspaceInvitationEmail(
+      normalizedEmail,
+      rawToken,
+      ws.name,
+      inviterName,
+      inviteUrl
+    );
+  }
 
   logWorkspaceAudit(
     workspaceId,
     inviterUserId,
     'MEMBER_INVITED',
-    `Invited ${normalizedEmail} as ${role}`,
+    inviteMode === 'link'
+      ? `Created shareable invite link for role ${role}${maxUses ? ` (max ${maxUses} uses)` : ''}`
+      : `Invited ${normalizedEmail} as ${role}`,
     inviteId
   );
 
   return {
     invitationId: inviteId,
-    email: normalizedEmail,
+    email: inviteMode === 'link' ? 'Anyone with link' : normalizedEmail,
+    inviteMode,
+    ...(maxUses ? { maxUses } : {}),
     role,
     token: rawToken,
+    inviteUrl,
+    deepLinkUrl,
     expiresAt,
   };
 }
@@ -768,18 +846,32 @@ export function listWorkspaceInvitations(userId: string, workspaceId: string): T
     ORDER BY i.created_at DESC
   `).all<SqliteInvitationRow>(workspaceId);
 
-  return rows.map((r) => ({
-    id: r.id,
-    workspaceId: r.workspace_id,
-    workspaceName: r.workspace_name,
-    email: r.email,
-    role: r.role as TeamRole,
-    invitedBy: r.invited_by,
-    invitedByName: r.invited_by_name || 'Team Admin',
-    status: r.status,
-    expiresAt: r.expires_at,
-    createdAt: r.created_at,
-  }));
+  const usageRows = db.prepare(`
+    SELECT target_id, COUNT(*) as cnt
+    FROM team_workspace_audit_logs
+    WHERE workspace_id = ? AND action = 'INVITE_ACCEPTED' AND target_id IS NOT NULL
+    GROUP BY target_id
+  `).all<{ target_id: string; cnt: number }>(workspaceId);
+  const usedCountByInviteId = new Map(usageRows.map((u) => [u.target_id, Number(u.cnt) || 0]));
+
+  return rows.map((r) => {
+    const parsed = parseInvitationTarget(r.email);
+    return {
+      id: r.id,
+      workspaceId: r.workspace_id,
+      workspaceName: r.workspace_name,
+      email: parsed.displayEmail,
+      inviteMode: parsed.inviteMode,
+      maxUses: parsed.maxUses,
+      usedCount: usedCountByInviteId.get(r.id) || 0,
+      role: r.role as TeamRole,
+      invitedBy: r.invited_by,
+      invitedByName: r.invited_by_name || 'Team Admin',
+      status: r.status,
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    };
+  });
 }
 
 export function revokeWorkspaceInvitation(userId: string, workspaceId: string, invitationId: string): boolean {
@@ -803,6 +895,99 @@ export function revokeWorkspaceInvitation(userId: string, workspaceId: string, i
   return true;
 }
 
+function syncMemberWorkspaceKeySqlite(workspaceId: string, targetUserId: string, sourceUserId?: string): void {
+  const db = getDatabase();
+  const existing = db.prepare(`
+    SELECT id FROM team_workspace_keys WHERE workspace_id = ? AND user_id = ?
+  `).get(workspaceId, targetUserId) as SqliteIdRow | undefined;
+  if (existing) return;
+
+  const sourceRow =
+    (sourceUserId
+      ? (db.prepare(`
+          SELECT encrypted_workspace_key FROM team_workspace_keys WHERE workspace_id = ? AND user_id = ?
+        `).get(workspaceId, sourceUserId) as { encrypted_workspace_key: string } | undefined)
+      : undefined) ||
+    (db.prepare(`
+      SELECT k.encrypted_workspace_key
+      FROM team_workspace_keys k
+      JOIN team_workspaces w ON w.id = k.workspace_id
+      WHERE k.workspace_id = ?
+      ORDER BY CASE WHEN k.user_id = w.owner_user_id THEN 0 ELSE 1 END, k.created_at ASC
+      LIMIT 1
+    `).get(workspaceId) as { encrypted_workspace_key: string } | undefined);
+
+  if (sourceRow?.encrypted_workspace_key) {
+    db.prepare(`
+      INSERT INTO team_workspace_keys (id, workspace_id, user_id, encrypted_workspace_key, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(crypto.randomUUID(), workspaceId, targetUserId, sourceRow.encrypted_workspace_key, new Date().toISOString());
+  }
+}
+
+export function getInvitationPreview(rawToken: string): TeamWorkspaceInvitePreview {
+  const token = (rawToken || '').trim();
+  if (!token) {
+    return { valid: false, reason: 'Invitation token is missing' };
+  }
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const db = getDatabase();
+  const invite = db.prepare(`
+    SELECT i.*, w.name as workspace_name, u.name as invited_by_name, u.email as invited_by_email
+    FROM team_workspace_invitations i
+    JOIN team_workspaces w ON i.workspace_id = w.id
+    LEFT JOIN auth_users u ON i.invited_by = u.id
+    WHERE i.token_hash = ?
+  `).get(tokenHash) as (SqliteInvitationRow & { invited_by_email?: string | null }) | undefined;
+
+  if (!invite) {
+    return { valid: false, reason: 'Invalid or unknown invitation link' };
+  }
+  if (invite.status === 'REVOKED') {
+    return { valid: false, status: 'REVOKED', workspaceName: invite.workspace_name, reason: 'This invitation has been revoked' };
+  }
+  const parsed = parseInvitationTarget(invite.email);
+  if (invite.status === 'ACCEPTED') {
+    return {
+      valid: false,
+      status: 'ACCEPTED',
+      workspaceName: invite.workspace_name,
+      inviteMode: parsed.inviteMode,
+      reason: parsed.inviteMode === 'link' ? 'This invite link has reached its maximum uses' : 'This invitation has already been accepted',
+    };
+  }
+  if (new Date(invite.expires_at) < new Date()) {
+    return { valid: false, status: 'EXPIRED', workspaceName: invite.workspace_name, reason: 'This invitation has expired' };
+  }
+  if (parsed.inviteMode === 'link' && parsed.maxUses) {
+    const usedRow = db.prepare(`
+      SELECT COUNT(*) as cnt FROM team_workspace_audit_logs
+      WHERE workspace_id = ? AND action = 'INVITE_ACCEPTED' AND target_id = ?
+    `).get(invite.workspace_id, invite.id) as { cnt: number } | undefined;
+    if ((Number(usedRow?.cnt) || 0) >= parsed.maxUses) {
+      return {
+        valid: false,
+        status: 'ACCEPTED',
+        workspaceName: invite.workspace_name,
+        inviteMode: 'link',
+        reason: 'This invite link has reached its maximum uses',
+      };
+    }
+  }
+
+  return {
+    valid: true,
+    workspaceId: invite.workspace_id,
+    workspaceName: invite.workspace_name,
+    inviterName: invite.invited_by_name || invite.invited_by_email || 'Team Admin',
+    role: invite.role as TeamRole,
+    inviteMode: parsed.inviteMode,
+    targetEmailMasked: parsed.inviteMode === 'email' ? maskInviteEmail(invite.email) : undefined,
+    status: invite.status,
+    expiresAt: invite.expires_at,
+  };
+}
+
 export function acceptWorkspaceInvitation(
   userId: string,
   rawToken: string
@@ -822,12 +1007,15 @@ export function acceptWorkspaceInvitation(
     throw new Error('Invalid invitation token');
   }
 
+  const parsedTarget = parseInvitationTarget(invite.email);
+  const isOpenLink = parsedTarget.inviteMode === 'link';
+
   if (invite.status === 'REVOKED') {
     throw new Error('This invitation has been revoked');
   }
 
   if (invite.status === 'ACCEPTED') {
-    throw new Error('This invitation has already been accepted');
+    throw new Error(isOpenLink ? 'This invite link has reached its maximum number of uses' : 'This invitation has already been accepted');
   }
 
   const now = new Date();
@@ -836,8 +1024,21 @@ export function acceptWorkspaceInvitation(
     throw new Error('This invitation has expired');
   }
 
-  // Security check: Verify recipient email matches logged-in user
-  if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
+  let usedCount = 0;
+  if (isOpenLink && parsedTarget.maxUses) {
+    const usedRow = db.prepare(`
+      SELECT COUNT(*) as cnt FROM team_workspace_audit_logs
+      WHERE workspace_id = ? AND action = 'INVITE_ACCEPTED' AND target_id = ?
+    `).get(invite.workspace_id, invite.id) as { cnt: number } | undefined;
+    usedCount = Number(usedRow?.cnt) || 0;
+    if (usedCount >= parsedTarget.maxUses) {
+      db.prepare("UPDATE team_workspace_invitations SET status = 'ACCEPTED' WHERE id = ?").run(invite.id);
+      throw new Error('This invite link has reached its maximum number of uses');
+    }
+  }
+
+  // Security check: Verify recipient email matches logged-in user for targeted invites
+  if (!isOpenLink && invite.email.toLowerCase() !== user.email.toLowerCase()) {
     throw new Error(`Invitation was sent to ${invite.email}. Please log in with that account to accept.`);
   }
 
@@ -847,7 +1048,10 @@ export function acceptWorkspaceInvitation(
   `).get(invite.workspace_id, user.id) as SqliteTeamMemberRow | undefined;
 
   if (existingMember && existingMember.status === 'ACTIVE') {
-    db.prepare("UPDATE team_workspace_invitations SET status = 'ACCEPTED' WHERE id = ?").run(invite.id);
+    if (!isOpenLink) {
+      db.prepare("UPDATE team_workspace_invitations SET status = 'ACCEPTED' WHERE id = ?").run(invite.id);
+    }
+    syncMemberWorkspaceKeySqlite(invite.workspace_id, user.id, invite.invited_by);
     return { success: true, workspaceId: invite.workspace_id, role: existingMember.role as TeamRole };
   }
 
@@ -867,7 +1071,11 @@ export function acceptWorkspaceInvitation(
     `).run(memberId, invite.workspace_id, user.id, invite.role, invite.invited_by, joinedAt, joinedAt);
   }
 
-  db.prepare("UPDATE team_workspace_invitations SET status = 'ACCEPTED' WHERE id = ?").run(invite.id);
+  syncMemberWorkspaceKeySqlite(invite.workspace_id, user.id, invite.invited_by);
+
+  if (!isOpenLink || (parsedTarget.maxUses && usedCount + 1 >= parsedTarget.maxUses)) {
+    db.prepare("UPDATE team_workspace_invitations SET status = 'ACCEPTED' WHERE id = ?").run(invite.id);
+  }
 
   logWorkspaceAudit(
     invite.workspace_id,
@@ -1089,10 +1297,18 @@ export function getWorkspaceKeyEnvelope(userId: string, workspaceId: string): st
   }
 
   const db = getDatabase();
-  const row = db.prepare(`
+  let row = db.prepare(`
     SELECT encrypted_workspace_key FROM team_workspace_keys
     WHERE workspace_id = ? AND user_id = ?
   `).get(workspaceId, userId) as { encrypted_workspace_key: string } | undefined;
+
+  if (!row) {
+    syncMemberWorkspaceKeySqlite(workspaceId, userId);
+    row = db.prepare(`
+      SELECT encrypted_workspace_key FROM team_workspace_keys
+      WHERE workspace_id = ? AND user_id = ?
+    `).get(workspaceId, userId) as { encrypted_workspace_key: string } | undefined;
+  }
 
   return row ? row.encrypted_workspace_key : null;
 }
@@ -1578,11 +1794,24 @@ export async function listWorkspaceInvitationsAsync(
     throw new Error('Forbidden: You do not have permission to view invitations');
   }
 
-  const rows = await pg.team_workspace_invitations.findMany({
-    where: { workspace_id: workspaceId, status: 'PENDING' },
-    include: { workspace: { select: { name: true } } },
-    orderBy: { created_at: 'desc' },
-  });
+  const [rows, auditRows] = await Promise.all([
+    pg.team_workspace_invitations.findMany({
+      where: { workspace_id: workspaceId, status: 'PENDING' },
+      include: { workspace: { select: { name: true } } },
+      orderBy: { created_at: 'desc' },
+    }),
+    pg.team_workspace_audit_logs.findMany({
+      where: { workspace_id: workspaceId, action: 'INVITE_ACCEPTED' },
+      select: { target_id: true },
+    }),
+  ]);
+
+  const usedCountByInviteId = new Map<string, number>();
+  for (const a of auditRows) {
+    if (a.target_id) {
+      usedCountByInviteId.set(a.target_id, (usedCountByInviteId.get(a.target_id) || 0) + 1);
+    }
+  }
 
   const inviterIds = [...new Set(rows.map((r) => r.invited_by).filter(Boolean))];
   const inviters =
@@ -1591,18 +1820,24 @@ export async function listWorkspaceInvitationsAsync(
       : [];
   const inviterNameById = new Map(inviters.map((u) => [u.id, u.name]));
 
-  return rows.map((r) => ({
-    id: r.id,
-    workspaceId: r.workspace_id,
-    workspaceName: r.workspace?.name || '',
-    email: r.email,
-    role: r.role as TeamRole,
-    invitedBy: r.invited_by,
-    invitedByName: inviterNameById.get(r.invited_by) || 'Team Admin',
-    status: r.status as TeamWorkspaceInvitation['status'],
-    expiresAt: r.expires_at,
-    createdAt: r.created_at,
-  }));
+  return rows.map((r) => {
+    const parsed = parseInvitationTarget(r.email);
+    return {
+      id: r.id,
+      workspaceId: r.workspace_id,
+      workspaceName: r.workspace?.name || '',
+      email: parsed.displayEmail,
+      inviteMode: parsed.inviteMode,
+      maxUses: parsed.maxUses,
+      usedCount: usedCountByInviteId.get(r.id) || 0,
+      role: r.role as TeamRole,
+      invitedBy: r.invited_by,
+      invitedByName: inviterNameById.get(r.invited_by) || 'Team Admin',
+      status: r.status as TeamWorkspaceInvitation['status'],
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+    };
+  });
 }
 
 export async function revokeWorkspaceInvitationAsync(
@@ -1632,6 +1867,120 @@ export async function revokeWorkspaceInvitationAsync(
   return true;
 }
 
+async function syncMemberWorkspaceKeyAsync(workspaceId: string, targetUserId: string, sourceUserId?: string): Promise<void> {
+  const pg = resolvePgClient(PG_TEAM_MODELS, 'TeamWorkspaceService');
+  if (!pg) {
+    syncMemberWorkspaceKeySqlite(workspaceId, targetUserId, sourceUserId);
+    return;
+  }
+
+  const existing = await pg.team_workspace_keys.findUnique({
+    where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: targetUserId } },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  let keyValue: string | null = null;
+  if (sourceUserId) {
+    const inviterKey = await pg.team_workspace_keys.findUnique({
+      where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: sourceUserId } },
+      select: { encrypted_workspace_key: true },
+    });
+    keyValue = inviterKey?.encrypted_workspace_key || null;
+  }
+
+  if (!keyValue) {
+    const ws = await pg.team_workspaces.findUnique({
+      where: { id: workspaceId },
+      select: { owner_user_id: true },
+    });
+    if (ws?.owner_user_id) {
+      const ownerKey = await pg.team_workspace_keys.findUnique({
+        where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: ws.owner_user_id } },
+        select: { encrypted_workspace_key: true },
+      });
+      keyValue = ownerKey?.encrypted_workspace_key || null;
+    }
+  }
+
+  if (keyValue) {
+    await pg.team_workspace_keys.upsert({
+      where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: targetUserId } },
+      update: {},
+      create: {
+        id: crypto.randomUUID(),
+        workspace_id: workspaceId,
+        user_id: targetUserId,
+        encrypted_workspace_key: keyValue,
+        created_at: new Date().toISOString(),
+      },
+    });
+  }
+}
+
+export async function getInvitationPreviewAsync(rawToken: string): Promise<TeamWorkspaceInvitePreview> {
+  const pg = resolvePgClient(PG_TEAM_MODELS, 'TeamWorkspaceService');
+  if (!pg) return getInvitationPreview(rawToken);
+
+  const token = (rawToken || '').trim();
+  if (!token) {
+    return { valid: false, reason: 'Invitation token is missing' };
+  }
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const invite = await pg.team_workspace_invitations.findUnique({
+    where: { token_hash: tokenHash },
+    include: { workspace: { select: { name: true } } },
+  });
+  if (!invite) {
+    return { valid: false, reason: 'Invalid or unknown invitation link' };
+  }
+  const wsName = invite.workspace?.name || 'Team Workspace';
+  const parsed = parseInvitationTarget(invite.email);
+
+  if (invite.status === 'REVOKED') {
+    return { valid: false, status: 'REVOKED', workspaceName: wsName, reason: 'This invitation has been revoked' };
+  }
+  if (invite.status === 'ACCEPTED') {
+    return {
+      valid: false,
+      status: 'ACCEPTED',
+      workspaceName: wsName,
+      inviteMode: parsed.inviteMode,
+      reason: parsed.inviteMode === 'link' ? 'This invite link has reached its maximum uses' : 'This invitation has already been accepted',
+    };
+  }
+  if (new Date(invite.expires_at) < new Date()) {
+    return { valid: false, status: 'EXPIRED', workspaceName: wsName, reason: 'This invitation has expired' };
+  }
+  if (parsed.inviteMode === 'link' && parsed.maxUses) {
+    const usedCount = await pg.team_workspace_audit_logs.count({
+      where: { workspace_id: invite.workspace_id, action: 'INVITE_ACCEPTED', target_id: invite.id },
+    });
+    if (usedCount >= parsed.maxUses) {
+      return {
+        valid: false,
+        status: 'ACCEPTED',
+        workspaceName: wsName,
+        inviteMode: 'link',
+        reason: 'This invite link has reached its maximum uses',
+      };
+    }
+  }
+
+  const inviter = await getCentralUserByIdAsync(invite.invited_by);
+  return {
+    valid: true,
+    workspaceId: invite.workspace_id,
+    workspaceName: wsName,
+    inviterName: inviter ? inviter.name || inviter.email : 'Team Admin',
+    role: invite.role as TeamRole,
+    inviteMode: parsed.inviteMode,
+    targetEmailMasked: parsed.inviteMode === 'email' ? maskInviteEmail(invite.email) : undefined,
+    status: invite.status,
+    expiresAt: invite.expires_at,
+  };
+}
+
 export async function acceptWorkspaceInvitationAsync(
   userId: string,
   rawToken: string
@@ -1647,8 +1996,14 @@ export async function acceptWorkspaceInvitationAsync(
   const tokenHash = crypto.createHash('sha256').update(rawToken.trim()).digest('hex');
   const invite = await pg.team_workspace_invitations.findUnique({ where: { token_hash: tokenHash } });
   if (!invite) throw new Error('Invalid invitation token');
+
+  const parsedTarget = parseInvitationTarget(invite.email);
+  const isOpenLink = parsedTarget.inviteMode === 'link';
+
   if (invite.status === 'REVOKED') throw new Error('This invitation has been revoked');
-  if (invite.status === 'ACCEPTED') throw new Error('This invitation has already been accepted');
+  if (invite.status === 'ACCEPTED') {
+    throw new Error(isOpenLink ? 'This invite link has reached its maximum number of uses' : 'This invitation has already been accepted');
+  }
 
   const now = new Date();
   if (new Date(invite.expires_at) < now) {
@@ -1656,7 +2011,18 @@ export async function acceptWorkspaceInvitationAsync(
     throw new Error('This invitation has expired');
   }
 
-  if (invite.email.toLowerCase() !== user.email.toLowerCase()) {
+  let usedCount = 0;
+  if (isOpenLink && parsedTarget.maxUses) {
+    usedCount = await pg.team_workspace_audit_logs.count({
+      where: { workspace_id: invite.workspace_id, action: 'INVITE_ACCEPTED', target_id: invite.id },
+    });
+    if (usedCount >= parsedTarget.maxUses) {
+      await pg.team_workspace_invitations.update({ where: { id: invite.id }, data: { status: 'ACCEPTED' } });
+      throw new Error('This invite link has reached its maximum number of uses');
+    }
+  }
+
+  if (!isOpenLink && invite.email.toLowerCase() !== user.email.toLowerCase()) {
     throw new Error(`Invitation was sent to ${invite.email}. Please log in with that account to accept.`);
   }
 
@@ -1665,7 +2031,10 @@ export async function acceptWorkspaceInvitationAsync(
   });
 
   if (existingMember && existingMember.status === 'ACTIVE') {
-    await pg.team_workspace_invitations.update({ where: { id: invite.id }, data: { status: 'ACCEPTED' } });
+    if (!isOpenLink) {
+      await pg.team_workspace_invitations.update({ where: { id: invite.id }, data: { status: 'ACCEPTED' } });
+    }
+    await syncMemberWorkspaceKeyAsync(invite.workspace_id, user.id, invite.invited_by);
     return { success: true, workspaceId: invite.workspace_id, role: existingMember.role as TeamRole };
   }
 
@@ -1690,7 +2059,11 @@ export async function acceptWorkspaceInvitationAsync(
     });
   }
 
-  await pg.team_workspace_invitations.update({ where: { id: invite.id }, data: { status: 'ACCEPTED' } });
+  await syncMemberWorkspaceKeyAsync(invite.workspace_id, user.id, invite.invited_by);
+
+  if (!isOpenLink || (parsedTarget.maxUses && usedCount + 1 >= parsedTarget.maxUses)) {
+    await pg.team_workspace_invitations.update({ where: { id: invite.id }, data: { status: 'ACCEPTED' } });
+  }
   await logWorkspaceAuditAsync(
     invite.workspace_id,
     user.id,
@@ -1935,9 +2308,16 @@ export async function getWorkspaceKeyEnvelopeAsync(userId: string, workspaceId: 
   const member = await getMemberRoleInWorkspaceAsync(userId, workspaceId);
   if (member?.status !== 'ACTIVE') return null;
 
-  const row = await pg.team_workspace_keys.findUnique({
+  let row = await pg.team_workspace_keys.findUnique({
     where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: userId } },
     select: { encrypted_workspace_key: true },
   });
+  if (!row) {
+    await syncMemberWorkspaceKeyAsync(workspaceId, userId);
+    row = await pg.team_workspace_keys.findUnique({
+      where: { workspace_id_user_id: { workspace_id: workspaceId, user_id: userId } },
+      select: { encrypted_workspace_key: true },
+    });
+  }
   return row ? row.encrypted_workspace_key : null;
 }

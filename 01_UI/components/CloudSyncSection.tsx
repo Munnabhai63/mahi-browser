@@ -243,7 +243,7 @@ export const CloudSyncSection: React.FC<CloudSyncSectionProps> = ({ onNavigate: 
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                GoLogin-Style Encrypted Cloud Sync
+                Encrypted Cloud Sync
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-600 dark:text-teal-400 font-bold uppercase tracking-wider">
                   AES-256-GCM
                 </span>
@@ -360,7 +360,7 @@ export const CloudSyncSection: React.FC<CloudSyncSectionProps> = ({ onNavigate: 
             </div>
             <button type="button"
               onClick={handleSavePassphrase}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-xl transition"
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition cursor-pointer"
             >
               Save
             </button>

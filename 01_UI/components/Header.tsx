@@ -22,16 +22,11 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
     workspaces: { title: 'Team Workspaces & Roles', subtitle: 'Collaborative multi-user workspaces, member roles, and profile sharing' },
     captcha: { title: 'Automated Captcha Solver', subtitle: 'Multi-provider background bypass for Cloudflare Turnstile, reCAPTCHA & hCaptcha' },
     'trash-bin': { title: 'Trash Bin', subtitle: 'Safely recover deleted profiles within 30 days' },
-
-
     'create-profile': { title: 'Create Profile', subtitle: 'Configure new isolated browser environment' },
-
-
     'profile-settings': { title: 'Profile Settings', subtitle: 'Fine-tune environment and fingerprint settings' },
     'browser-environment': { title: 'Browser Environment', subtitle: 'Test environment simulator & consistency generator' },
     'mobile-rotator': { title: 'Mobile 4G/5G IP Rotator', subtitle: 'Rotate residential mobile IPs via Android USB Tethering & 4G Dongles' },
     proxies: { title: 'Proxy Manager', subtitle: 'Manage encrypted proxy endpoints and latency' },
-
     cookies: { title: 'Cookie Manager', subtitle: 'Inspect, import, export, and clear profile cookies' },
     history: { title: 'History Manager', subtitle: 'Search and manage browsing records per profile' },
     extensions: { title: 'Extension Manager', subtitle: 'Install and manage isolated Chrome extensions' },
@@ -44,31 +39,26 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
     help: { title: 'Help & Documentation', subtitle: 'Guides, diagnostics, shortcuts, and limits' },
   };
 
-
-
   const currentInfo = titles[currentPage] || { title: 'MAHI BROWSER', subtitle: '' };
 
   return (
-    <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 flex items-center justify-between select-none z-10 transition-colors">
-      {/* Title & Subtitle */}
-      <div>
-        <h1 className="text-lg font-bold text-slate-800 dark:text-slate-100 leading-tight">
+    <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-6 flex items-center justify-between select-none z-10 transition-colors shrink-0">
+      <div className="min-w-0">
+        <h1 className="text-[0.9375rem] font-semibold text-slate-900 dark:text-slate-100 leading-tight truncate">
           {currentInfo.title}
         </h1>
-        <p className="text-xs text-slate-500 dark:text-slate-400">
+        <p className="text-[0.6875rem] text-slate-500 dark:text-slate-400 truncate">
           {currentInfo.subtitle}
         </p>
       </div>
 
-      {/* Action Bar */}
-      <div className="flex items-center space-x-3">
-        {/* Trustpilot Feedback & Reward Badge */}
+      <div className="flex items-center space-x-2.5 shrink-0">
         {showReviewBadge && (
           <button
             type="button"
             onClick={() => openReviewCard()}
             title="Share feedback & claim reward"
-            className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 transition-colors flex items-center space-x-1.5"
+            className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30 transition-colors flex items-center space-x-1.5"
           >
             <Gift className="w-3.5 h-3.5" />
             <span>
@@ -81,34 +71,34 @@ export const Header: React.FC<HeaderProps> = ({ currentPage, onNavigate, onOpenS
           </button>
         )}
 
-        {/* Global Search Trigger */}
-        <button type="button"
+        <button
+          type="button"
           onClick={onOpenSearch}
-          className="flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 text-xs font-medium border border-slate-200 dark:border-slate-700 transition-colors"
+          className="flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-slate-100/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 text-xs font-medium border border-slate-200/80 dark:border-slate-700 transition-colors"
         >
           <Search className="w-3.5 h-3.5" />
-          <span>Quick Search...</span>
-          <kbd className="px-1.5 py-0.5 text-[10px] bg-white dark:bg-slate-900 rounded border border-slate-300 dark:border-slate-600 font-mono shadow-xs">
+          <span>Search...</span>
+          <kbd className="px-1.5 py-0.5 text-[0.625rem] bg-white dark:bg-slate-900 rounded border border-slate-200 dark:border-slate-600 font-mono">
             Ctrl+K
           </kbd>
         </button>
 
-        {/* Import Archive Action */}
-        <button type="button"
+        <button
+          type="button"
           onClick={() => onNavigate('import')}
           title="Restore encrypted .mahi-profile archive or cross-platform JSON export"
-          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-colors flex items-center space-x-1.5"
+          className="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-100/80 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 transition-colors flex items-center space-x-1.5"
         >
           <FolderPlus className="w-3.5 h-3.5" />
-          <span>Import Archive</span>
+          <span>Import</span>
         </button>
 
-        {/* New Profile Primary Button */}
-        <button type="button"
+        <button
+          type="button"
           onClick={() => onNavigate('create-profile')}
-          className="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-teal-600 hover:bg-teal-500 text-white shadow-sm shadow-teal-600/20 transition-all flex items-center space-x-1.5 active:scale-95"
+          className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs transition-all flex items-center space-x-1.5 active:scale-95"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-3.5 h-3.5" />
           <span>New Profile</span>
         </button>
       </div>

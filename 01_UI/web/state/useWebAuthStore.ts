@@ -61,6 +61,23 @@ function stripLegacyUrlTokenParams(): void {
   try {
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const searchParams = new URLSearchParams(window.location.search);
+    const explicitInviteToken = searchParams.get('inviteToken');
+    if (explicitInviteToken) {
+      try {
+        window.sessionStorage?.setItem('mahi_pending_invite_token', explicitInviteToken.trim());
+      } catch {
+        // Ignore sessionStorage restriction
+      }
+    } else if (window.location.pathname.startsWith('/invite') && searchParams.has('token')) {
+      const legacyInviteTok = (searchParams.get('token') || '').trim();
+      if (legacyInviteTok) {
+        try {
+          window.sessionStorage?.setItem('mahi_pending_invite_token', legacyInviteTok);
+        } catch {
+          // Ignore sessionStorage restriction
+        }
+      }
+    }
     const hasTokenParam =
       hashParams.has('token') ||
       hashParams.has('accessToken') ||

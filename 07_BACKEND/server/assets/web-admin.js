@@ -340,7 +340,7 @@
         <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="text-sm font-bold text-slate-900">Registered Users (${Number(res.total || cachedAdminUsers.length)})</h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">Manage customer quotas, GoLogin-style boosters, enterprise feature overrides & HWID locks</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">Manage customer quotas, instant quota boosters, enterprise feature overrides & HWID locks</p>
           </div>
           <div class="flex items-center space-x-2">
             <input type="text" id="user-filter-input" placeholder="🔍 Search name, email, or ID..."
@@ -414,8 +414,8 @@
                       <span>👑</span>
                       <span>Grant Premium</span>
                     </button>
-                    <button type="button" data-action="open-boost-modal" data-idx="${idx}" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg font-bold text-[10px] border border-amber-200 transition" title="GoLogin-Style Quick Quota Boost">⚡ Boost</button>
-                    <button type="button" data-action="open-features-modal" data-idx="${idx}" class="px-2 py-1 bg-purple-50 hover:bg-purple-100 text-purple-800 rounded-lg font-bold text-[10px] border border-purple-200 transition" title="MostLogin-Style Feature Overrides">⚙️ Features</button>
+                    <button type="button" data-action="open-boost-modal" data-idx="${idx}" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-lg font-bold text-[10px] border border-amber-200 transition" title="Instant Quota Boost">⚡ Boost</button>
+                    <button type="button" data-action="open-features-modal" data-idx="${idx}" class="px-2 py-1 bg-purple-50 hover:bg-purple-100 text-purple-800 rounded-lg font-bold text-[10px] border border-purple-200 transition" title="Enterprise Feature Overrides">⚙️ Features</button>
                     <button type="button" data-action="reset-user-hwid" data-idx="${idx}" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[10px] transition" title="1-Click Machine / HWID Unbind">🔓 HWID</button>
                     ${u.status === 'ACTIVE' ? `
                       <button type="button" data-action="change-user-status" data-idx="${idx}" data-status="SUSPENDED" class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg font-bold text-[10px] transition">Suspend</button>
@@ -772,7 +772,7 @@
           <div>
             <h3 class="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
               <span class="text-amber-500">⚡</span>
-              <span>Instant Quota Booster (GoLogin Parity)</span>
+              <span>Instant Quota Booster</span>
             </h3>
             <p class="text-[11px] text-slate-500 font-mono mt-0.5">${escapeHtml(email)}</p>
           </div>
@@ -842,7 +842,7 @@
           <div>
             <h3 class="text-sm font-extrabold text-slate-900 flex items-center space-x-2">
               <span class="text-purple-600">⚙️</span>
-              <span>Enterprise Feature Overrides (MostLogin Parity)</span>
+              <span>Enterprise Feature Overrides</span>
             </h3>
             <p class="text-[11px] text-slate-500 font-mono mt-0.5">${escapeHtml(email)}</p>
           </div>
@@ -852,7 +852,7 @@
         <div class="space-y-3 text-xs">
           <label class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
             <div>
-              <div class="font-bold text-slate-800">Qunkong Synchronizer (群控)</div>
+              <div class="font-bold text-slate-800">Multi-Window Synchronizer</div>
               <div class="text-[10px] text-slate-500">Multi-window real-time input mirroring & grid placement</div>
             </div>
             <input type="checkbox" id="feat-qunkong" ${ov.qunkong ? 'checked' : ''} class="w-4 h-4 rounded text-emerald-600">
@@ -861,7 +861,7 @@
           <label class="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
             <div>
               <div class="font-bold text-slate-800">Multi-Core Chromium Selector</div>
-              <div class="text-[10px] text-slate-500">Orbita 130 / 140 / 150 kernel switching per profile</div>
+              <div class="text-[10px] text-slate-500">Chromium 130 / 140 / 150 Multi-Core kernel switching per profile</div>
             </div>
             <input type="checkbox" id="feat-multicore" ${ov.multiCore ? 'checked' : ''} class="w-4 h-4 rounded text-emerald-600">
           </label>

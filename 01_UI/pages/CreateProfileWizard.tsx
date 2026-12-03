@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useProfileStore } from '../stores/useProfileStore.js';
 import { useProxyStore } from '../stores/useProxyStore.js';
+import { useUiStore } from '../stores/useUiStore.js';
 import type { NavigationPage } from '../components/Sidebar.js';
 import {
   DEFAULT_USER_AGENTS,
@@ -26,6 +27,7 @@ import {
   generateConsistentEnvironmentSettings,
 } from '../../10_CONFIG/shared/constants/defaults.js';
 import type { ProfileSettings } from '../../10_CONFIG/shared/types/profile.js';
+import { getAndroidDevicePreset } from '../utils/android-presets.js';
 
 interface CreateProfileWizardProps {
   onNavigate: (page: NavigationPage) => void;
@@ -35,20 +37,64 @@ export const CreateProfileWizard: React.FC<CreateProfileWizardProps> = ({ onNavi
   const { createProfile } = useProfileStore();
   const { proxies, fetchProxies } = useProxyStore();
 
+  const [initialPreferredOs] = useState<'android' | null>(() => {
+    const preferred = useUiStore.getState().preferredWizardOs;
+    if (preferred) {
+      useUiStore.getState().setPreferredWizardOs(null);
+    }
+    return preferred;
+  });
+  const isInitialAndroid = initialPreferredOs === 'android';
+
   const [step, setStep] = useState(1);
   const [isDeploying, setIsDeploying] = useState(false);
 
   // Step 1: Basic Info
-  const [name, setName] = useState(`New Profile ${Math.floor(Math.random() * 1000)}`);
+  const [name, setName] = useState(() =>
+    isInitialAndroid
+      ? `Android Profile ${Math.floor(Math.random() * 1000)}`
+      : `New Profile ${Math.floor(Math.random() * 1000)}`
+  );
   const [description, setDescription] = useState('');
-  const [folder, setFolder] = useState('General');
-  const [tags, setTags] = useState<string[]>(['Workspace']);
+  const [folder, setFolder] = useState(isInitialAndroid ? 'Android Devices' : 'General');
+  const [tags, setTags] = useState<string[]>(isInitialAndroid ? ['Android', 'Mobile'] : ['Workspace']);
   const [tagInput, setTagInput] = useState('');
   const [notes, setNotes] = useState('');
 
   // Settings
   const [settings, setSettings] = useState<ProfileSettings>(() => {
     const base = getDefaultProfileSettings();
+    if (isInitialAndroid) {
+      const pixelPreset = getAndroidDevicePreset('pixel8');
+      return {
+        ...base,
+        browser: { ...base.browser, engine: 'chrome', userAgent: pixelPreset.userAgent },
+        display: {
+          ...base.display,
+          screenWidth: pixelPreset.screenWidth,
+          screenHeight: pixelPreset.screenHeight,
+          deviceScaleFactor: pixelPreset.deviceScaleFactor,
+          colorDepth: 24,
+        },
+        mobile: {
+          enable: true,
+          width: pixelPreset.screenWidth,
+          height: pixelPreset.screenHeight,
+          deviceScaleFactor: pixelPreset.deviceScaleFactor,
+        },
+        fingerprint: {
+          ...base.fingerprint,
+          maxTouchPoints: 5,
+          webglVendor: pixelPreset.webglVendor,
+          webglRenderer: pixelPreset.webglRenderer,
+        },
+        locale: {
+          ...base.locale,
+          timezone: 'auto',
+          autoSyncFromIp: true,
+        },
+      };
+    }
     return {
       ...base,
       locale: {

@@ -7,48 +7,69 @@ import {
   Trash2,
   Share2,
   Plus,
+  Link2,
+  Mail,
 } from 'lucide-react';
 import type {
   TeamWorkspace,
   TeamWorkspaceMember,
+  TeamWorkspaceInvitation,
+  TeamWorkspaceInviteOptions,
+  TeamWorkspaceInvitePreview,
+  TeamWorkspaceInviteResult,
   TeamRole,
   TeamProfileShare,
 } from '../../../10_CONFIG/shared/types/workspace.js';
-import { CreateWorkspaceModal, InviteMemberModal } from '../components/WorkspaceModal.js';
+import { CreateWorkspaceModal, InviteMemberModal, JoinWorkspaceModal } from '../components/WorkspaceModal.js';
 import { ConfirmModal } from '../../components/ConfirmModal.js';
 
 interface WorkspacesPageProps {
   workspaces: TeamWorkspace[];
   currentWorkspace: TeamWorkspace | null;
   members: TeamWorkspaceMember[];
+  invitations?: TeamWorkspaceInvitation[];
   sharedProfiles: TeamProfileShare[];
   currentUserRole?: TeamRole;
   isLoading: boolean;
   onSelectWorkspace: (ws: TeamWorkspace | null) => void;
   onCreateWorkspace: (name: string, desc?: string) => Promise<void>;
-  onInviteMember: (email: string, role: TeamRole) => Promise<void>;
+  onInviteMember: (
+    email: string,
+    role: TeamRole,
+    options?: TeamWorkspaceInviteOptions
+  ) => Promise<TeamWorkspaceInviteResult | undefined>;
+  onRevokeInvitation?: (inviteId: string) => Promise<void>;
+  onAcceptInvitation?: (token: string) => Promise<void>;
+  onPreviewInvitation?: (token: string) => Promise<TeamWorkspaceInvitePreview>;
   onUpdateRole: (targetUserId: string, role: TeamRole) => Promise<void>;
   onRemoveMember: (targetUserId: string) => Promise<void>;
   onShareProfile: (profileId: string, level: string) => Promise<void>;
+  onRevokeProfileShare?: (cloudProfileId: string) => Promise<void>;
 }
 
 export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
   workspaces,
   currentWorkspace,
   members,
+  invitations = [],
   sharedProfiles,
   currentUserRole = 'OWNER',
   isLoading: _isLoading,
   onSelectWorkspace,
   onCreateWorkspace,
   onInviteMember,
+  onRevokeInvitation,
+  onAcceptInvitation,
+  onPreviewInvitation,
   onUpdateRole,
   onRemoveMember,
   onShareProfile: _onShareProfile,
+  onRevokeProfileShare,
 }) => {
-  const [activeTab, setActiveTab] = useState<'MEMBERS' | 'SHARES' | 'SETTINGS'>('MEMBERS');
+  const [activeTab, setActiveTab] = useState<'MEMBERS' | 'INVITES' | 'SHARES'>('MEMBERS');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
+  const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [removingMember, setRemovingMember] = useState<TeamWorkspaceMember | null>(null);
   const [isRemovingPending, setIsRemovingPending] = useState(false);
 
@@ -107,6 +128,16 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
         </div>
 
         <div className="flex items-center space-x-3">
+          {onAcceptInvitation && onPreviewInvitation && (
+            <button
+              type="button"
+              onClick={() => setIsJoinOpen(true)}
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-xl border border-slate-700 flex items-center space-x-2 transition-all"
+            >
+              <Link2 className="w-3.5 h-3.5 text-teal-400" />
+              <span>Join Workspace</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setIsCreateOpen(true)}
@@ -188,6 +219,17 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('INVITES')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
+                  activeTab === 'INVITES'
+                    ? 'bg-teal-500/10 text-teal-400 border border-teal-500/30'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Invitations ({invitations.length})
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('SHARES')}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
                   activeTab === 'SHARES'
@@ -199,7 +241,7 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
               </button>
             </div>
 
-            {canManageMembers && activeTab === 'MEMBERS' && (
+            {canManageMembers && (activeTab === 'MEMBERS' || activeTab === 'INVITES') && (
               <button
                 type="button"
                 onClick={() => setIsInviteOpen(true)}
@@ -217,7 +259,7 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                    <th className="py-3 px-4">Member / User ID</th>
+                    <th className="py-3 px-4">Member / Email</th>
                     <th className="py-3 px-4">Current Role</th>
                     <th className="py-3 px-4">Joined At</th>
                     {canManageMembers && <th className="py-3 px-4 text-right">Actions</th>}
@@ -229,11 +271,11 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
                       <td className="py-3 px-4">
                         <div className="flex items-center space-x-2.5">
                           <div className="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center font-bold">
-                            {m.userId.substring(0, 2).toUpperCase()}
+                            {(m.name || m.email || m.userId).substring(0, 2).toUpperCase()}
                           </div>
                           <div>
-                            <div className="font-semibold text-slate-200">{m.userId}</div>
-                            <div className="text-[10px] text-slate-500 font-mono">Workspace Member</div>
+                            <div className="font-semibold text-slate-200">{m.name || m.email || m.userId}</div>
+                            <div className="text-[10px] text-slate-500 font-mono">{m.email || 'Workspace Member'}</div>
                           </div>
                         </div>
                       </td>
@@ -279,6 +321,69 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
             </div>
           )}
 
+          {/* Invitations Tab */}
+          {activeTab === 'INVITES' && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                    <th className="py-3 px-4">Target / Mode</th>
+                    <th className="py-3 px-4">Role</th>
+                    <th className="py-3 px-4">Uses</th>
+                    <th className="py-3 px-4">Expires</th>
+                    {canManageMembers && <th className="py-3 px-4 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {invitations.length === 0 ? (
+                    <tr>
+                      <td colSpan={canManageMembers ? 5 : 4} className="py-8 text-center text-slate-400">
+                        No active invitations. Click "Invite Member" to create an email or direct invite link.
+                      </td>
+                    </tr>
+                  ) : (
+                    invitations.map((inv) => (
+                      <tr key={inv.id} className="hover:bg-slate-900/40">
+                        <td className="py-3 px-4">
+                          <div className="flex items-center space-x-2 font-semibold text-slate-200">
+                            {inv.inviteMode === 'link' ? (
+                              <Link2 className="w-3.5 h-3.5 text-teal-400" />
+                            ) : (
+                              <Mail className="w-3.5 h-3.5 text-slate-400" />
+                            )}
+                            <span>{inv.email}</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4">{getRoleBadge(inv.role)}</td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-400">
+                          {inv.inviteMode === 'link'
+                            ? `${inv.usedCount || 0} / ${inv.maxUses || '∞'}`
+                            : '1-time'}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-400">
+                          {new Date(inv.expiresAt).toLocaleDateString()}
+                        </td>
+                        {canManageMembers && (
+                          <td className="py-3 px-4 text-right">
+                            {onRevokeInvitation && (
+                              <button
+                                type="button"
+                                onClick={() => onRevokeInvitation(inv.id)}
+                                className="px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 rounded-lg text-[11px] font-semibold"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {/* Shared Profiles Tab */}
           {activeTab === 'SHARES' && (
             <div className="p-6">
@@ -293,9 +398,21 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
                     <div key={s.id || s.cloudProfileId} className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-1">
                       <div className="flex items-center justify-between text-xs font-bold text-slate-200">
                         <span>Profile: {s.profileName || s.cloudProfileId}</span>
-                        <span className="text-[10px] text-teal-400 font-mono">{s.permissionLevel}</span>
+                        <div className="flex items-center space-x-2">
+                          <span className="text-[10px] text-teal-400 font-mono">{s.permissionLevel}</span>
+                          {canManageMembers && onRevokeProfileShare && (
+                            <button
+                              type="button"
+                              onClick={() => onRevokeProfileShare(s.cloudProfileId)}
+                              className="p-1 text-slate-400 hover:text-rose-400 rounded"
+                              title="Revoke Profile Share"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-slate-400">Shared by {s.sharedBy}</div>
+                      <div className="text-[10px] text-slate-400">Shared by {s.sharedByName || s.sharedBy}</div>
                     </div>
                   ))}
                 </div>
@@ -329,10 +446,19 @@ export const WorkspacesPage: React.FC<WorkspacesPageProps> = ({
         />
       )}
 
+      {onAcceptInvitation && onPreviewInvitation && (
+        <JoinWorkspaceModal
+          isOpen={isJoinOpen}
+          onClose={() => setIsJoinOpen(false)}
+          onPreview={onPreviewInvitation}
+          onAccept={onAcceptInvitation}
+        />
+      )}
+
       {removingMember && (
         <ConfirmModal
           isOpen={true}
-          title={`Remove Member "${removingMember.userId}"?`}
+          title={`Remove Member "${removingMember.name || removingMember.email || removingMember.userId}"?`}
           message="This user will lose all RBAC access to this team workspace and its shared browser profiles immediately."
           confirmLabel="Remove Member"
           confirmVariant="danger"

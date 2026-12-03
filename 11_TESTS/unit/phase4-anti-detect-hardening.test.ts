@@ -386,17 +386,18 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
   // SUITE 4: CDP Isolation & Rebrowser-Patches Wiring
   // ==========================================================================
   describe('4. CDP Isolation & Rebrowser-Patches Wiring', () => {
-    it('wires --disable-blink-features=AutomationControlled and --mahi-cdp-isolated into launch args', () => {
+    it('wires --mahi-cdp-isolated cleanly without triggering unsupported CLI flag infobars', () => {
       const argsNormal = buildSanitizedLaunchArgs({
         storageDir: tempDir,
         debugPort: 34123,
         mode: 'normal',
       });
 
-      // Must disable Blink AutomationControlled
-      expect(argsNormal).toContain('--disable-blink-features=AutomationControlled');
-      // Must NEVER pass --enable-automation
+      // Omit --disable-blink-features=AutomationControlled (triggers Chromium unsupported-flag infobar)
+      expect(argsNormal).not.toContain('--disable-blink-features=AutomationControlled');
+      // Must NEVER pass --enable-automation or --test-type
       expect(argsNormal).not.toContain('--enable-automation');
+      expect(argsNormal).not.toContain('--test-type');
 
       const argsAutomationNative = buildSanitizedLaunchArgs({
         storageDir: tempDir,
@@ -407,7 +408,7 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
 
       // Automation mode with native stealth core must inject --mahi-cdp-isolated
       expect(argsAutomationNative).toContain('--mahi-cdp-isolated');
-      expect(argsAutomationNative).toContain('--disable-blink-features=AutomationControlled');
+      expect(argsAutomationNative).not.toContain('--disable-blink-features=AutomationControlled');
       expect(argsAutomationNative).not.toContain('--enable-automation');
 
       const argsAutomationStock = buildSanitizedLaunchArgs({
@@ -419,7 +420,7 @@ describe('Phase 4: Anti-Detect Engine Hardening', () => {
 
       // Automation mode on stock Chromium must NOT inject fake unknown switch
       expect(argsAutomationStock).not.toContain('--mahi-cdp-isolated');
-      expect(argsAutomationStock).toContain('--disable-blink-features=AutomationControlled');
+      expect(argsAutomationStock).not.toContain('--disable-blink-features=AutomationControlled');
       expect(argsAutomationStock).not.toContain('--enable-automation');
     });
 

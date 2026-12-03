@@ -585,9 +585,9 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     teamWorkspaceGetMembers: async (workspaceId: string) => {
       try { const res = await apiGet(`/workspaces/${workspaceId}/members`); return res.members || []; } catch { return []; }
     },
-    teamWorkspaceInviteMember: async (workspaceId, email, role) => {
+    teamWorkspaceInviteMember: async (workspaceId, email, role, options) => {
       try {
-        return await apiPost(`/workspaces/${workspaceId}/members/invite`, { email, role });
+        return await apiPost(`/workspaces/${workspaceId}/members/invite`, { email, role, ...options });
       } catch {
         return desktopRequiredFailure('Team member invitation') as unknown as Awaited<ReturnType<MahiBrowserAPI['teamWorkspaceInviteMember']>>;
       }
@@ -596,7 +596,24 @@ export const fallbackMahiAPI: MahiBrowserAPI = {
     teamWorkspaceRemoveMember: async () => false,
     teamWorkspaceListInvitations: async () => [],
     teamWorkspaceRevokeInvitation: async () => false,
+    teamWorkspacePreviewInvitation: async (token) => {
+      try {
+        const remoteApi = getSiteConfig({ productionFallback: true }).apiUrl;
+        const resp = await fetch(
+          `${remoteApi}/api/v1/workspaces/invitations/preview?token=${encodeURIComponent(token)}`,
+          { cache: 'no-store' }
+        );
+        if (resp.ok) {
+          return (await resp.json()) as Awaited<ReturnType<MahiBrowserAPI['teamWorkspacePreviewInvitation']>>;
+        }
+      } catch {
+        // Fallback when offline
+      }
+      return { valid: false, reason: 'Failed to load invitation preview' };
+    },
     teamWorkspaceAcceptInvitation: async () => throwDesktopRequired('Accepting team workspace invitation'),
+    teamWorkspaceConsumePendingInvite: async () => null,
+    onWorkspaceInviteReceived: () => () => {},
     teamWorkspaceListProfiles: async () => [],
     teamWorkspaceShareProfile: async () => throwDesktopRequired('Sharing team profile'),
     teamWorkspaceRevokeProfileShare: async () => false,

@@ -118,40 +118,40 @@ export const WorkspaceOverviewPanel: React.FC<WorkspaceOverviewPanelProps> = ({ 
   return (
     <div className="space-y-6">
       {/* Workspace Welcome & Plan Summary Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-teal-950/40 border border-slate-800 rounded-3xl p-6 shadow-sm relative overflow-hidden">
+      <div className="bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900 dark:to-teal-950/40 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xs relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
           <div className="flex items-center space-x-4">
-            <div className={`w-14 h-14 rounded-2xl ${isBusiness ? 'bg-indigo-600' : 'bg-emerald-500'} flex items-center justify-center text-white font-black text-2xl shadow-lg shrink-0`}>
+            <div className={`w-14 h-14 rounded-2xl ${isBusiness ? 'bg-indigo-600' : 'bg-emerald-600'} flex items-center justify-center text-white font-black text-2xl shadow-md shrink-0`}>
               M
             </div>
             <div>
               <div className="flex items-center space-x-2">
-                <h2 className="text-xl font-bold text-white">
+                <h2 className="text-xl font-bold text-slate-900 dark:text-white">
                   Anti-Detect Workspace
                 </h2>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                <span className={`px-2 py-0.5 rounded-full text-[0.625rem] font-bold border ${
                   isBusiness
-                    ? 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20'
+                    ? 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-200 dark:border-indigo-500/20'
                     : isPaidActive
-                    ? 'bg-teal-500/10 text-teal-400 border-teal-500/20'
-                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                    ? 'bg-emerald-50 dark:bg-teal-500/10 text-emerald-700 dark:text-teal-400 border-emerald-200 dark:border-teal-500/20'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
                 }`}>
                   {planBadgeTitle}
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1 font-mono">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-mono">
                 {planBadgeTitle} Plan · {profileLimitText} · Isolated Browser Environments
               </p>
             </div>
           </div>
 
           {/* Quick License Status Pill */}
-          <div className="flex items-center space-x-3 bg-slate-950/80 p-3 rounded-2xl border border-slate-800">
+          <div className="flex items-center space-x-3 bg-slate-50 dark:bg-slate-950/80 p-3 rounded-2xl border border-slate-200 dark:border-slate-800">
             <div>
-              <div className="text-[10px] text-slate-400 font-semibold uppercase">Plan Status</div>
+              <div className="text-[0.625rem] text-slate-500 dark:text-slate-400 font-semibold uppercase">Plan Status</div>
               <div className="font-bold text-xs flex items-center gap-1.5 mt-0.5">
                 <span className={`flex items-center gap-1 ${
-                  isBusiness ? 'text-indigo-400' : isPaidActive ? 'text-emerald-400' : 'text-slate-400'
+                  isBusiness ? 'text-indigo-600 dark:text-indigo-400' : isPaidActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
                 }`}>
                   <CheckCircle2 size={13} />
                   <span>{planBadgeTitle} {isPaidActive ? 'ACTIVE' : ''}</span>

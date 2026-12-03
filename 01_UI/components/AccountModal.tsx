@@ -238,17 +238,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-150">
-      <div className="w-full max-w-lg max-h-[92vh] flex flex-col bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative text-slate-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 dark:bg-slate-950/75 backdrop-blur-xs animate-in fade-in duration-150">
+      <div className="w-full max-w-lg max-h-[92vh] flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden relative text-slate-700 dark:text-slate-200">
         {/* Header Bar */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800/80 bg-slate-950/40 shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-950/40 shrink-0">
           <div className="flex items-center gap-2.5">
-            <BrandLogo variant="icon" className="w-8 h-8 rounded-xl shadow-sm shrink-0" />
+            <BrandLogo variant="icon" className="w-8 h-8 rounded-xl shadow-xs shrink-0" />
             <div>
-              <h3 className="text-sm font-bold text-white tracking-wide">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white tracking-wide">
                 {isUserLoggedIn ? 'MAHI BROWSER ACCOUNT' : 'Welcome to MAHI Browser'}
               </h3>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[0.6875rem] text-slate-500 dark:text-slate-400">
                 {isUserLoggedIn ? 'Central Identity & Multi-Device Sessions' : 'Create your account to start managing isolated browser profiles.'}
               </p>
             </div>
@@ -256,7 +256,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
           >
             <X size={18} />
           </button>
@@ -324,7 +324,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
                   type="button"
                   onClick={actions.handleSwitchDeviceClick}
                   disabled={actions.isLoading}
-                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-white hover:bg-slate-800 transition flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition flex items-center gap-1.5"
                 >
                   <Laptop size={14} />
                   <span>Rebind Device</span>
@@ -334,7 +334,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({ isOpen, onClose }) =
                   type="button"
                   onClick={actions.handleLogoutClick}
                   disabled={actions.isLoading}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 border border-rose-900/60 transition flex items-center gap-1.5"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 transition flex items-center gap-1.5"
                 >
                   <LogOut size={14} />
                   <span>Sign Out</span>

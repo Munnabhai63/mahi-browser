@@ -163,6 +163,7 @@ const portalAndDownloadPlugin: FastifyPluginAsync = async (app) => {
     '/setup',
     '/get',
     '/app',
+    '/invite',
     '/privacy',
     '/terms',
     '/aup',

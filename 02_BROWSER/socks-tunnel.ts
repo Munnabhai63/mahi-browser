@@ -552,3 +552,9 @@ function parseHostPort(authority: string, defaultPort: number): [string, number]
   }
   return [s, defaultPort];
 }
+
+export {
+  createSocks5Relay,
+  type Socks5RelayOptions,
+  type Socks5RelayHandle,
+} from './local-socks-relay.js';

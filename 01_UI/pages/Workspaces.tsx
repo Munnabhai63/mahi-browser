@@ -16,6 +16,7 @@ import {
   Play,
   RefreshCw,
   Share2,
+  Link2,
 } from 'lucide-react';
 import {
   type Workspace,
@@ -24,16 +25,21 @@ import {
   type TeamWorkspaceMember,
   type TeamRole,
   type TeamWorkspaceInvitation,
+  type TeamWorkspaceInvitePreview,
+  type TeamWorkspaceInviteResult,
   type TeamProfileShare,
   type TeamWorkspaceAuditLog,
   ROLE_PERMISSIONS,
 } from '../../10_CONFIG/shared/types/workspace.js';
 import { useProfileStore } from '../stores/useProfileStore.js';
 import { useToastStore, type ToastItem } from '../stores/useToastStore.js';
+import { useUiStore } from '../stores/useUiStore.js';
 import { ConfirmModal } from '../components/ConfirmModal.js';
+import { extractInviteTokenFromInput } from '../web/components/WorkspaceModal.js';
 
 export interface SharedProfileLaunchContext {
   share: TeamProfileShare;
+  workspaceId?: string;
   canRunProfile: boolean;
   localProfiles: ReadonlyArray<{ id: string }>;
   downloadAndRestoreProfile?: Window['mahiAPI']['downloadAndRestoreProfile'];
@@ -46,6 +52,7 @@ export interface SharedProfileLaunchContext {
 
 export async function executeSharedProfileLaunch({
   share,
+  workspaceId,
   canRunProfile,
   localProfiles,
   downloadAndRestoreProfile,
@@ -103,9 +110,13 @@ export async function executeSharedProfileLaunch({
       message: `Downloading "${displayName}" from Zero-Knowledge Cloud...`,
     });
 
+    const restoreOpts = {
+      ...(share.profileName ? { overrideName: share.profileName } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+    };
     const restored = await downloadAndRestoreProfile(
       share.cloudProfileId,
-      share.profileName ? { overrideName: share.profileName } : undefined
+      Object.keys(restoreOpts).length > 0 ? restoreOpts : undefined
     );
 
     if (!restored?.id) {
@@ -142,6 +153,8 @@ export async function executeSharedProfileLaunch({
 export const WorkspacesPage: React.FC = () => {
   const { profiles, fetchProfiles, startProfile } = useProfileStore();
   const { showToast } = useToastStore();
+  const requestedWorkspacesInvite = useUiStore((s) => s.requestedWorkspacesInvite);
+  const clearWorkspacesInvite = useUiStore((s) => s.clearWorkspacesInvite);
 
   // Local & Team Workspaces State
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -158,7 +171,7 @@ export const WorkspacesPage: React.FC = () => {
   // Local Workspace Members
   const [localMembers, setLocalMembers] = useState<TeamMember[]>([]);
 
-  const [_loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'members' | 'shares' | 'invites' | 'audit' | 'assignments'>('members');
   const [removeMemberTarget, setRemoveMemberTarget] = useState<string | null>(null);
 
@@ -168,14 +181,22 @@ export const WorkspacesPage: React.FC = () => {
   const [newWsDesc, setNewWsDesc] = useState<string>('');
 
   const [showInviteModal, setShowInviteModal] = useState<boolean>(false);
+  const [inviteMode, setInviteMode] = useState<'email' | 'link'>('email');
   const [inviteEmail, setInviteEmail] = useState<string>('');
   const [inviteRole, setInviteRole] = useState<TeamRole>('MEMBER');
-  const [latestInviteToken, setLatestInviteToken] = useState<string>('');
-  const [copiedToken, setCopiedToken] = useState<boolean>(false);
+  const [inviteMaxUses, setInviteMaxUses] = useState<string>('');
+  const [latestInviteResult, setLatestInviteResult] = useState<TeamWorkspaceInviteResult | null>(null);
+  const [copiedField, setCopiedField] = useState<'web' | 'app' | 'token' | null>(null);
+
+  const [showJoinModal, setShowJoinModal] = useState<boolean>(false);
+  const [joinLinkInput, setJoinLinkInput] = useState<string>('');
+  const [joinPreview, setJoinPreview] = useState<TeamWorkspaceInvitePreview | null>(null);
+  const [isJoiningWorkspace, setIsJoiningWorkspace] = useState<boolean>(false);
 
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [sharePermissionLevel, setSharePermissionLevel] = useState<'VIEW' | 'RUN' | 'EDIT' | 'ADMIN'>('RUN');
+  const [isSharingProfile, setIsSharingProfile] = useState<boolean>(false);
   const [launchingShareId, setLaunchingShareId] = useState<string | null>(null);
 
   const [_showImportModal, _setShowImportModal] = useState<boolean>(false);
@@ -274,21 +295,38 @@ export const WorkspacesPage: React.FC = () => {
   const canShareProfile = userPermissions.includes('PROFILE_SHARE');
   const canRunProfile = userPermissions.includes('PROFILE_RUN');
 
+  useEffect(() => {
+    if (!requestedWorkspacesInvite || loading) return;
+    clearWorkspacesInvite();
+    setActiveTab('members');
+    if (isTeamMode && canInvite) {
+      setShowInviteModal(true);
+    } else if (!isTeamMode) {
+      setShowCreateWsModal(true);
+      showToast({
+        type: 'info',
+        title: 'Create Team Workspace First',
+        message: 'Create a Cloud Team Workspace to invite teammates and generate direct invite links.',
+      });
+    }
+  }, [requestedWorkspacesInvite, loading, isTeamMode, canInvite, clearWorkspacesInvite, showToast]);
+
   const handleCreateWorkspace = async () => {
     if (!newWsName.trim()) return;
     try {
-      if (isTeamMode && window.mahiAPI?.teamWorkspaceCreate) {
+      if (window.mahiAPI?.teamWorkspaceCreate) {
         const created = await window.mahiAPI.teamWorkspaceCreate({
           name: newWsName.trim(),
           description: newWsDesc.trim(),
         });
         setTeamWorkspaces([created, ...teamWorkspaces]);
+        setIsTeamMode(true);
         setActiveWorkspaceId(created.id);
         await loadTeamWorkspaceDetails(created.id);
         showToast({
           type: 'success',
           title: 'Team Workspace Created',
-          message: `Workspace "${created.name}" is now ready`,
+          message: `Workspace "${created.name}" is now active. You can invite teammates or create direct invite links.`,
         });
       } else if (window.mahiAPI?.workspaceCreate) {
         const created = await window.mahiAPI.workspaceCreate({
@@ -296,6 +334,7 @@ export const WorkspacesPage: React.FC = () => {
           description: newWsDesc.trim(),
         });
         setWorkspaces([...workspaces, created]);
+        setIsTeamMode(false);
         setActiveWorkspaceId(created.id);
         showToast({
           type: 'success',
@@ -312,27 +351,85 @@ export const WorkspacesPage: React.FC = () => {
   };
 
   const handleInviteMember = async () => {
-    if (!inviteEmail.trim()) return;
+    if (inviteMode === 'email' && !inviteEmail.trim()) return;
     try {
       if (isTeamMode && window.mahiAPI?.teamWorkspaceInviteMember) {
+        const parsedMaxUses =
+          inviteMode === 'link' && inviteMaxUses.trim()
+            ? Math.max(1, Number.parseInt(inviteMaxUses.trim(), 10) || 0)
+            : undefined;
         const res = await window.mahiAPI.teamWorkspaceInviteMember(
           activeWorkspaceId,
-          inviteEmail.trim(),
-          inviteRole
+          inviteMode === 'email' ? inviteEmail.trim() : '',
+          inviteRole,
+          {
+            mode: inviteMode,
+            ...(parsedMaxUses ? { maxUses: parsedMaxUses } : {}),
+          }
         );
-        if (res?.token) {
-          setLatestInviteToken(res.token);
-        }
+        setLatestInviteResult(res || null);
         await loadTeamWorkspaceDetails(activeWorkspaceId);
         showToast({
           type: 'success',
-          title: 'Invitation Sent',
-          message: `Invited ${inviteEmail} as ${inviteRole}`,
+          title: inviteMode === 'link' ? 'Invite Link Created' : 'Invitation Sent',
+          message:
+            inviteMode === 'link'
+              ? `Direct ${inviteRole} invite link is ready to copy`
+              : `Invited ${inviteEmail} as ${inviteRole} (Email + direct link ready)`,
         });
       }
-      setInviteEmail('');
+      if (inviteMode === 'email') {
+        setInviteEmail('');
+      }
     } catch (err: unknown) {
       showToast({ type: 'error', title: 'Invite Failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const handlePreviewJoinInvite = async () => {
+    const token = extractInviteTokenFromInput(joinLinkInput);
+    if (!token || !window.mahiAPI?.teamWorkspacePreviewInvitation) return;
+    try {
+      const preview = await window.mahiAPI.teamWorkspacePreviewInvitation(token);
+      setJoinPreview(preview);
+      if (!preview.valid) {
+        showToast({
+          type: 'error',
+          title: 'Invalid Invite Link',
+          message: preview.reason || 'This invite link is invalid or expired.',
+        });
+      }
+    } catch (err: unknown) {
+      showToast({ type: 'error', title: 'Preview Failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
+  const handleAcceptJoinInvite = async () => {
+    const token = extractInviteTokenFromInput(joinLinkInput);
+    if (!token || !window.mahiAPI?.teamWorkspaceAcceptInvitation) return;
+    setIsJoiningWorkspace(true);
+    try {
+      const res = await window.mahiAPI.teamWorkspaceAcceptInvitation(token);
+      if (res?.success) {
+        setShowJoinModal(false);
+        setJoinLinkInput('');
+        setJoinPreview(null);
+        await loadAllData();
+        if (res.workspaceId) {
+          setIsTeamMode(true);
+          setActiveWorkspaceId(res.workspaceId);
+          await loadTeamWorkspaceDetails(res.workspaceId);
+        }
+        showToast({
+          type: 'success',
+          title: 'Joined Team Workspace',
+          message: `Joined workspace with ${res.role} permissions.`,
+        });
+      }
+    } catch (err: unknown) {
+      showToast({ type: 'error', title: 'Join Failed', message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsJoiningWorkspace(false);
     }
   };
 
@@ -366,12 +463,13 @@ export const WorkspacesPage: React.FC = () => {
 
   const handleShareProfile = async () => {
     if (!selectedProfileId) return;
+    setIsSharingProfile(true);
     try {
       if (window.mahiAPI?.teamWorkspaceShareProfile) {
         await window.mahiAPI.teamWorkspaceShareProfile(activeWorkspaceId, {
           cloudProfileId: selectedProfileId,
+          localProfileId: selectedProfileId,
           permissionLevel: sharePermissionLevel,
-          encryptedKeyEnvelope: `workspace_envelope_${selectedProfileId}`,
         });
         await loadTeamWorkspaceDetails(activeWorkspaceId);
         setShowShareModal(false);
@@ -379,11 +477,13 @@ export const WorkspacesPage: React.FC = () => {
         showToast({
           type: 'success',
           title: 'Profile Shared',
-          message: 'Profile now accessible to authorized teammates',
+          message: 'Profile synced & key-encrypted for authorized teammates',
         });
       }
     } catch (err: unknown) {
       showToast({ type: 'error', title: 'Share Failed', message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setIsSharingProfile(false);
     }
   };
 
@@ -402,6 +502,7 @@ export const WorkspacesPage: React.FC = () => {
   const handleLaunchSharedProfile = async (share: TeamProfileShare) => {
     await executeSharedProfileLaunch({
       share,
+      workspaceId: activeWorkspaceId,
       canRunProfile,
       localProfiles: profiles,
       downloadAndRestoreProfile: window.mahiAPI?.downloadAndRestoreProfile,
@@ -413,11 +514,18 @@ export const WorkspacesPage: React.FC = () => {
     });
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedToken(true);
-    setTimeout(() => setCopiedToken(false), 2000);
-    showToast({ type: 'info', title: 'Token Copied', message: 'High-entropy invite token copied to clipboard' });
+  const copyToClipboard = (text: string, field: 'web' | 'app' | 'token' = 'web') => {
+    navigator.clipboard.writeText(text).catch(() => undefined);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 2000);
+    showToast({
+      type: 'info',
+      title: field === 'web' ? 'Invite Link Copied' : field === 'app' ? 'App Link Copied' : 'Token Copied',
+      message:
+        field === 'web'
+          ? 'Shareable URL copied — teammate can click to open or join on Web'
+          : 'Copied to clipboard',
+    });
   };
 
   const getRoleBadge = (role: TeamRole) => {
@@ -448,7 +556,7 @@ export const WorkspacesPage: React.FC = () => {
               <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight">
                 Team Workspaces & Roles
               </h1>
-              <span className="px-2 py-0.5 text-xs font-bold bg-teal-950/80 border border-teal-700/50 text-teal-400 rounded-md">
+              <span className="px-2 py-0.5 text-xs font-bold bg-emerald-50 dark:bg-teal-950/80 border border-emerald-200 dark:border-teal-700/50 text-emerald-700 dark:text-teal-400 rounded-md">
                 RBAC MULTI-USER
               </span>
             </div>
@@ -487,10 +595,17 @@ export const WorkspacesPage: React.FC = () => {
           </div>
 
           <button type="button"
-            onClick={() => setShowCreateWsModal(true)}
+            onClick={() => setShowJoinModal(true)}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-700 dark:text-slate-200 transition-all shadow-sm"
           >
-            <Plus className="w-4 h-4 text-teal-500" /> New Workspace
+            <Link2 className="w-4 h-4 text-emerald-600 dark:text-teal-400" /> Join with Link
+          </button>
+
+          <button type="button"
+            onClick={() => setShowCreateWsModal(true)}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition-all shadow-sm"
+          >
+            <Plus className="w-4 h-4" /> New Workspace
           </button>
 
           <button type="button"
@@ -572,6 +687,35 @@ export const WorkspacesPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {!isTeamMode && (
+        <div className="bg-emerald-50/70 dark:bg-teal-950/30 border border-emerald-200 dark:border-teal-800/50 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Upgrade this space to a Cloud Team Workspace to invite teammates
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              Personal Workspace stores profiles only on this machine. Create a Cloud Team Workspace to send email invites, share one-click join links, and sync encrypted profiles.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowJoinModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              Join via Invite Link
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCreateWsModal(true)}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm"
+            >
+              + Create Team Workspace
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tabs Navigation */}
       <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
@@ -805,8 +949,8 @@ export const WorkspacesPage: React.FC = () => {
                         disabled={Boolean(share.lockStatus?.isLocked) || launchingShareId === share.cloudProfileId}
                         className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                           share.lockStatus?.isLocked || launchingShareId === share.cloudProfileId
-                            ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                            : 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 border border-emerald-500/30'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-700 cursor-not-allowed'
+                            : 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-500/30 border border-emerald-200 dark:border-emerald-500/30'
                         }`}
                         title={
                           share.lockStatus?.isLocked
@@ -851,8 +995,9 @@ export const WorkspacesPage: React.FC = () => {
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800/50 text-slate-400 uppercase text-[11px] font-bold border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="px-6 py-4">Invited Email</th>
+                <th className="px-6 py-4">Target / Mode</th>
                 <th className="px-6 py-4">Assigned Role</th>
+                <th className="px-6 py-4">Usage</th>
                 <th className="px-6 py-4">Invited By</th>
                 <th className="px-6 py-4">Expires At</th>
                 <th className="px-6 py-4 text-right">Actions</th>
@@ -861,26 +1006,38 @@ export const WorkspacesPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {teamInvites.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-sm text-slate-400">
-                    No pending invitations. Click "Invite Teammate" to invite new members.
+                  <td colSpan={6} className="px-6 py-8 text-center text-sm text-slate-400">
+                    No pending invitations. Click "Invite Teammate" to invite by email or create a shareable link.
                   </td>
                 </tr>
               ) : (
                 teamInvites.map((inv) => (
                   <tr key={inv.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                    <td className="px-6 py-4 font-mono text-xs text-slate-200">{inv.email}</td>
+                    <td className="px-6 py-4 font-mono text-xs text-slate-800 dark:text-slate-200">
+                      <span className="inline-flex items-center gap-1.5 font-semibold">
+                        {inv.inviteMode === 'link' ? (
+                          <Link2 className="w-3.5 h-3.5 text-emerald-600 dark:text-teal-400" />
+                        ) : (
+                          <Mail className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                        {inv.email}
+                      </span>
+                    </td>
                     <td className="px-6 py-4">
                       <span className={`px-2 py-0.5 rounded text-xs font-bold border ${getRoleBadge(inv.role)}`}>
                         {inv.role}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-xs text-slate-400">{inv.invitedByName || 'Admin'}</td>
-                    <td className="px-6 py-4 text-xs text-slate-400">{new Date(inv.expiresAt).toLocaleDateString()}</td>
+                    <td className="px-6 py-4 text-xs font-mono text-slate-500 dark:text-slate-400">
+                      {inv.inviteMode === 'link' ? `${inv.usedCount || 0} / ${inv.maxUses || '∞'}` : '1-time'}
+                    </td>
+                    <td className="px-6 py-4 text-xs text-slate-500 dark:text-slate-400">{inv.invitedByName || 'Admin'}</td>
+                    <td className="px-6 py-4 text-xs text-slate-500 dark:text-slate-400">{new Date(inv.expiresAt).toLocaleDateString()}</td>
                     <td className="px-6 py-4 text-right">
                       {canInvite && (
                         <button type="button"
                           onClick={() => handleRevokeInvite(inv.id)}
-                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 border border-rose-500/20 transition-colors"
+                          className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-500/10 text-rose-500 hover:bg-rose-500/20 border border-rose-500/20 transition-colors"
                         >
                           Revoke
                         </button>
@@ -977,23 +1134,70 @@ export const WorkspacesPage: React.FC = () => {
       {showInviteModal && (
         <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 w-full max-w-md space-y-4 shadow-2xl">
-            <h3 className="text-lg font-black text-slate-900 dark:text-white">Invite Teammate via Central Auth</h3>
-            <div>
-              <label htmlFor="field-003" className="block text-xs font-bold text-slate-500 uppercase mb-1">Account Email</label>
-              <input
-                type="email"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="teammate@agency.com"
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm"
-              />
+            <h3 className="text-lg font-black text-slate-900 dark:text-white">Invite Teammate to Workspace</h3>
+
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setInviteMode('email')}
+                className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  inviteMode === 'email'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" /> Invite by Email
+              </button>
+              <button
+                type="button"
+                onClick={() => setInviteMode('link')}
+                className={`py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                  inviteMode === 'link'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" /> Shareable Link
+              </button>
             </div>
+
+            {inviteMode === 'email' ? (
+              <div>
+                <label htmlFor="field-003" className="block text-xs font-bold text-slate-500 uppercase mb-1">Account Email</label>
+                <input
+                  id="field-003"
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="teammate@agency.com"
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="field-003b" className="block text-xs font-bold text-slate-500 uppercase mb-1">Link Limit (Optional)</label>
+                <select
+                  id="field-003b"
+                  value={inviteMaxUses}
+                  onChange={(e) => setInviteMaxUses(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">Unlimited (Anyone with link until revoked / 7 days)</option>
+                  <option value="1">1 teammate</option>
+                  <option value="5">Up to 5 teammates</option>
+                  <option value="10">Up to 10 teammates</option>
+                  <option value="25">Up to 25 teammates</option>
+                </select>
+              </div>
+            )}
+
             <div>
               <label htmlFor="field-004" className="block text-xs font-bold text-slate-500 uppercase mb-1">Assign Role</label>
               <select
+                id="field-004"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as TeamRole)}
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-200"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100"
               >
                 <option value="ADMIN">ADMIN (Member invite/remove, profile share/edit/run)</option>
                 <option value="MANAGER">MANAGER (Invite members, share/run profiles)</option>
@@ -1002,18 +1206,46 @@ export const WorkspacesPage: React.FC = () => {
               </select>
             </div>
 
-            {latestInviteToken && (
-              <div className="p-3 bg-teal-500/10 border border-teal-500/20 rounded-xl space-y-1">
-                <span className="text-[11px] font-bold text-teal-400">Single-Use Invite Token Generated:</span>
-                <div className="flex items-center justify-between gap-2 font-mono text-xs text-slate-200 bg-slate-950/60 p-2 rounded-lg">
-                  <span className="truncate">{latestInviteToken}</span>
-                  <button type="button"
-                    onClick={() => copyToClipboard(latestInviteToken)}
-                    className="p-1 hover:text-teal-400"
-                    title="Copy token"
-                  >
-                    {copiedToken ? <Check className="w-3.5 h-3.5 text-teal-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
+            {latestInviteResult && (
+              <div className="p-3.5 bg-emerald-50 dark:bg-teal-500/10 border border-emerald-200 dark:border-teal-500/20 rounded-xl space-y-2.5">
+                <span className="text-[11px] font-bold text-emerald-700 dark:text-teal-400 block">
+                  {latestInviteResult.inviteMode === 'link'
+                    ? 'Direct Shareable Invite Links Ready:'
+                    : `Email Queued & Direct Invite Links for ${latestInviteResult.email}:`}
+                </span>
+
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                    Shareable Web + Auto-Open Link
+                  </span>
+                  <div className="flex items-center justify-between gap-2 font-mono text-xs text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-2 rounded-lg">
+                    <span className="truncate">{latestInviteResult.inviteUrl}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(latestInviteResult.inviteUrl, 'web')}
+                      className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+                    >
+                      {copiedField === 'web' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      Copy Link
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                    Direct MAHI Desktop App Link
+                  </span>
+                  <div className="flex items-center justify-between gap-2 font-mono text-xs text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-2 rounded-lg">
+                    <span className="truncate">{latestInviteResult.deepLinkUrl}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(latestInviteResult.deepLinkUrl, 'app')}
+                      className="p-1 text-emerald-600 dark:text-teal-400 hover:opacity-80 shrink-0"
+                      title="Copy App Link"
+                    >
+                      {copiedField === 'app' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1022,17 +1254,79 @@ export const WorkspacesPage: React.FC = () => {
               <button type="button"
                 onClick={() => {
                   setShowInviteModal(false);
-                  setLatestInviteToken('');
+                  setLatestInviteResult(null);
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
               >
                 Close
               </button>
               <button type="button"
                 onClick={handleInviteMember}
-                className="px-5 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-400 text-slate-950 font-black text-xs shadow-md shadow-teal-500/20"
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm"
               >
-                Send Invitation
+                {inviteMode === 'link' ? 'Generate Invite Link' : 'Send Invitation'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Join Workspace via Invite Link / Token */}
+      {showJoinModal && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 w-full max-w-md space-y-4 shadow-2xl">
+            <h3 className="text-lg font-black text-slate-900 dark:text-white">Join Team Workspace</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Paste a workspace invite link (<code className="text-emerald-600 dark:text-teal-400">https://app.mahibrowser.com/invite?...</code> or <code className="text-emerald-600 dark:text-teal-400">mahibrowser://invite?...</code>) or raw token.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={joinLinkInput}
+                onChange={(e) => {
+                  setJoinLinkInput(e.target.value);
+                  setJoinPreview(null);
+                }}
+                placeholder="Paste invite link or token..."
+                className="flex-1 px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={handlePreviewJoinInvite}
+                disabled={!joinLinkInput.trim()}
+                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-50"
+              >
+                Verify
+              </button>
+            </div>
+            {joinPreview?.valid && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-teal-500/10 border border-emerald-200 dark:border-teal-500/20 text-xs space-y-1">
+                <div className="font-bold text-emerald-800 dark:text-teal-300">
+                  Workspace: {joinPreview.workspaceName}
+                </div>
+                <div className="text-slate-600 dark:text-slate-300">
+                  Invited by {joinPreview.inviterName} · Role: <span className="font-bold">{joinPreview.role}</span>
+                </div>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowJoinModal(false);
+                  setJoinPreview(null);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleAcceptJoinInvite}
+                disabled={!joinLinkInput.trim() || isJoiningWorkspace}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm disabled:opacity-50"
+              >
+                {isJoiningWorkspace ? 'Joining...' : 'Join Workspace'}
               </button>
             </div>
           </div>
@@ -1047,9 +1341,10 @@ export const WorkspacesPage: React.FC = () => {
             <div>
               <label htmlFor="field-005" className="block text-xs font-bold text-slate-500 uppercase mb-1">Select Profile</label>
               <select
+                id="field-005"
                 value={selectedProfileId}
                 onChange={(e) => setSelectedProfileId(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-200"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100"
               >
                 <option value="">-- Choose Profile --</option>
                 {profiles.map((p) => (
@@ -1062,9 +1357,10 @@ export const WorkspacesPage: React.FC = () => {
             <div>
               <label htmlFor="field-006" className="block text-xs font-bold text-slate-500 uppercase mb-1">Permission Level</label>
               <select
+                id="field-006"
                 value={sharePermissionLevel}
                 onChange={(e) => setSharePermissionLevel(e.target.value as 'RUN' | 'VIEW' | 'EDIT' | 'ADMIN')}
-                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-200"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100"
               >
                 <option value="RUN">RUN (Teammates can launch & sync sessions)</option>
                 <option value="VIEW">VIEW (Read-only visibility)</option>
@@ -1072,22 +1368,22 @@ export const WorkspacesPage: React.FC = () => {
                 <option value="ADMIN">ADMIN (Full management)</option>
               </select>
             </div>
-            <p className="text-xs text-slate-400">
-              Zero-Knowledge protection: Teammates inherit sessions and cookies. Passwords and master secrets are never transmitted.
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Zero-Knowledge protection: Your profile snapshot & cookies are uploaded encrypted and shared with workspace members using scoped AES-256-GCM workspace keys.
             </p>
             <div className="flex items-center justify-end gap-3 pt-3">
               <button type="button"
                 onClick={() => setShowShareModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
               >
                 Cancel
               </button>
               <button type="button"
                 onClick={handleShareProfile}
-                disabled={!selectedProfileId}
-                className="px-5 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-400 text-slate-950 font-black text-xs shadow-md shadow-teal-500/20 disabled:opacity-50"
+                disabled={!selectedProfileId || isSharingProfile}
+                className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm disabled:opacity-50"
               >
-                Confirm Share
+                {isSharingProfile ? 'Encrypting & Sharing...' : 'Confirm Share'}
               </button>
             </div>
           </div>

@@ -701,8 +701,8 @@ export function getDesktopAuthSuccessHtml(params: {
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: radial-gradient(circle at 50% 20%, #0f172a 0%, #020617 100%);
-      color: #f8fafc;
+      background: linear-gradient(180deg, #f8fafc 0%, #eef2f6 100%);
+      color: #0f172a;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
       min-height: 100vh;
       display: flex;
@@ -711,15 +711,14 @@ export function getDesktopAuthSuccessHtml(params: {
       padding: 1.5rem;
     }
     .card {
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(16, 185, 129, 0.3);
-      backdrop-filter: blur(16px);
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
       border-radius: 24px;
       padding: 2.75rem 2.25rem;
       max-width: 480px;
       width: 100%;
       text-align: center;
-      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6), 0 0 40px rgba(16, 185, 129, 0.12);
+      box-shadow: 0 20px 45px -15px rgba(15, 23, 42, 0.12);
       animation: fadeIn 0.4s ease-out;
     }
     @keyframes fadeIn {
@@ -729,15 +728,15 @@ export function getDesktopAuthSuccessHtml(params: {
     .icon-wrap {
       width: 72px;
       height: 72px;
-      background: rgba(16, 185, 129, 0.15);
-      border: 2px solid rgba(16, 185, 129, 0.4);
-      color: #10b981;
+      background: #ecfdf5;
+      border: 2px solid #a7f3d0;
+      color: #059669;
       border-radius: 50%;
       display: flex;
       align-items: center;
       justify-content: center;
       margin: 0 auto 1.5rem;
-      box-shadow: 0 0 24px rgba(16, 185, 129, 0.25);
+      box-shadow: 0 8px 20px rgba(16, 185, 129, 0.12);
     }
     .icon-wrap svg {
       width: 36px;
@@ -746,18 +745,18 @@ export function getDesktopAuthSuccessHtml(params: {
     h1 {
       font-size: 1.45rem;
       font-weight: 800;
-      color: #ffffff;
+      color: #0f172a;
       margin-bottom: 0.5rem;
       letter-spacing: -0.02em;
     }
     .user-pill {
       display: inline-block;
-      background: rgba(30, 41, 59, 0.8);
-      border: 1px solid rgba(51, 65, 85, 0.8);
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
       border-radius: 9999px;
       padding: 0.4rem 1rem;
       font-size: 0.8125rem;
-      color: #38bdf8;
+      color: #0369a1;
       font-weight: 600;
       margin: 0.75rem 0 0.5rem;
       max-width: 100%;
@@ -767,9 +766,9 @@ export function getDesktopAuthSuccessHtml(params: {
     }
     .plan-badge {
       display: inline-block;
-      background: rgba(16, 185, 129, 0.15);
-      border: 1px solid rgba(16, 185, 129, 0.3);
-      color: #34d399;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #047857;
       font-size: 0.6875rem;
       font-weight: 700;
       padding: 0.25rem 0.65rem;
@@ -779,7 +778,7 @@ export function getDesktopAuthSuccessHtml(params: {
       margin-bottom: 1.25rem;
     }
     p.desc {
-      color: #94a3b8;
+      color: #475569;
       font-size: 0.875rem;
       line-height: 1.5;
       margin-bottom: 2rem;
@@ -795,7 +794,7 @@ export function getDesktopAuthSuccessHtml(params: {
       padding: 0.875rem 1.25rem;
       border-radius: 14px;
       transition: all 0.2s ease;
-      box-shadow: 0 10px 20px -5px rgba(16, 185, 129, 0.35);
+      box-shadow: 0 10px 20px -5px rgba(5, 150, 105, 0.25);
       border: none;
       cursor: pointer;
     }

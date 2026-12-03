@@ -112,21 +112,22 @@ export function buildBackgroundWorkerScript(ctx: StealthScriptContext): string {
                     if (!action.payload.profileId || action.payload.profileId === profileId) {
                       startWarmerSequence(action.payload.sites);
                     }
-                  } else if (action && action.type && action.type !== 'CONNECTED') {
-                    // Forward to all active connected ports
+                  } else if (action && action.type) {
+                    // Forward sync state & live actions to connected tabs
                     activePorts.forEach(function(p) {
                       try { p.postMessage(action); } catch(e) { activePorts.delete(p); }
                     });
-                    // Fallback to tabs message
-                    chrome.tabs.query({}, function(tabs) {
-                      if (tabs) {
-                        for (var j = 0; j < tabs.length; j++) {
-                          if (tabs[j].id) {
-                            chrome.tabs.sendMessage(tabs[j].id, action).catch(function() { void 0; /* page-context stealth isolation */ });
+                    if (action.type !== 'CONNECTED') {
+                      chrome.tabs.query({}, function(tabs) {
+                        if (tabs) {
+                          for (var j = 0; j < tabs.length; j++) {
+                            if (tabs[j].id) {
+                              chrome.tabs.sendMessage(tabs[j].id, action).catch(function() { void 0; /* page-context stealth isolation */ });
+                            }
                           }
                         }
-                      }
-                    });
+                      });
+                    }
                   }
                 } catch(err) { void 0; /* page-context stealth isolation */ }
               }
@@ -314,6 +315,7 @@ export function buildContentScript(ctx: StealthScriptContext): string {
   // 4. Multi-Window Real-Time Action Synchronizer Engine
   // -------------------------------------------------------------
   var isHandlingRemoteAction = false;
+  var syncCaptureEnabled = false;
 
   function showClickRipple(x, y) {
     // Zero DOM footprint to prevent anti-bot MutationObserver detection on external target pages
@@ -321,6 +323,14 @@ export function buildContentScript(ctx: StealthScriptContext): string {
 
   function handleReplicatedAction(action) {
     if (!action || !action.type) return;
+    if (action.type === 'CONNECTED') {
+      syncCaptureEnabled = Boolean(action.syncEnabled);
+      return;
+    }
+    if (action.type === 'SYNC_STATE_CHANGED') {
+      syncCaptureEnabled = Boolean(action.state && action.state.enabled);
+      return;
+    }
     isHandlingRemoteAction = true;
 
     try {
@@ -457,9 +467,9 @@ export function buildContentScript(ctx: StealthScriptContext): string {
     });
   } catch(e) { void 0; /* page-context stealth isolation */ }
 
-  // Broadcast user action via background service worker
+  // Broadcast user action via background service worker only when Synchronizer session is active
   function sendSyncAction(type, payload) {
-    if (isHandlingRemoteAction) return;
+    if (!syncCaptureEnabled || isHandlingRemoteAction) return;
     try {
       if (syncPort) {
         syncPort.postMessage({

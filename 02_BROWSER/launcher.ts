@@ -12,7 +12,11 @@ export {
   hasExistingSession,
   prepareCleanProfilePreferences,
   prepareSessionPersistence,
+  writeChromeProxyPreferences,
+  resolveDnsOverHttpsTemplate,
+  buildProxyHostResolverRule,
   markCleanExit,
+  type PrepareCleanProfileOptions,
   type SanitizedLaunchArgsOptions,
   buildSanitizedLaunchArgs,
 } from './launcher/chromium-args-builder.js';
@@ -20,12 +24,24 @@ export {
 export {
   getProfileDebugPort,
   allocateEphemeralDebugPort,
+  getActiveCdpBridge,
+  type ActiveCdpBridge,
+  type CdpTargetSummary,
 } from './launcher/cdp-attach-helper.js';
 
 export {
   ensureProfileStealthExtension,
   ensureProfileTitleExtension,
+  resolveStealthScriptPayload,
 } from './launcher/extension-loader.js';
+
+export {
+  STARTER_BOOKMARKS_BAR,
+  STARTER_NTP_CUSTOM_LINKS,
+  buildStarterBookmarksDocument,
+  buildCustomBookmarksDocument,
+  hasExistingBookmarksFileWithEntries,
+} from './launcher/starter-profile-presets.js';
 
 export { launchCamoufoxProfile } from './launcher/camoufox-launcher.js';
 

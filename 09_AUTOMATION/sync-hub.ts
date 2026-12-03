@@ -110,7 +110,7 @@ class SynchronizerHub extends EventEmitter {
     this.state.mirroredActionCount = 0;
 
     if (masterProfileId) {
-      cdpSynchronizer.start(masterProfileId, activeProfiles || []);
+      void cdpSynchronizer.start(masterProfileId, activeProfiles || [], this.state.config);
     }
 
     try {
@@ -165,6 +165,7 @@ class SynchronizerHub extends EventEmitter {
 
   public updateConfig(config: Partial<SynchronizerConfig>): SynchronizerState {
     this.state.config = { ...this.state.config, ...config };
+    cdpSynchronizer.updateConfig(this.state.config);
     this.emit('state-changed', this.getState());
     return this.getState();
   }
@@ -264,15 +265,15 @@ class SynchronizerHub extends EventEmitter {
 
     // Native CDP Dispatching (Zero Mixed Content restrictions, full OS-level simulation)
     if (action.type === 'CLICK' && action.payload) {
-      cdpSynchronizer.dispatchCdpClick(action.payload.xRatio ?? 0, action.payload.yRatio ?? 0, action.payload.button || 0);
+      void cdpSynchronizer.dispatchCdpClick(action.payload.xRatio ?? 0, action.payload.yRatio ?? 0, action.payload.button || 0, false);
     } else if (action.type === 'TYPE' && action.payload) {
-      cdpSynchronizer.dispatchCdpType(action.payload.value || '', false);
+      void cdpSynchronizer.dispatchCdpType(action.payload.value || '', false, false);
     } else if (action.type === 'KEY' && action.payload) {
-      cdpSynchronizer.dispatchCdpType('', action.payload.key === 'Enter');
+      void cdpSynchronizer.dispatchCdpType('', action.payload.key === 'Enter', false);
     } else if (action.type === 'SCROLL' && action.payload) {
-      cdpSynchronizer.dispatchCdpScroll(action.payload.scrollYRatio || 0);
+      void cdpSynchronizer.dispatchCdpScroll(action.payload.scrollYRatio || 0, false);
     } else if (action.type === 'NAVIGATE' && action.payload && action.payload.url) {
-      cdpSynchronizer.replicateUrlToSlaves(action.payload.url);
+      void cdpSynchronizer.replicateUrlToSlaves(action.payload.url, false);
     }
 
     const payload = JSON.stringify(action);

@@ -74,11 +74,44 @@ export interface CdpUserAgentOverrideOptions {
 }
 
 export interface CdpEmulationAttachOptions {
+  profileId?: string;
   child?: ChildProcess | null;
   debugPort?: number;
   tz?: string;
   locale?: string;
   userAgentOverride?: CdpUserAgentOverrideOptions;
+  stealthScript?: string;
+}
+
+export interface CdpTargetSummary {
+  targetId: string;
+  sessionId: string;
+  type: string;
+  url: string;
+  title?: string;
+}
+
+export interface ActiveCdpBridge {
+  profileId: string;
+  mode: 'pipe' | 'websocket';
+  debugPort?: number;
+  isAlive: () => boolean;
+  sendBrowser: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  sendToPage: (sessionId: string, method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  listPageTargets: (refresh?: boolean) => Promise<CdpTargetSummary[]>;
+  onEvent: (handler: CdpEventHandler) => () => void;
+}
+
+const activeCdpBridgeRegistry = new Map<string, ActiveCdpBridge>();
+
+export function getActiveCdpBridge(profileId: string): ActiveCdpBridge | undefined {
+  const bridge = activeCdpBridgeRegistry.get(profileId);
+  if (!bridge) return undefined;
+  if (!bridge.isAlive()) {
+    activeCdpBridgeRegistry.delete(profileId);
+    return undefined;
+  }
+  return bridge;
 }
 
 interface CdpPendingRequest {
@@ -91,9 +124,10 @@ type CdpEventHandler = (method: string, params: Record<string, unknown>, session
 
 interface CdpRpcSession {
   send: (method: string, params?: Record<string, unknown>, sessionId?: string) => Promise<Record<string, unknown>>;
-  onEvent: (handler: CdpEventHandler) => void;
+  onEvent: (handler: CdpEventHandler) => () => void;
   dispatchRaw: (rawJson: string) => void;
   dispose: (reason?: string) => void;
+  isDisposed: () => boolean;
 }
 
 function createCdpRpcSession(writeFrame: (payload: string) => void): CdpRpcSession {
@@ -120,7 +154,7 @@ function createCdpRpcSession(writeFrame: (payload: string) => void): CdpRpcSessi
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(`CDP request timeout for ${method}`));
-      }, 2500);
+      }, 5000);
       timer.unref?.();
       pending.set(id, { resolve, reject, timer });
 
@@ -186,25 +220,40 @@ function createCdpRpcSession(writeFrame: (payload: string) => void): CdpRpcSessi
     send,
     onEvent: (handler) => {
       eventHandlers.push(handler);
+      return () => {
+        const idx = eventHandlers.indexOf(handler);
+        if (idx >= 0) eventHandlers.splice(idx, 1);
+      };
     },
     dispatchRaw,
     dispose,
+    isDisposed: () => disposed,
   };
 }
 
 interface CdpTargetInfo {
   targetId?: string;
   type?: string;
+  url?: string;
+  title?: string;
 }
 
 async function configurePersistentCdpSession(
   rpc: CdpRpcSession,
   tz: string,
   locale: string,
-  userAgentOverride?: CdpUserAgentOverrideOptions
-): Promise<boolean> {
+  userAgentOverride?: CdpUserAgentOverrideOptions,
+  stealthScript?: string,
+  bridgeMeta?: {
+    profileId?: string;
+    mode: 'pipe' | 'websocket';
+    debugPort?: number;
+    isAlive: () => boolean;
+  }
+): Promise<{ ok: boolean; bridge?: ActiveCdpBridge }> {
   const configuredSessions = new Set<string>();
   const attachedTargetIds = new Set<string>();
+  const targetSessions = new Map<string, CdpTargetSummary>();
   let firstPageApplied = false;
   let resolveFirstPage: (() => void) | null = null;
   const firstPagePromise = new Promise<void>((resolve) => {
@@ -224,6 +273,7 @@ async function configurePersistentCdpSession(
     }
     configuredSessions.add(sessionId);
 
+    const isDomTarget = targetType === 'page' || targetType === 'iframe' || !targetType;
     if (targetType === 'page' || targetType === 'iframe') {
       await rpc
         .send(
@@ -232,6 +282,22 @@ async function configurePersistentCdpSession(
           sessionId
         )
         .catch(() => undefined);
+    }
+
+    if (stealthScript && isDomTarget) {
+      await rpc.send('Page.enable', {}, sessionId).catch(() => undefined);
+      await rpc
+        .send(
+          'Page.addScriptToEvaluateOnNewDocument',
+          { source: stealthScript, runImmediately: true },
+          sessionId
+        )
+        .catch((scriptErr: unknown) => {
+          log.debug('CDP Page.addScriptToEvaluateOnNewDocument skipped for target', {
+            targetType,
+            err: scriptErr instanceof Error ? scriptErr.message : String(scriptErr),
+          });
+        });
     }
 
     if (tz) {
@@ -279,14 +345,48 @@ async function configurePersistentCdpSession(
   };
 
   rpc.onEvent((method, params) => {
-    if (method !== 'Target.attachedToTarget') return;
-    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
-    const info = (params.targetInfo && typeof params.targetInfo === 'object' ? params.targetInfo : {}) as CdpTargetInfo;
-    if (info.targetId) {
-      attachedTargetIds.add(info.targetId);
+    if (method === 'Target.attachedToTarget') {
+      const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+      const info = (params.targetInfo && typeof params.targetInfo === 'object' ? params.targetInfo : {}) as CdpTargetInfo;
+      if (info.targetId) {
+        attachedTargetIds.add(info.targetId);
+      }
+      if (sessionId && info.targetId && info.type) {
+        targetSessions.set(sessionId, {
+          targetId: info.targetId,
+          sessionId,
+          type: info.type,
+          url: typeof info.url === 'string' ? info.url : '',
+          title: typeof info.title === 'string' ? info.title : undefined,
+        });
+      }
+      if (sessionId) {
+        void applyToTargetSession(sessionId, info.type);
+      }
+      return;
     }
-    if (sessionId) {
-      void applyToTargetSession(sessionId, info.type);
+
+    if (method === 'Target.targetInfoChanged') {
+      const info = (params.targetInfo && typeof params.targetInfo === 'object' ? params.targetInfo : {}) as CdpTargetInfo;
+      if (!info.targetId) return;
+      for (const [sid, entry] of targetSessions.entries()) {
+        if (entry.targetId === info.targetId) {
+          targetSessions.set(sid, {
+            ...entry,
+            url: typeof info.url === 'string' ? info.url : entry.url,
+            title: typeof info.title === 'string' ? info.title : entry.title,
+            type: typeof info.type === 'string' ? info.type : entry.type,
+          });
+        }
+      }
+      return;
+    }
+
+    if (method === 'Target.detachedFromTarget') {
+      const sid = typeof params.sessionId === 'string' ? params.sessionId : '';
+      const targetId = typeof params.targetId === 'string' ? params.targetId : '';
+      if (sid) targetSessions.delete(sid);
+      if (targetId) attachedTargetIds.delete(targetId);
     }
   });
 
@@ -296,22 +396,46 @@ async function configurePersistentCdpSession(
     flatten: true,
   });
 
-  const targetsResult = await rpc.send('Target.getTargets', {}).catch(() => ({ targetInfos: [] }));
-  const targetInfos = Array.isArray(targetsResult.targetInfos) ? (targetsResult.targetInfos as CdpTargetInfo[]) : [];
+  const syncTargetsFromBrowser = async (): Promise<void> => {
+    const targetsResult = await rpc.send('Target.getTargets', {}).catch(() => ({ targetInfos: [] }));
+    const targetInfos = Array.isArray(targetsResult.targetInfos) ? (targetsResult.targetInfos as CdpTargetInfo[]) : [];
 
-  for (const info of targetInfos) {
-    if (!info?.targetId || info.type === 'browser' || attachedTargetIds.has(info.targetId)) {
-      continue;
+    for (const info of targetInfos) {
+      if (!info?.targetId || info.type === 'browser') {
+        continue;
+      }
+      for (const [sid, entry] of targetSessions.entries()) {
+        if (entry.targetId === info.targetId) {
+          targetSessions.set(sid, {
+            ...entry,
+            url: typeof info.url === 'string' ? info.url : entry.url,
+            title: typeof info.title === 'string' ? info.title : entry.title,
+            type: typeof info.type === 'string' ? info.type : entry.type,
+          });
+        }
+      }
+      if (attachedTargetIds.has(info.targetId)) {
+        continue;
+      }
+      attachedTargetIds.add(info.targetId);
+      const attached = await rpc
+        .send('Target.attachToTarget', { targetId: info.targetId, flatten: true })
+        .catch(() => null);
+      const sid = attached && typeof attached.sessionId === 'string' ? attached.sessionId : '';
+      if (sid) {
+        targetSessions.set(sid, {
+          targetId: info.targetId,
+          sessionId: sid,
+          type: info.type || 'page',
+          url: typeof info.url === 'string' ? info.url : '',
+          title: typeof info.title === 'string' ? info.title : undefined,
+        });
+        await applyToTargetSession(sid, info.type);
+      }
     }
-    attachedTargetIds.add(info.targetId);
-    const attached = await rpc
-      .send('Target.attachToTarget', { targetId: info.targetId, flatten: true })
-      .catch(() => null);
-    const sid = attached && typeof attached.sessionId === 'string' ? attached.sessionId : '';
-    if (sid) {
-      await applyToTargetSession(sid, info.type);
-    }
-  }
+  };
+
+  await syncTargetsFromBrowser();
 
   if (!firstPageApplied) {
     await new Promise<void>((resolve) => {
@@ -324,14 +448,36 @@ async function configurePersistentCdpSession(
     });
   }
 
-  return configuredSessions.size > 0 || true;
+  let bridge: ActiveCdpBridge | undefined;
+  if (bridgeMeta?.profileId) {
+    bridge = {
+      profileId: bridgeMeta.profileId,
+      mode: bridgeMeta.mode,
+      debugPort: bridgeMeta.debugPort,
+      isAlive: () => !rpc.isDisposed() && bridgeMeta.isAlive(),
+      sendBrowser: (method, params) => rpc.send(method, params),
+      sendToPage: (sessionId, method, params) => rpc.send(method, params, sessionId),
+      listPageTargets: async (refresh = true) => {
+        if (refresh) {
+          await syncTargetsFromBrowser().catch(() => undefined);
+        }
+        return Array.from(targetSessions.values()).filter((t) => t.type === 'page');
+      },
+      onEvent: (handler) => rpc.onEvent(handler),
+    };
+    activeCdpBridgeRegistry.set(bridgeMeta.profileId, bridge);
+  }
+
+  return { ok: configuredSessions.size > 0 || true, bridge };
 }
 
 async function attachViaDebuggingPipe(
   child: ChildProcess,
   tz: string,
   locale: string,
-  userAgentOverride?: CdpUserAgentOverrideOptions
+  userAgentOverride?: CdpUserAgentOverrideOptions,
+  stealthScript?: string,
+  profileId?: string
 ): Promise<boolean> {
   const rawStdio = child.stdio as Array<Writable | Readable | null | undefined> | undefined;
   const pipeWrite = rawStdio?.[3] as Writable | undefined;
@@ -361,10 +507,14 @@ async function attachViaDebuggingPipe(
     }
   };
 
+  let registeredBridge: ActiveCdpBridge | undefined;
   let cleanedUp = false;
   const cleanup = (): void => {
     if (cleanedUp) return;
     cleanedUp = true;
+    if (profileId && registeredBridge && activeCdpBridgeRegistry.get(profileId) === registeredBridge) {
+      activeCdpBridgeRegistry.delete(profileId);
+    }
     pipeRead.off?.('data', onData);
     rpc.dispose('Browser process exited');
     try {
@@ -388,7 +538,13 @@ async function attachViaDebuggingPipe(
   child.once?.('exit', cleanup);
 
   try {
-    return await configurePersistentCdpSession(rpc, tz, locale, userAgentOverride);
+    const res = await configurePersistentCdpSession(rpc, tz, locale, userAgentOverride, stealthScript, {
+      profileId,
+      mode: 'pipe',
+      isAlive: () => !cleanedUp && !pipeWrite.destroyed && child.exitCode === null,
+    });
+    registeredBridge = res.bridge;
+    return res.ok;
   } catch (err) {
     cleanup();
     log.debug('CDP pipe emulation setup skipped', {
@@ -427,7 +583,9 @@ async function attachViaDebugWebSocket(
   tz: string,
   locale: string,
   child?: ChildProcess | null,
-  userAgentOverride?: CdpUserAgentOverrideOptions
+  userAgentOverride?: CdpUserAgentOverrideOptions,
+  stealthScript?: string,
+  profileId?: string
 ): Promise<boolean> {
   if (typeof WebSocket !== 'function') {
     log.debug('Global WebSocket unavailable for CDP WebSocket override', { debugPort });
@@ -444,10 +602,14 @@ async function attachViaDebugWebSocket(
     }
   });
 
+  let registeredBridge: ActiveCdpBridge | undefined;
   let cleanedUp = false;
   const cleanup = (): void => {
     if (cleanedUp) return;
     cleanedUp = true;
+    if (profileId && registeredBridge && activeCdpBridgeRegistry.get(profileId) === registeredBridge) {
+      activeCdpBridgeRegistry.delete(profileId);
+    }
     rpc.dispose('CDP WebSocket closed');
     try {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
@@ -489,7 +651,14 @@ async function attachViaDebugWebSocket(
       );
     });
 
-    return await configurePersistentCdpSession(rpc, tz, locale, userAgentOverride);
+    const res = await configurePersistentCdpSession(rpc, tz, locale, userAgentOverride, stealthScript, {
+      profileId,
+      mode: 'websocket',
+      debugPort,
+      isAlive: () => !cleanedUp && ws.readyState === WebSocket.OPEN,
+    });
+    registeredBridge = res.bridge;
+    return res.ok;
   } catch (err) {
     cleanup();
     log.debug('CDP WebSocket emulation setup skipped', {
@@ -511,16 +680,35 @@ export async function attachCdpEmulationController(options: CdpEmulationAttachOp
   const cleanTz = options.tz && options.tz.trim().toLowerCase() !== 'auto' ? options.tz.trim() : '';
   const cleanLocale = (options.locale || '').trim();
   const uaOverride = options.userAgentOverride?.userAgent ? options.userAgentOverride : undefined;
-  if (!cleanTz && !cleanLocale && !uaOverride) {
+  const stealthScript =
+    typeof options.stealthScript === 'string' && options.stealthScript.trim().length > 0
+      ? options.stealthScript
+      : undefined;
+  if (!options.profileId && !cleanTz && !cleanLocale && !uaOverride && !stealthScript) {
     return false;
   }
 
   if (options.debugPort && options.debugPort > 0) {
-    return await attachViaDebugWebSocket(options.debugPort, cleanTz, cleanLocale, options.child, uaOverride);
+    return await attachViaDebugWebSocket(
+      options.debugPort,
+      cleanTz,
+      cleanLocale,
+      options.child,
+      uaOverride,
+      stealthScript,
+      options.profileId
+    );
   }
 
   if (options.child) {
-    return await attachViaDebuggingPipe(options.child, cleanTz, cleanLocale, uaOverride);
+    return await attachViaDebuggingPipe(
+      options.child,
+      cleanTz,
+      cleanLocale,
+      uaOverride,
+      stealthScript,
+      options.profileId
+    );
   }
 
   return false;

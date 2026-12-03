@@ -96,7 +96,7 @@ export default function AlternativePageView({ profile }: AlternativePageViewProp
             <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-zinc-500">
               Architecture Delta
             </div>
-            <div className="text-xl font-semibold text-zinc-900">Dual-Engine v1.6.0</div>
+            <div className="text-xl font-semibold text-zinc-900">Dual-Engine v1.7.0</div>
             <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed">
               {profile.architectureSummary}
             </p>
@@ -129,7 +129,7 @@ export default function AlternativePageView({ profile }: AlternativePageViewProp
                     Capability
                   </th>
                   <th className="p-4 sm:p-5 font-semibold text-zinc-900 bg-red-50/40 border-x border-red-200/50 w-2/5">
-                    MAHI Browser v1.6.0
+                    MAHI Browser v1.7.0
                   </th>
                   <th className="p-4 sm:p-5 font-semibold text-zinc-700 w-1/3">
                     {profile.competitorName} ({profile.competitorEngine})

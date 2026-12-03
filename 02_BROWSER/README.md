@@ -6,9 +6,8 @@ This folder contains the core browser automation, Chromium launching, stealth fi
 - launcher.ts: Stealth Chromium process launcher, CDP remote debug orchestrator
 - detector.ts: Operating system browser detector (Chrome, Edge, Chromium)
 - process-manager.ts: Child process lifecycle manager & PID tracker
-- proxy-tunnel.ts: Local HTTP/HTTPS upstream proxy forwarder
-- proxy-auth-extension.ts: Dynamic unpacked extension for proxy credentials
-- cdp-proxy-authenticator.ts: CDP-level HTTP 407 challenge solver
+- proxy-tunnel.ts: Local HTTP/HTTPS authenticating proxy forwarder
+- local-socks-relay.ts: Local SOCKS5 relay bridging authenticated HTTP/HTTPS/SOCKS4/SOCKS5 upstreams
 - services/:
   - profile-service.ts: Profile CRUD, soft-deletion, trash bin recovery
   - proxy-service.ts: Proxy storage, encryption & profile assignment

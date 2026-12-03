@@ -48,6 +48,7 @@ import {
   inviteWorkspaceMember,
   listWorkspaceInvitationsAsync as listWorkspaceInvitations,
   revokeWorkspaceInvitationAsync as revokeWorkspaceInvitation,
+  getInvitationPreviewAsync as getInvitationPreview,
   acceptWorkspaceInvitationAsync as acceptWorkspaceInvitation,
   shareProfileToWorkspaceAsync as shareProfileToWorkspace,
   revokeProfileShareAsync as revokeProfileShare,
@@ -399,6 +400,13 @@ export async function handleCloudSyncRoutes(
     return true;
   }
 
+  if (routePath === '/api/v1/workspaces/invitations/preview' && method === 'GET') {
+    const token = (parsedUrl.searchParams.get('token') || parsedUrl.searchParams.get('inviteToken') || '').trim();
+    const preview = await getInvitationPreview(token);
+    sendJSON(res, 200, { success: preview.valid, ...preview });
+    return true;
+  }
+
   if (routePath === '/api/v1/workspaces/invitations/accept' && method === 'POST') {
     const user = await getAuthUserAsync(req);
     if (!user) {
@@ -512,7 +520,13 @@ export async function handleCloudSyncRoutes(
       const rawBody = await parseBody(req);
       const parsed = validateStrictBody(InviteWorkspaceMemberSchema, rawBody, res);
       if (!parsed.ok) return true;
-      const result = await inviteWorkspaceMember(user.userId, wsInviteMatch[1], parsed.data.email, parsed.data.role as TeamRole);
+      const result = await inviteWorkspaceMember(
+        user.userId,
+        wsInviteMatch[1],
+        parsed.data.email || '',
+        (parsed.data.role as TeamRole) || 'MEMBER',
+        { mode: parsed.data.mode, maxUses: parsed.data.maxUses }
+      );
       sendJSON(res, 201, { success: true, invitation: result });
     } catch (err: unknown) {
       sendSafeError(res, err, { fallbackStatus: 400 });

@@ -22,6 +22,9 @@ export type { RemoteProfileRecord, RemoteActiveSessionRecord };
 import type {
   TeamWorkspace,
   TeamWorkspaceMember,
+  TeamWorkspaceInvitation,
+  TeamWorkspaceInviteOptions,
+  TeamWorkspaceInvitePreview,
   TeamRole,
   TeamProfileShare,
   TeamWorkspaceInviteResult,
@@ -350,11 +353,60 @@ export class WebApiClient {
     return this.request<TeamWorkspaceMember[]>(`/api/v1/remote/workspaces/${workspaceId}/members`, { method: 'GET' });
   }
 
-  public async inviteWorkspaceMember(workspaceId: string, email: string, role: TeamRole = 'MEMBER') {
+  public async inviteWorkspaceMember(
+    workspaceId: string,
+    email: string,
+    role: TeamRole = 'MEMBER',
+    options?: TeamWorkspaceInviteOptions
+  ) {
+    const mode = options?.mode === 'link' ? 'link' : 'email';
     return this.request<TeamWorkspaceInviteResult>(`/api/v1/remote/workspaces/${workspaceId}/members/invite`, {
       method: 'POST',
-      body: JSON.stringify({ email, role }),
+      body: JSON.stringify({
+        ...(mode === 'email' ? { email } : {}),
+        role,
+        mode,
+        ...(typeof options?.maxUses === 'number' && options.maxUses > 0 ? { maxUses: options.maxUses } : {}),
+      }),
     });
+  }
+
+  public async listWorkspaceInvitations(workspaceId: string) {
+    return this.request<TeamWorkspaceInvitation[]>(`/api/v1/remote/workspaces/${workspaceId}/invitations`, {
+      method: 'GET',
+    });
+  }
+
+  public async revokeWorkspaceInvitation(workspaceId: string, inviteId: string) {
+    return this.request<{ revoked: boolean; inviteId: string }>(
+      `/api/v1/remote/workspaces/${workspaceId}/invitations/${inviteId}/revoke`,
+      { method: 'POST' }
+    );
+  }
+
+  public async previewWorkspaceInvitation(token: string): Promise<TeamWorkspaceInvitePreview> {
+    try {
+      const resp = await fetch(
+        `${this.baseUrl}/api/v1/workspaces/invitations/preview?token=${encodeURIComponent(token.trim())}`,
+        { cache: 'no-store' }
+      );
+      if (!resp.ok) {
+        return { valid: false, reason: 'Failed to load workspace invitation preview' };
+      }
+      return (await resp.json()) as TeamWorkspaceInvitePreview;
+    } catch {
+      return { valid: false, reason: 'Network error loading workspace invitation' };
+    }
+  }
+
+  public async acceptWorkspaceInvitation(token: string) {
+    return this.request<{ success: boolean; workspaceId: string; role: TeamRole }>(
+      '/api/v1/remote/workspaces/invitations/accept',
+      {
+        method: 'POST',
+        body: JSON.stringify({ token: token.trim() }),
+      }
+    );
   }
 
   public async updateMemberRole(workspaceId: string, targetUserId: string, role: TeamRole) {
@@ -379,6 +431,13 @@ export class WebApiClient {
       method: 'POST',
       body: JSON.stringify({ profileId, permissionLevel }),
     });
+  }
+
+  public async revokeProfileShare(workspaceId: string, cloudProfileId: string) {
+    return this.request<{ revoked: boolean; cloudProfileId: string }>(
+      `/api/v1/remote/workspaces/${workspaceId}/profiles/${cloudProfileId}/share`,
+      { method: 'DELETE' }
+    );
   }
 
   // ==========================================================================

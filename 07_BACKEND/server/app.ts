@@ -27,7 +27,9 @@ import { isPostgresConfigured } from '../../06_DATABASE/central-repository.js';
 import { getWebAdminHtml, getOwnerAdminHtml } from './web-admin-html.js';
 import { getSuperAdminHtml } from './super-admin-html.js';
 import { getDownloadPortalHtml } from './download-portal-html.js';
+import { getInviteLandingHtml } from './invite-page-html.js';
 import { loadAdminAssetAsync } from './admin-assets-loader.js';
+import { getInvitationPreviewAsync } from '../services/team-workspace-service.js';
 import { getDistributionInfo, fixDesktopShortcuts } from '../../03_HARDWARE/distribution-service.js';
 import { handleCommercialApiRoutes } from '../commercial/commercial-api-router.js';
 import { assertCanCreateProfile } from '../../08_SECURITY/freemium-guard.js';
@@ -402,6 +404,18 @@ export async function handlePortalAndStaticRoutes(
   // 0. Standalone Web Admin Control Center UI (Restricted to /admin and /web)
   if ((cleanPath === '/admin' || cleanPath === '/web') && method === 'GET') {
     sendHTML(res, 200, getWebAdminHtml());
+    return true;
+  }
+
+  // 0. Public Team Workspace Invitation Landing Page (/invite?inviteToken=...)
+  if (cleanPath === '/invite' && method === 'GET') {
+    const inviteToken = (
+      _parsedUrl.searchParams.get('inviteToken') ||
+      _parsedUrl.searchParams.get('token') ||
+      ''
+    ).trim();
+    const preview = await getInvitationPreviewAsync(inviteToken);
+    sendHTML(res, 200, getInviteLandingHtml(inviteToken, preview));
     return true;
   }
 

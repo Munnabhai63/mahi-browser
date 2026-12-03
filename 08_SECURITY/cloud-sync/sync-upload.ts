@@ -28,6 +28,7 @@ import {
 } from './sync-state.js';
 import { computeProfileManifestHashAsync, packCookiesDeltaPayload } from './sync-delta.js';
 import { withProfileCloudSyncLock } from './sync-locks.js';
+import { writeProfileCacheMetadataAsync } from './sync-cache.js';
 
 // ============================================================================
 // PUBLIC SYNC APIS (USAGE, LISTING & UPLOAD)
@@ -386,6 +387,14 @@ export async function uploadProfileToCloud(
         lastManifestHash: manifestHash,
         lastSyncedMode: activeMode,
         ...(finalizeData.deltaVersion ? { lastDeltaVersion: finalizeData.deltaVersion } : {}),
+      });
+
+      await writeProfileCacheMetadataAsync(profile.storagePath, {
+        profileId,
+        cloudProfileId: finalizeData.cloudProfileId,
+        lastCached: Date.now(),
+        cloudVersion: finalizeData.version,
+        manifestHash,
       });
 
       await updateLocalSyncStatusAsync(profileId, 'SYNCED');

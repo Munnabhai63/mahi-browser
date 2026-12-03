@@ -228,13 +228,14 @@ export async function handleLegacyProfilesRoutes(
     const body = await parseBody<{ profileIds?: string[]; permanent?: boolean } & AuthBodyLike>(req);
     if (!requireUserOrAdminAuth(req, res, parsedUrl, body, 'profiles:write')) return true;
     const profileIds: string[] = Array.isArray(body.profileIds) ? body.profileIds : [];
+    const isPermanent = Boolean(parsedUrl.searchParams.get('permanent') === 'true' || body.permanent === true);
+    const ownerId = getLocalApiOwnerId();
     for (const pid of profileIds) {
-      if (processManager.isRunning(pid)) {
+      const owned = getProfileById(pid, ownerId, { includeDeleted: isPermanent });
+      if (owned && processManager.isRunning(pid)) {
         await processManager.stopProfile(pid);
       }
     }
-    const isPermanent = Boolean(parsedUrl.searchParams.get('permanent') === 'true' || body.permanent === true);
-    const ownerId = getLocalApiOwnerId();
     if (isPermanent) {
       for (const pid of profileIds) {
         permanentDeleteProfile(pid, ownerId);
@@ -296,7 +297,7 @@ export async function handleLegacyProfilesRoutes(
     if (!requireUserOrAdminAuth(req, res, parsedUrl, undefined, 'profiles:write')) return true;
     const id = permMatch[1];
     const activeOwnerId = getLocalApiOwnerId();
-    const existing = getProfileById(id, activeOwnerId);
+    const existing = getProfileById(id, activeOwnerId, { includeDeleted: true });
     if (!existing) {
       sendJSON(res, 404, { success: false, error: 'Profile not found or access denied' });
       return true;
@@ -461,6 +462,12 @@ export async function handleLegacyProfilesRoutes(
     if (!requireUserOrAdminAuth(req, res, parsedUrl, body, 'profiles:launch')) return true;
     if (!id) {
       sendJSON(res, 400, { code: 400, success: false, error: 'Missing profileId' });
+      return true;
+    }
+    const activeOwnerId = getLocalApiOwnerId();
+    const p = getProfileById(id, activeOwnerId);
+    if (!p) {
+      sendJSON(res, 404, { code: 404, success: false, error: 'Profile not found or access denied' });
       return true;
     }
     const result = await processManager.stopProfile(id);

@@ -7,9 +7,15 @@ import {
   buildSanitizedLaunchArgs,
   ensureProfileStealthExtension,
   prepareSessionPersistence,
+  resolveStealthScriptPayload,
 } from '../../02_BROWSER/launcher.js';
 import { getDefaultProfileSettings, generateConsistentEnvironmentSettings } from '../../10_CONFIG/shared/constants/defaults.js';
 import { CURRENT_ENGINE_DISTRIBUTION } from '../../10_CONFIG/engine-config.js';
+import {
+  activateProfilesWithSync,
+  mergePreservedProfileSettings,
+} from '../../01_UI/utils/profile-sync-helpers.js';
+import type { Profile } from '../../10_CONFIG/shared/types/profile.js';
 
 describe('Clean Profile Launch Experience & Suppressions', () => {
   let tempStorageDir: string;
@@ -31,14 +37,14 @@ describe('Clean Profile Launch Experience & Suppressions', () => {
   });
 
   it('creates the First Run sentinel file to suppress Chromium first-run dialogs', () => {
-    prepareCleanProfilePreferences(tempStorageDir, 'Test Profile', 'about:blank');
+    prepareCleanProfilePreferences(tempStorageDir, 'Test Profile', '');
 
     const firstRunPath = path.join(tempStorageDir, 'First Run');
     expect(fs.existsSync(firstRunPath)).toBe(true);
   });
 
-  it('initializes Local State with metrics reporting disabled and welcome page acknowledged', () => {
-    prepareCleanProfilePreferences(tempStorageDir, 'Test Profile', 'about:blank');
+  it('initializes Local State with metrics reporting disabled, welcome page acknowledged, and visible profile identity', () => {
+    prepareCleanProfilePreferences(tempStorageDir, 'Test Profile', '');
 
     const localStatePath = path.join(tempStorageDir, 'Local State');
     expect(fs.existsSync(localStatePath)).toBe(true);
@@ -46,9 +52,10 @@ describe('Clean Profile Launch Experience & Suppressions', () => {
     const localState = JSON.parse(fs.readFileSync(localStatePath, 'utf8'));
     expect(localState.browser?.has_seen_welcome_page).toBe(true);
     expect(localState.metrics?.reporting_enabled).toBe(false);
+    expect(localState.profile?.info_cache?.Default?.name).toBe('Test Profile');
   });
 
-  it('pre-seeds Default/Preferences with complete first-run, promo, and default browser suppressions', () => {
+  it('pre-seeds Default/Preferences with suppressions, New Tab starter defaults, and zero about:blank startup_urls', () => {
     prepareCleanProfilePreferences(tempStorageDir, 'Alpha Profile', 'about:blank');
 
     const prefsPath = path.join(tempStorageDir, 'Default', 'Preferences');
@@ -78,12 +85,16 @@ describe('Clean Profile Launch Experience & Suppressions', () => {
     expect(prefs.privacy_sandbox?.m1?.notice_acknowledged).toBe(true);
     expect(prefs.privacy_sandbox?.m1?.row_notice_acknowledged).toBe(true);
 
-    // Session & profile level
+    // Session & profile level (never injects about:blank)
     expect(prefs.session?.restore_on_startup).toBe(1);
-    expect(prefs.session?.startup_urls).toEqual(['about:blank']);
+    expect(prefs.session?.startup_urls).toBeUndefined();
     expect(prefs.profile?.exit_type).toBe('Normal');
     expect(prefs.profile?.exited_cleanly).toBe(true);
     expect(prefs.profile?.name).toBe('Alpha Profile');
+    expect(prefs.bookmark_bar?.show_on_all_tabs).toBe(true);
+    expect(prefs.custom_links?.initialized).toBe(true);
+    expect(Array.isArray(prefs.custom_links?.list)).toBe(true);
+    expect(fs.existsSync(path.join(tempStorageDir, 'Default', 'Bookmarks'))).toBe(true);
   });
 
   it('non-destructively migrates existing profiles without modifying cookies or existing user settings', () => {
@@ -148,14 +159,14 @@ describe('Clean Profile Launch Experience & Suppressions', () => {
     expect(args).not.toContain('--test-type');
   });
 
-  it('defaults profile settings to about:blank to prevent startup promotional navigation', () => {
+  it('defaults profile settings cleanly to native New Tab Page without about:blank placeholders', () => {
     const defaultSettings = getDefaultProfileSettings();
-    expect(defaultSettings.browser.startupUrl).toBe('about:blank');
-    expect(defaultSettings.browser.homepage).toBe('about:blank');
+    expect(defaultSettings.browser.startupUrl).toBe('');
+    expect(defaultSettings.browser.homepage).toBe('');
 
     const consistentSettings = generateConsistentEnvironmentSettings();
-    expect(consistentSettings.browser.startupUrl).toBe('about:blank');
-    expect(consistentSettings.browser.homepage).toBe('about:blank');
+    expect(consistentSettings.browser.startupUrl).toBe('');
+    expect(consistentSettings.browser.homepage).toBe('');
   });
 
   it('suppresses in-page profile pill badge by default in stealth extension', () => {
@@ -172,5 +183,169 @@ describe('Clean Profile Launch Experience & Suppressions', () => {
 
   it('validates CURRENT_ENGINE_DISTRIBUTION policy', () => {
     expect(['CHROMIUM_PRODUCTION', 'MANAGED_CFT']).toContain(CURRENT_ENGINE_DISTRIBUTION);
+  });
+
+  it('supports extensionless CDP stealth injection and avoids toolbar Profile extension blocking', () => {
+    const payload = resolveStealthScriptPayload('prof-cdp-1', 'Profile 5', getDefaultProfileSettings());
+    expect(payload).toContain('webdriver');
+    expect(payload).toContain('getImageData');
+
+    // omitAction removes manifest.action ("Profile X" puzzle popup) while preserving declarative_net_request
+    const silentExtDir = ensureProfileStealthExtension(tempStorageDir, 'prof-cdp-1', 'Profile 5', undefined, {
+      omitAction: true,
+    });
+    const silentManifest = JSON.parse(fs.readFileSync(path.join(silentExtDir, 'manifest.json'), 'utf8')) as {
+      action?: unknown;
+    };
+    expect(silentManifest.action).toBeUndefined();
+
+    // Launch orchestrator uses extensionless CDP stealth by default and keeps Chrome Translate enabled unless opted out
+    const argsDefault = buildSanitizedLaunchArgs({
+      storageDir: tempStorageDir,
+      settings: getDefaultProfileSettings(),
+      mode: 'normal',
+    });
+    expect(argsDefault.some((a) => a.startsWith('--load-extension='))).toBe(false);
+    const disableFeatDefault = argsDefault.find((a) => a.startsWith('--disable-features='));
+    expect(disableFeatDefault).toBeDefined();
+    expect(disableFeatDefault).not.toContain('Translate');
+
+    const argsNoGoogle = buildSanitizedLaunchArgs({
+      storageDir: tempStorageDir,
+      settings: {
+        ...getDefaultProfileSettings(),
+        browser: {
+          ...getDefaultProfileSettings().browser,
+          googleServicesEnabled: false,
+        },
+      },
+      mode: 'normal',
+    });
+    expect(argsNoGoogle.find((a) => a.startsWith('--disable-features='))).toContain('Translate');
+
+    // First-run sign-in modal remains suppressed even when Google Services Sign-In is allowed
+    prepareCleanProfilePreferences(tempStorageDir, 'Google Ready', '', undefined, {
+      googleServicesEnabled: true,
+    });
+    const prefs = JSON.parse(fs.readFileSync(path.join(tempStorageDir, 'Default', 'Preferences'), 'utf8')) as {
+      signin?: { allowed?: boolean };
+      sync_promo?: { show_on_first_run_allowed?: boolean; user_skipped?: boolean };
+      translate?: { enabled?: boolean };
+    };
+    expect(prefs.signin?.allowed).toBe(true);
+    expect(prefs.sync_promo?.show_on_first_run_allowed).toBe(false);
+    expect(prefs.sync_promo?.user_skipped).toBe(true);
+    expect(prefs.translate?.enabled).toBe(true);
+  });
+
+  it('auto-activates CDP synchronizer on Run with Sync and preserves user browser overrides on fingerprint refresh', async () => {
+    const startCalls: Array<{
+      masterId: string | undefined;
+      slaves: string[] | undefined;
+      config: unknown;
+    }> = [];
+    const startedBatches: string[][] = [];
+    const toasts: Array<{ type: string; title: string }> = [];
+
+    const existingWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        mahiAPI: {
+          synchronizerStart: async (
+            masterId?: string,
+            slaves?: string[],
+            config?: unknown
+          ) => {
+            startCalls.push({ masterId, slaves, config });
+            return { enabled: true };
+          },
+        },
+      },
+    });
+
+    try {
+      const mkProfile = (id: string, status: Profile['status']): Profile => ({
+        id,
+        name: id,
+        status,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        storagePath: tempStorageDir,
+        settings: getDefaultProfileSettings(),
+      });
+
+      const ordered = await activateProfilesWithSync({
+        selectedProfiles: [mkProfile('p1', 'RUNNING'), mkProfile('p2', 'READY')],
+        selectedIds: ['p1', 'p2'],
+        bulkStartProfiles: async (ids) => {
+          startedBatches.push(ids);
+        },
+        fetchProfiles: async () => undefined,
+        showToast: (t) => toasts.push({ type: t.type, title: t.title }),
+      });
+
+      expect(ordered).toEqual(['p1', 'p2']);
+      expect(startedBatches).toEqual([['p2']]);
+      expect(startCalls).toEqual([
+        {
+          masterId: 'p1',
+          slaves: ['p2'],
+          config: {
+            syncClicks: true,
+            syncTyping: true,
+            syncScroll: true,
+            syncNavigation: true,
+            humanDelayMinMs: 0,
+            humanDelayMaxMs: 0,
+          },
+        },
+      ]);
+      expect(toasts.some((t) => t.type === 'success' && t.title === 'Synchronizer Active')).toBe(
+        true
+      );
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: existingWindow,
+      });
+    }
+
+    const existing = {
+      ...getDefaultProfileSettings(),
+      browser: {
+        ...getDefaultProfileSettings().browser,
+        customExecutablePath: 'C:\\Custom\\chrome.exe',
+        enableSystemExtensions: true,
+        googleServicesEnabled: false,
+        restoreSessionOnStartup: false,
+        imagesEnabled: false,
+        mediaAutoplayEnabled: false,
+        disableEncryption: true,
+        startupUrl: 'https://news.ycombinator.com',
+        bookmarks: [{ title: 'HN', url: 'https://news.ycombinator.com' }],
+      },
+      network: {
+        ...getDefaultProfileSettings().network,
+        directConnection: false,
+        proxyId: 'proxy-123',
+      },
+    };
+    const fresh = generateConsistentEnvironmentSettings({ os: 'windows', engine: 'chrome' });
+    const merged = mergePreservedProfileSettings(existing, fresh);
+
+    expect(merged.browser.userAgent).toBe(fresh.browser.userAgent);
+    expect(merged.browser.customExecutablePath).toBe('C:\\Custom\\chrome.exe');
+    expect(merged.browser.enableSystemExtensions).toBe(true);
+    expect(merged.browser.googleServicesEnabled).toBe(false);
+    expect(merged.browser.restoreSessionOnStartup).toBe(false);
+    expect(merged.browser.imagesEnabled).toBe(false);
+    expect(merged.browser.mediaAutoplayEnabled).toBe(false);
+    expect(merged.browser.disableEncryption).toBe(true);
+    expect(merged.browser.startupUrl).toBe('https://news.ycombinator.com');
+    expect(merged.browser.bookmarks).toEqual([{ title: 'HN', url: 'https://news.ycombinator.com' }]);
+    expect(merged.network.proxyId).toBe('proxy-123');
   });
 });

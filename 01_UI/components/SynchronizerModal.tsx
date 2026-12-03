@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   X,
   Sparkles,
@@ -20,9 +20,10 @@ import { useToastStore } from '../stores/useToastStore.js';
 interface SynchronizerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialProfileIds?: string[];
 }
 
-export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, onClose }) => {
+export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, onClose, initialProfileIds }) => {
   const { profiles, fetchProfiles } = useProfileStore();
   const { showToast } = useToastStore();
 
@@ -35,6 +36,7 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
   const [syncNavigation, setSyncNavigation] = useState(true);
   const [humanDelay, setHumanDelay] = useState(60);
   const [actionCount, setActionCount] = useState(0);
+  const appliedInitialSelectionRef = useRef<string>('');
 
   // Authoritative running profiles filter
   const runningProfiles = profiles.filter(
@@ -57,37 +59,68 @@ export const SynchronizerModal: React.FC<SynchronizerModalProps> = ({ isOpen, on
     return () => clearInterval(interval);
   }, [isOpen, fetchProfiles]);
 
-  // Sync masterId and selectedSlaves when running profiles change
+  // Sync masterId and selectedSlaves when running profiles or initialProfileIds change
   useEffect(() => {
-    if (runningProfiles.length >= 2) {
-      if (!masterId || !runningProfiles.some((p) => p.id === masterId)) {
-        const newMaster = runningProfiles[0]?.id;
-        if (newMaster) {
-          setMasterId(newMaster);
-          setSelectedSlaves(runningProfiles.filter((p) => p.id !== newMaster).map((p) => p.id));
-        }
-      } else if (selectedSlaves.length === 0) {
-        setSelectedSlaves(runningProfiles.filter((p) => p.id !== masterId).map((p) => p.id));
+    if (!isOpen) {
+      appliedInitialSelectionRef.current = '';
+      return;
+    }
+    if (runningProfiles.length < 2) return;
+
+    const initialKey =
+      initialProfileIds && initialProfileIds.length >= 2 ? initialProfileIds.join(',') : '';
+    if (
+      initialProfileIds &&
+      initialProfileIds.length >= 2 &&
+      !isActive &&
+      appliedInitialSelectionRef.current !== initialKey
+    ) {
+      const matchedRunning = initialProfileIds.filter((id) =>
+        runningProfiles.some((p) => p.id === id)
+      );
+      if (matchedRunning.length >= 2) {
+        setMasterId(matchedRunning[0]);
+        setSelectedSlaves(matchedRunning.slice(1));
+        appliedInitialSelectionRef.current = initialKey;
+        return;
       }
     }
-  }, [masterId, runningProfiles, selectedSlaves.length]);
+
+    if (!masterId || !runningProfiles.some((p) => p.id === masterId)) {
+      const newMaster = runningProfiles[0]?.id;
+      if (newMaster) {
+        setMasterId(newMaster);
+        setSelectedSlaves(runningProfiles.filter((p) => p.id !== newMaster).map((p) => p.id));
+      }
+    } else if (selectedSlaves.length === 0) {
+      setSelectedSlaves(runningProfiles.filter((p) => p.id !== masterId).map((p) => p.id));
+    }
+  }, [isOpen, isActive, initialProfileIds, masterId, runningProfiles, selectedSlaves.length]);
 
   const loadStatus = async () => {
     try {
       if (window.mahiAPI) {
+        const freshProfiles =
+          (await window.mahiAPI.getProfiles?.().catch(() => null)) ||
+          useProfileStore.getState().profiles;
+        const latestRunning = freshProfiles.filter(
+          (p) => p.status === 'RUNNING' || p.status === 'STARTING'
+        );
         const st = await window.mahiAPI.synchronizerGetStatus();
         if (st) {
-          if (runningProfiles.length < 2 && st.enabled) {
+          if (latestRunning.length < 2 && st.enabled) {
             await window.mahiAPI.synchronizerStop();
             setIsActive(false);
           } else {
             setIsActive(Boolean(st.enabled));
           }
-          if (st.masterProfileId && runningProfiles.some((p) => p.id === st.masterProfileId)) {
+          if (st.masterProfileId && latestRunning.some((p) => p.id === st.masterProfileId)) {
             setMasterId(st.masterProfileId);
           }
           if (st.activeProfiles && st.activeProfiles.length > 0) {
-            setSelectedSlaves(st.activeProfiles.filter((id: string) => runningProfiles.some((p) => p.id === id)));
+            setSelectedSlaves(
+              st.activeProfiles.filter((id: string) => latestRunning.some((p) => p.id === id))
+            );
           }
           if (st.config) {
             setSyncClicks(Boolean(st.config.syncClicks));

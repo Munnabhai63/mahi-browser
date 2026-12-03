@@ -72,6 +72,7 @@ export function keepMainWindowActive(): void {
 class ProcessManager {
   private activeProcesses = new Map<string, ActiveProcessEntry>();
   private startingProfiles = new Set<string>();
+  private cancelledStarts = new Set<string>();
   private statusListeners = new Set<StatusChangeListener>();
 
   public addStatusListener(listener: StatusChangeListener): () => void {
@@ -173,7 +174,28 @@ class ProcessManager {
         });
       }
 
-      // Auto-Sync and Cloud Lock Release Hook on profile close
+      // Record local cache freshness timestamp & run Auto-Sync / Cloud Lock Release Hook on profile close
+      try {
+        import('../08_SECURITY/cloud-sync/sync-cache.js')
+          .then(({ writeProfileCacheMetadataAsync }) =>
+            writeProfileCacheMetadataAsync(entry.storageDir, {
+              profileId,
+              lastCached: Date.now(),
+            })
+          )
+          .catch((cacheErr) => {
+            log.debug('Non-fatal profile cache metadata update failed', {
+              profileId,
+              err: cacheErr instanceof Error ? cacheErr.message : String(cacheErr),
+            });
+          });
+      } catch (cacheImportErr) {
+        log.debug('Skipped profile cache metadata import', {
+          profileId,
+          err: cacheImportErr instanceof Error ? cacheImportErr.message : String(cacheImportErr),
+        });
+      }
+
       try {
         import('../08_SECURITY/cloud-sync-service.js').then(async ({ enqueueSyncAsync, getSyncConfigAsync, releaseCloudLock, getProfileCloudBindingAsync }) => {
           const binding = await getProfileCloudBindingAsync(profileId);
@@ -225,7 +247,7 @@ class ProcessManager {
    */
   public async startProfile(
     profileId: string,
-    launchOptions?: { mode?: 'normal' | 'automation'; allowCdpDebugPort?: boolean }
+    launchOptions?: { mode?: 'normal' | 'automation'; allowCdpDebugPort?: boolean; enableSyncExtension?: boolean }
   ): Promise<{
     success: boolean;
     pid?: number;
@@ -255,6 +277,7 @@ class ProcessManager {
     }
 
     this.startingProfiles.add(profileId);
+    this.cancelledStarts.delete(profileId);
 
     try {
       // Mobile Mode: Enforce strict single-profile concurrency before launching or changing DB status
@@ -507,6 +530,10 @@ class ProcessManager {
       }
 
       try {
+        if (this.cancelledStarts.has(profileId)) {
+          this.notifyStatus(profileId, 'STOPPED');
+          return { success: false, error: 'Profile launch cancelled before completion.' };
+        }
         let resolvedAllowCdp = launchOptions?.allowCdpDebugPort;
         if (resolvedAllowCdp === undefined) {
           try {
@@ -516,12 +543,39 @@ class ProcessManager {
             resolvedAllowCdp = false;
           }
         }
+        let resolvedEnableSyncExt = Boolean(launchOptions?.enableSyncExtension);
+        if (!resolvedEnableSyncExt) {
+          try {
+            const { synchronizerHub } = await import('../09_AUTOMATION/sync-hub.js');
+            resolvedEnableSyncExt = synchronizerHub.getState().enabled === true;
+          } catch {
+            resolvedEnableSyncExt = false;
+          }
+        }
         const info = await launchBrowser(profile, {
           ...launchOptions,
           allowCdpDebugPort: resolvedAllowCdp,
+          enableSyncExtension: resolvedEnableSyncExt,
         });
         const child = info.process;
         const pid = info.pid;
+
+        if (this.cancelledStarts.has(profileId)) {
+          if (info.proxyTunnel) {
+            try {
+              info.proxyTunnel.close();
+            } catch (tunnelErr) {
+              log.debug('Failed closing proxy tunnel on cancelled start', {
+                profileId,
+                err: tunnelErr instanceof Error ? tunnelErr.message : String(tunnelErr),
+              });
+            }
+          }
+          await platformAdapter.terminateProcess(pid, 2000).catch(() => false);
+          markCleanExit(info.storageDir, profile.name);
+          this.notifyStatus(profileId, 'STOPPED');
+          return { success: false, error: 'Profile launch cancelled before completion.' };
+        }
 
         const entry: ActiveProcessEntry = {
           process: child,
@@ -575,6 +629,10 @@ class ProcessManager {
           ...(mobileNotesUpdated ? { notesUpdated: true } : {}),
         };
       } catch (err: unknown) {
+        if (this.cancelledStarts.has(profileId)) {
+          this.notifyStatus(profileId, 'STOPPED');
+          return { success: false, error: 'Profile launch cancelled before completion.' };
+        }
         const message = err instanceof Error ? err.message : String(err);
         debugLog(`[ProcessManager ERROR] Failed to start profile "${profile.name}": ${message}`);
         this.notifyStatus(profileId, 'ERROR', undefined, message);
@@ -583,6 +641,7 @@ class ProcessManager {
       }
     } finally {
       this.startingProfiles.delete(profileId);
+      this.cancelledStarts.delete(profileId);
     }
   }
 
@@ -603,19 +662,24 @@ class ProcessManager {
     const entry = this.activeProcesses.get(profileId);
 
     if (!entry) {
-      debugLog(`[ProcessManager] Profile ID ${profileId} not in active map. Setting status to STOPPED.`);
+      if (this.startingProfiles.has(profileId)) {
+        this.cancelledStarts.add(profileId);
+        debugLog(`[ProcessManager] Marked in-flight start for cancellation: ${profileId}`);
+      } else {
+        debugLog(`[ProcessManager] Profile ID ${profileId} not in active map. Setting status to STOPPED.`);
+      }
       this.notifyStatus(profileId, 'STOPPED');
       return { success: true };
     }
 
     try {
-      markCleanExit(entry.storageDir, entry.profileName);
-
+      // Allow Chromium to receive WM_CLOSE / SIGTERM and flush open/closed tabs into Sessions/ BEFORE post-exit checks
       await Promise.race([
-        platformAdapter.terminateProcess(entry.pid).catch(() => false),
-        new Promise((resolve) => setTimeout(resolve, 4000)),
+        platformAdapter.terminateProcess(entry.pid, 3500).catch(() => false),
+        new Promise((resolve) => setTimeout(resolve, 4800)),
       ]);
 
+      markCleanExit(entry.storageDir, entry.profileName);
       this.handleProcessClosed(profileId, entry);
       return { success: true };
     } catch (err: unknown) {
@@ -768,37 +832,41 @@ class ProcessManager {
    * Stops all active profiles on application shutdown.
    */
   public async stopAll(): Promise<void> {
-
+    for (const startingId of this.startingProfiles) {
+      this.cancelledStarts.add(startingId);
+    }
 
     debugLog(`[ProcessManager] Stopping all running profiles (${this.activeProcesses.size})...`);
-    for (const [profileId, entry] of this.activeProcesses.entries()) {
-      try {
-        markCleanExit(entry.storageDir, entry.profileName);
-        platformAdapter.terminateProcess(entry.pid).catch((termErr) => {
-          log.debug('Failed terminating browser process on stopAll', {
-            profileId,
-            pid: entry.pid,
-            err: termErr instanceof Error ? termErr.message : String(termErr),
-          });
-        });
-        if (entry.proxyTunnel) {
-          try {
-            entry.proxyTunnel.close();
-          } catch (tunnelErr) {
-            log.debug('Failed closing proxy tunnel on stopAll', {
+    await Promise.all(
+      Array.from(this.activeProcesses.entries()).map(async ([profileId, entry]) => {
+        try {
+          await platformAdapter.terminateProcess(entry.pid, 3500).catch((termErr) => {
+            log.debug('Failed terminating browser process on stopAll', {
               profileId,
-              err: tunnelErr instanceof Error ? tunnelErr.message : String(tunnelErr),
+              pid: entry.pid,
+              err: termErr instanceof Error ? termErr.message : String(termErr),
             });
+          });
+          markCleanExit(entry.storageDir, entry.profileName);
+          if (entry.proxyTunnel) {
+            try {
+              entry.proxyTunnel.close();
+            } catch (tunnelErr) {
+              log.debug('Failed closing proxy tunnel on stopAll', {
+                profileId,
+                err: tunnelErr instanceof Error ? tunnelErr.message : String(tunnelErr),
+              });
+            }
           }
+          this.notifyStatus(profileId, 'STOPPED');
+        } catch (stopErr) {
+          log.warn('Error during stopAll profile cleanup', {
+            profileId,
+            err: stopErr instanceof Error ? stopErr.message : String(stopErr),
+          });
         }
-        this.notifyStatus(profileId, 'STOPPED');
-      } catch (stopErr) {
-        log.warn('Error during stopAll profile cleanup', {
-          profileId,
-          err: stopErr instanceof Error ? stopErr.message : String(stopErr),
-        });
-      }
-    }
+      })
+    );
     this.activeProcesses.clear();
 
     try {

@@ -21,6 +21,7 @@ import {
   handleV2ProfilesRoutes,
   handleLegacyProfilesRoutes,
 } from './routes/local-api-profiles-routes.js';
+import { handleGoLoginCompatRoutes } from './routes/local-api-gologin-compat-routes.js';
 import {
   handleProxyAndEngineRoutes,
   handleSyncAndRotatorRoutes,
@@ -86,6 +87,10 @@ export async function handleLocalApiRequest(req: http.IncomingMessage, res: http
   }
 
   if (await handleV2ProfilesRoutes(req, res, pathname, method, parsedUrl)) {
+    return;
+  }
+
+  if (await handleGoLoginCompatRoutes(req, res, pathname, method, parsedUrl)) {
     return;
   }
 

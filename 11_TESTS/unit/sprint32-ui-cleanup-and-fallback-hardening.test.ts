@@ -103,18 +103,34 @@ describe('Layer 3 Sprint 3.2: UI Consolidation, Legacy Copy Cleanup & Fallback H
   });
 
   describe('1. Cloud Android Stream stub removal & Header/Sidebar alignment', () => {
-    it('renders Local Mobile Anti-Detect UI without stubbed Cloud Phone Virtualizer controls', () => {
+    it('renders GoLogin-grade clean Android table UI without hero banners or stubbed Cloud Phone Virtualizer controls', () => {
       const html = renderToStaticMarkup(
         React.createElement(CloudPhoneManager, { onNavigate: () => {} })
       );
 
-      expect(html).toContain('Mobile Anti-Detect Profiles (Android)');
+      expect(html).toContain('All profiles');
+      expect(html).toContain('Quick Deploy');
       expect(html).toContain('Pixel 8 Mobile');
-      expect(html).toContain('Launch Mobile');
+      expect(html).toContain('>Run<');
+      expect(html).toContain('+ Add note');
+      expect(html).not.toContain('Mobile Anti-Detect Profiles (Android)');
+      expect(html).not.toContain('1-Click Android Device Templates');
+      expect(html).not.toContain('Local Mobile Anti-Detect Engine');
+      expect(html).not.toContain('GoLogin &amp; MostLogin Presets');
       expect(html).not.toContain('Cloud Stream');
       expect(html).not.toContain('30 Min Included / mo');
       expect(html).not.toContain('Cloud Phone Virtualizer');
       expect(html).not.toContain('Cloud Phone Worker Not Configured');
+
+      useProfileStore.setState({ profiles: [] });
+      const emptyHtml = renderToStaticMarkup(
+        React.createElement(CloudPhoneManager, { onNavigate: () => {} })
+      );
+      expect(emptyHtml).toContain('No Android profiles yet');
+      expect(emptyHtml).toContain('+ Google Pixel 8');
+      expect(emptyHtml).toContain('+ Samsung Galaxy S23');
+      expect(emptyHtml).toContain('+ Xiaomi 14 Pro');
+      expect(emptyHtml).toContain('Add Android Profile');
     });
 
     it('keeps cloud-phone navigation route ID while removing _cycleTheme and cloud streaming copy from Header/Sidebar', () => {
@@ -227,15 +243,21 @@ describe('Layer 3 Sprint 3.2: UI Consolidation, Legacy Copy Cleanup & Fallback H
       expect(pendingHtml).toContain('disabled=""');
     });
 
-    it('streamlines ProfileToolbar actions with Export and removes duplicate Advanced Setup button', () => {
+    it('streamlines ProfileToolbar and Sidebar actions with Export, + Add profile split menu, and removes duplicate Advanced Setup button', () => {
       const toolbarSrc = fs.readFileSync(
         path.join(rootDir, '01_UI/components/profiles/ProfileToolbar.tsx'),
         'utf8'
       );
+      const sidebarSrc = fs.readFileSync(
+        path.join(rootDir, '01_UI/components/Sidebar.tsx'),
+        'utf8'
+      );
       expect(toolbarSrc).not.toContain('Advanced Setup');
       expect(toolbarSrc).toContain("onNavigate('export')");
-      expect(toolbarSrc).toContain('Quick Profile');
       expect(toolbarSrc).toContain('Bulk Import');
+      expect(sidebarSrc).toContain('Add profile');
+      expect(sidebarSrc).toContain('Quick Create');
+      expect(sidebarSrc).toContain('Import Archive');
     });
   });
 

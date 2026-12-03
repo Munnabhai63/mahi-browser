@@ -182,6 +182,8 @@ export function isSafeInternalUrl(url?: string | null): boolean {
     '/checkout',
     '/auth',
     '/overview',
+    '/invite',
+    '/app',
   ];
 
   const site = getSiteConfig({ productionFallback: true });

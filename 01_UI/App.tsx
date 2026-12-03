@@ -2,6 +2,9 @@ import type React from 'react';
 import { useState, useEffect, useRef, useCallback, startTransition, Suspense, lazy } from 'react';
 import { Sidebar, type NavigationPage } from './components/Sidebar.js';
 import { Header } from './components/Header.js';
+import { TitleBar } from './components/TitleBar.js';
+import { TrialUpgradeBanner } from './components/TrialUpgradeBanner.js';
+import { SupportChatWidget } from './components/SupportChatWidget.js';
 import { ToastContainer } from './components/ToastContainer.js';
 import { AppLockModal } from './components/AppLockModal.js';
 import { PageLoadingFallback } from './components/PageFallback.js';
@@ -98,6 +101,8 @@ export const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState<NavigationPage>('profiles');
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const lastAuthIdentityRef = useRef<string | undefined>(undefined);
+  const pendingWorkspaceInviteRef = useRef<string | null>(null);
+  const processingWorkspaceInviteRef = useRef<boolean>(false);
 
   const fetchProfiles = useProfileStore((state) => state.fetchProfiles);
   const handleStatusChange = useProfileStore((state) => state.handleStatusChange);
@@ -123,6 +128,51 @@ export const App: React.FC = () => {
       setCurrentPage(page);
     });
   }, []);
+
+  const processWorkspaceInviteToken = useCallback(async (rawToken: string) => {
+    const token = rawToken.trim();
+    if (!token || processingWorkspaceInviteRef.current || !window.mahiAPI?.teamWorkspaceAcceptInvitation) {
+      return;
+    }
+
+    const session =
+      useAccountStore.getState().accountSession ||
+      (await window.mahiAPI.accountGetSession?.().catch(() => null));
+    if (!session?.token) {
+      pendingWorkspaceInviteRef.current = token;
+      useToastStore.getState().showToast({
+        type: 'info',
+        title: 'Workspace Invite Received',
+        message: 'Sign in to your MAHI account to join this team workspace.',
+      });
+      useAccountStore.getState().openAccountModal();
+      return;
+    }
+
+    processingWorkspaceInviteRef.current = true;
+    try {
+      const result = await window.mahiAPI.teamWorkspaceAcceptInvitation(token);
+      pendingWorkspaceInviteRef.current = null;
+      if (result?.success) {
+        useToastStore.getState().showToast({
+          type: 'success',
+          title: 'Joined Team Workspace',
+          message: `You now have ${result.role || 'MEMBER'} access to the workspace.`,
+        });
+        await useAccountStore.getState().fetchPlanLimits({ force: true }).catch(() => undefined);
+        handleNavigate('workspaces');
+      }
+    } catch (err: unknown) {
+      pendingWorkspaceInviteRef.current = null;
+      useToastStore.getState().showToast({
+        type: 'error',
+        title: 'Workspace Invite Error',
+        message: err instanceof Error ? err.message : 'Could not accept workspace invitation.',
+      });
+    } finally {
+      processingWorkspaceInviteRef.current = false;
+    }
+  }, [handleNavigate]);
 
   useEffect(() => {
     // 1. Immediately restore desktop account session and plan limits from persistent storage
@@ -196,6 +246,18 @@ export const App: React.FC = () => {
         fetchProfiles({ silent: true });
       });
 
+      const unsubWorkspaceInvite = window.mahiAPI.onWorkspaceInviteReceived?.((payload) => {
+        if (payload?.token) {
+          void processWorkspaceInviteToken(payload.token);
+        }
+      });
+
+      window.mahiAPI.teamWorkspaceConsumePendingInvite?.().then((pendingToken) => {
+        if (pendingToken) {
+          void processWorkspaceInviteToken(pendingToken);
+        }
+      }).catch(() => undefined);
+
       const handleWindowFocus = () => {
         useAccountStore.getState().fetchPlanLimits({ force: false }).catch((err) => {
           console.debug('[App] Focus limits sync notice:', err);
@@ -209,14 +271,15 @@ export const App: React.FC = () => {
         unsubToast?.();
         unsubTimezoneMismatch?.();
         unsubAccount?.();
+        unsubWorkspaceInvite?.();
         window.removeEventListener('focus', handleWindowFocus);
       };
     }
-  }, [addLog, fetchLogs, fetchProfiles, fetchSettings, handleStatusChange]);
+  }, [addLog, fetchLogs, fetchProfiles, fetchSettings, handleStatusChange, processWorkspaceInviteToken]);
 
   const authIdentity = `${currentUser?.email ?? ''}|${commercialUser?.id ?? ''}`;
 
-  // When user auth identity changes after mount, refresh profiles silently
+  // When user auth identity changes after mount, refresh profiles silently and auto-accept pending invite
   useEffect(() => {
     if (lastAuthIdentityRef.current === undefined) {
       lastAuthIdentityRef.current = authIdentity;
@@ -226,7 +289,10 @@ export const App: React.FC = () => {
       lastAuthIdentityRef.current = authIdentity;
       fetchProfiles({ silent: true });
     }
-  }, [authIdentity, fetchProfiles]);
+    if (accountSession?.token && pendingWorkspaceInviteRef.current) {
+      void processWorkspaceInviteToken(pendingWorkspaceInviteRef.current);
+    }
+  }, [authIdentity, accountSession?.token, fetchProfiles, processWorkspaceInviteToken]);
 
   const [isSynchronizerOpen, setIsSynchronizerOpen] = useState(false);
 
@@ -354,7 +420,11 @@ export const App: React.FC = () => {
 
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 dark:bg-slate-950 font-sans">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-50 dark:bg-slate-950 font-sans">
+      {/* Custom Top Title Bar (Breadcrumb + Invite & Earn Pill) */}
+      <TitleBar currentPage={currentPage} onNavigate={handleNavigate} />
+
+      <div className="flex flex-1 min-h-0 overflow-hidden">
       {/* â•â•â• AUTH GATE: shown when user is not logged in. Blocks entire app â•â•â• */}
 
 
@@ -365,14 +435,19 @@ export const App: React.FC = () => {
       <Sidebar currentPage={currentPage} onNavigate={handleNavigate} />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
-        <Header
-          currentPage={currentPage}
-          onNavigate={handleNavigate}
-          onOpenSearch={() => setIsSearchOpen(true)}
-        />
+      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden bg-white dark:bg-slate-950">
+        {/* Contextual Trial / Free Upgrade Banner */}
+        <TrialUpgradeBanner />
 
-        <main className="flex-1 overflow-hidden bg-slate-50/50 dark:bg-slate-950/60">
+        {currentPage !== 'profiles' && currentPage !== 'cloud-phone' && (
+          <Header
+            currentPage={currentPage}
+            onNavigate={handleNavigate}
+            onOpenSearch={() => setIsSearchOpen(true)}
+          />
+        )}
+
+        <main className="flex-1 min-h-0 overflow-hidden bg-white dark:bg-slate-950">
           <Suspense fallback={<PageLoadingFallback />}>
             {currentPage === 'dashboard' && <Dashboard onNavigate={handleNavigate} />}
             {currentPage === 'profiles' && <ProfilesList onNavigate={handleNavigate} />}
@@ -404,6 +479,7 @@ export const App: React.FC = () => {
           </Suspense>
         </main>
       </div>
+    </div>
 
       {/* Global Modals & Notifications */}
       <Suspense fallback={null}>
@@ -434,6 +510,7 @@ export const App: React.FC = () => {
         <TrustpilotReviewCard />
         <SupportFeedbackModal />
       </Suspense>
+      <SupportChatWidget />
       <ToastContainer />
     </div>
   );

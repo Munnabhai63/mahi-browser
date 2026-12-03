@@ -8,6 +8,7 @@ const SAFE_REDIRECT_PREFIXES = [
   '/account',
   '/checkout',
   '/book-demo',
+  '/invite',
 ];
 
 function hasControlCharacter(value: string): boolean {
