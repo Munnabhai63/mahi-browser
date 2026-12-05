@@ -57,16 +57,115 @@ export function resolveDnsOverHttpsTemplate(dnsServer?: string): string | undefi
   return undefined;
 }
 
+export type ProxyProtocolNormalized = 'http' | 'https' | 'socks4' | 'socks5';
+
+export interface ProxyRelayPlan {
+  protocol: ProxyProtocolNormalized;
+  host: string;
+  port: number;
+  hasCredentials: boolean;
+  relayKind: 'socks5-relay' | 'http-tunnel' | 'direct';
+}
+
 /**
- * Builds Chromium --host-resolver-rules value for proxy DNS leak prevention.
- * Skips SOCKS4 proxies because Chromium cannot combine MAP * 0.0.0.0 with SOCKS4 host resolution.
+ * Strips any embedded credentials (user:pass@) and validates proxy URI format
+ * before writing into Chromium CLI flags or Default/Preferences.proxy.
  */
-export function buildProxyHostResolverRule(proxyProtocol: string, proxyHost: string): string | null {
+export function sanitizeProxyServerForChrome(rawServer?: string): string | undefined {
+  const trimmed = typeof rawServer === 'string' ? rawServer.trim() : '';
+  if (!trimmed) return undefined;
+
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/);
+  let normalized = trimmed;
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    let authority = schemeMatch[2].replace(/\/+$/, '');
+    const atIdx = authority.lastIndexOf('@');
+    if (atIdx !== -1) {
+      authority = authority.slice(atIdx + 1);
+    }
+    if (!authority) return undefined;
+    normalized = `${scheme}://${authority}`;
+  } else if (trimmed.includes('@')) {
+    const atIdx = trimmed.lastIndexOf('@');
+    normalized = trimmed.slice(atIdx + 1).replace(/\/+$/, '');
+  }
+
+  try {
+    const parsed = new URL(normalized.includes('://') ? normalized : `http://${normalized}`);
+    if (!parsed.hostname) return undefined;
+  } catch {
+    return undefined;
+  }
+
+  return normalized;
+}
+
+/**
+ * Determines how a profile's proxy connects to Chromium so --proxy-server and
+ * Default/Preferences.proxy match the exact protocol spoken by our local relay.
+ */
+export function resolveProxyRelayPlan(input: {
+  protocol?: string;
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+}): ProxyRelayPlan | null {
+  const sanitized = sanitizeProxyServerForChrome(input.host);
+  const rawHost = sanitized || (typeof input.host === 'string' ? input.host.trim() : '');
+  const cleanHost = rawHost.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '').split('/')[0].trim();
+  const port = Number(input.port);
+  if (!cleanHost || !Number.isFinite(port) || port < 1 || port > 65535) {
+    return null;
+  }
+
+  const rawProto = String(input.protocol || 'http').trim().toLowerCase();
+  const protocol: ProxyProtocolNormalized =
+    rawProto === 'https' || rawProto === 'socks4' || rawProto === 'socks5' ? rawProto : 'http';
+  const hasCredentials = Boolean(
+    (typeof input.username === 'string' && input.username.length > 0) ||
+      (typeof input.password === 'string' && input.password.length > 0)
+  );
+
+  if (protocol === 'socks5' || (protocol === 'socks4' && hasCredentials)) {
+    return { protocol, host: cleanHost, port, hasCredentials, relayKind: 'socks5-relay' };
+  }
+  if (protocol === 'https' || hasCredentials) {
+    return { protocol, host: cleanHost, port, hasCredentials, relayKind: 'http-tunnel' };
+  }
+  return { protocol, host: cleanHost, port, hasCredentials: false, relayKind: 'direct' };
+}
+
+/**
+ * Builds Chromium proxy CLI flags without emitting --host-resolver-rules by default
+ * (avoids the unsupported-flag banner and prevents MAP * 0.0.0.0 from breaking local relays).
+ */
+export function buildProxyLaunchArgs(proxyServer?: string, bypassList = '<-loopback>'): string[] {
+  const cleanServer = sanitizeProxyServerForChrome(proxyServer);
+  if (!cleanServer) {
+    return ['--no-proxy-server'];
+  }
+  return [`--proxy-server=${cleanServer}`, `--proxy-bypass-list=${bypassList || '<-loopback>'}`];
+}
+
+/**
+ * Legacy --host-resolver-rules helper. Returns null by default because Chromium triggers an
+ * unsupported command-line flag warning banner AND MAP * 0.0.0.0 breaks local proxy relays.
+ */
+export function buildProxyHostResolverRule(
+  proxyProtocol: string,
+  proxyHost: string,
+  options?: { forceLegacyFlag?: boolean; usingLocalRelay?: boolean }
+): string | null {
+  if (!options?.forceLegacyFlag || options?.usingLocalRelay) {
+    return null;
+  }
   const host = typeof proxyHost === 'string' ? proxyHost.trim() : '';
   if (!host || proxyProtocol.toLowerCase() === 'socks4') {
     return null;
   }
-  return `MAP * 0.0.0.0 , EXCLUDE ${host}`;
+  return `MAP * 0.0.0.0 , EXCLUDE ${host}, EXCLUDE 127.0.0.1, EXCLUDE localhost`;
 }
 
 /**
@@ -406,13 +505,15 @@ export function prepareCleanProfilePreferences(
 
     // Chrome >= 135 Preferences.proxy configuration
     if (options?.proxyPref) {
-      if (options.proxyPref.mode === 'fixed_servers' && options.proxyPref.server) {
+      const cleanServer =
+        options.proxyPref.mode === 'fixed_servers' ? sanitizeProxyServerForChrome(options.proxyPref.server) : undefined;
+      if (options.proxyPref.mode === 'fixed_servers' && cleanServer) {
         prefs.proxy = {
           mode: 'fixed_servers',
-          server: options.proxyPref.server,
+          server: cleanServer,
           bypass_list: options.proxyPref.bypassList || '<-loopback>',
         };
-      } else if (options.proxyPref.mode === 'direct') {
+      } else {
         prefs.proxy = { mode: 'direct' };
       }
     }
@@ -491,11 +592,13 @@ export function writeChromeProxyPreferences(
         prefs = {};
       }
     }
+    const cleanServer =
+      proxyPref.mode === 'fixed_servers' ? sanitizeProxyServerForChrome(proxyPref.server) : undefined;
     prefs.proxy =
-      proxyPref.mode === 'fixed_servers' && proxyPref.server
+      proxyPref.mode === 'fixed_servers' && cleanServer
         ? {
             mode: 'fixed_servers',
-            server: proxyPref.server,
+            server: cleanServer,
             bypass_list: proxyPref.bypassList || '<-loopback>',
           }
         : { mode: 'direct' };

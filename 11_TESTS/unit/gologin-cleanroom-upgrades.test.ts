@@ -37,9 +37,12 @@ import { useProfileStore } from '../../01_UI/stores/useProfileStore.js';
 import { useProxyStore } from '../../01_UI/stores/useProxyStore.js';
 import {
   buildProxyHostResolverRule,
+  buildProxyLaunchArgs,
   buildSanitizedLaunchArgs,
   prepareCleanProfilePreferences,
   resolveEffectiveWebrtcPolicy,
+  resolveProxyRelayPlan,
+  sanitizeProxyServerForChrome,
   writeChromeProxyPreferences,
 } from '../../02_BROWSER/launcher.js';
 import { createSocks5Relay } from '../../02_BROWSER/proxy-tunnel.js';
@@ -168,10 +171,22 @@ describe('GoLogin Clean-Room Upgrades Integration Suite', () => {
     expect(args).not.toContain('--user-data-dir=C:\\hijack');
     expect(args).not.toContain('--no-sandbox');
 
-    // --host-resolver-rules DNS leak guard (applies for http/https/socks5, excluded for socks4)
-    expect(buildProxyHostResolverRule('socks5', '203.0.113.10')).toBe('MAP * 0.0.0.0 , EXCLUDE 203.0.113.10');
-    expect(buildProxyHostResolverRule('http', 'proxy.example.net')).toBe('MAP * 0.0.0.0 , EXCLUDE proxy.example.net');
+    // --host-resolver-rules is omitted by default so standard Chromium does not trigger an
+    // unsupported-flag warning banner or break local proxy relays with MAP * 0.0.0.0
+    expect(buildProxyHostResolverRule('socks5', '203.0.113.10')).toBeNull();
+    expect(buildProxyHostResolverRule('http', 'proxy.example.net')).toBeNull();
     expect(buildProxyHostResolverRule('socks4', '203.0.113.10')).toBeNull();
+    expect(buildProxyHostResolverRule('socks5', '203.0.113.10', { forceLegacyFlag: true })).toBe(
+      'MAP * 0.0.0.0 , EXCLUDE 203.0.113.10, EXCLUDE 127.0.0.1, EXCLUDE localhost'
+    );
+    expect(sanitizeProxyServerForChrome('socks5://u:p@127.0.0.1:41234')).toBe('socks5://127.0.0.1:41234');
+    expect(resolveProxyRelayPlan({ protocol: 'socks5', host: '203.0.113.10', port: 5830 })?.relayKind).toBe(
+      'socks5-relay'
+    );
+    expect(buildProxyLaunchArgs('socks5://127.0.0.1:41234')).toEqual([
+      '--proxy-server=socks5://127.0.0.1:41234',
+      '--proxy-bypass-list=<-loopback>',
+    ]);
   });
 
   it('prepareCleanProfilePreferences & writeChromeProxyPreferences apply Chrome >= 135 proxy, storage, images, DNS, and WebRTC prefs', () => {

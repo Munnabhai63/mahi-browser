@@ -304,6 +304,10 @@ export function openSocks5TunnelSocket(
             );
             continue;
           }
+          if (method !== 0x00) {
+            fail(new Socks5Error('PROXY_REJECTED', `Unsupported SOCKS5 auth method selected: 0x${method.toString(16)}`));
+            return;
+          }
           sendConnectRequest();
           continue;
         }

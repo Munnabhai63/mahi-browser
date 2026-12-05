@@ -25,7 +25,7 @@ if (!fs.existsSync(targetAssets)) {
 // Keep static export index.html & version metadata synchronized with package.json & theme.html
 const rootPkgPath = path.join(landingDir, '..', 'package.json');
 const rootPkg = fs.existsSync(rootPkgPath) ? JSON.parse(fs.readFileSync(rootPkgPath, 'utf8')) : null;
-const appVersion = rootPkg?.version || '1.7.0';
+const appVersion = rootPkg?.version || '1.7.1';
 const themeHtmlPath = path.join(publicDir, 'theme.html');
 const indexHtmlPath = path.join(publicDir, 'index.html');
 if (fs.existsSync(themeHtmlPath)) {

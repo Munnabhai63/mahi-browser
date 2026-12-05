@@ -52,6 +52,7 @@ import {
   getNoiseValueFromSeed,
   validateAndNormalizeFingerprintCoherence,
 } from '../10_CONFIG/shared/utils/fingerprint-coherence.js';
+import { sanitizeProxyServerForChrome } from './launcher/chromium-args-builder.js';
 
 /**
  * Injects the MAHI Native Stealth Preference Schema into Default/Preferences.
@@ -318,17 +319,19 @@ export function injectNativeStealthPreferences(
 
     // Chrome >= 135 Preferences.proxy support
     if (options?.proxyPref) {
-      if (options.proxyPref.mode === 'fixed_servers' && options.proxyPref.server) {
+      const cleanServer =
+        options.proxyPref.mode === 'fixed_servers' ? sanitizeProxyServerForChrome(options.proxyPref.server) : undefined;
+      if (options.proxyPref.mode === 'fixed_servers' && cleanServer) {
         prefs.proxy = {
           mode: 'fixed_servers',
-          server: options.proxyPref.server,
+          server: cleanServer,
           bypass_list: options.proxyPref.bypassList || '<-loopback>',
         };
         nativeMahiStealthConfig.proxy = {
           mode: 'fixed_servers',
-          server: options.proxyPref.server,
+          server: cleanServer,
         };
-      } else if (options.proxyPref.mode === 'direct') {
+      } else {
         prefs.proxy = { mode: 'direct' };
       }
     }

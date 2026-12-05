@@ -132,6 +132,7 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
 
   debugLog(`[ProxyTunnel] Initializing authenticating tunnel for profile "${profileId}" -> ${upstreamProtocol}://${upstreamHost}:${upstreamPort}`);
 
+  let isClosed = false;
   const activeSockets = new Set<stream.Duplex | net.Socket>();
   const SOCKET_TIMEOUT = 25000;
 
@@ -279,6 +280,10 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
     };
 
     upstreamSocket = createUpstreamConnection(() => {
+      if (isClosed || clientSocket.destroyed) {
+        cleanupSockets('Closed before upstream connect completed');
+        return;
+      }
       activeSockets.add(upstreamSocket);
       upstreamSocket.setTimeout(SOCKET_TIMEOUT);
 
@@ -291,31 +296,35 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
 
       upstreamSocket.write(connectReq);
 
-      let headerBuffer = '';
+      let headerBuffer: Buffer = Buffer.alloc(0);
       const onUpstreamData = (chunk: Buffer) => {
         if (isEstablished) {
           clientSocket.write(chunk);
           return;
         }
 
-        headerBuffer += chunk.toString('utf-8');
-        const endOfHeaders = headerBuffer.indexOf('\r\n\r\n') !== -1
-          ? headerBuffer.indexOf('\r\n\r\n')
-          : headerBuffer.indexOf('\n\n');
+        headerBuffer = headerBuffer.length > 0 ? Buffer.concat([headerBuffer, chunk]) : chunk;
+        let endOfHeaders = headerBuffer.indexOf('\r\n\r\n');
+        let delimiterLength = 4;
+        if (endOfHeaders === -1) {
+          endOfHeaders = headerBuffer.indexOf('\n\n');
+          delimiterLength = 2;
+        }
 
         if (endOfHeaders !== -1) {
-          const delimiterLength = headerBuffer.indexOf('\r\n\r\n') !== -1 ? 4 : 2;
           isEstablished = true;
           upstreamSocket.removeListener('data', onUpstreamData);
 
-          const statusLine = headerBuffer.split('\r\n')[0] || headerBuffer.split('\n')[0] || '';
+          const headerStr = headerBuffer.subarray(0, endOfHeaders).toString('latin1');
+          const statusLine = headerStr.split(/\r?\n/)[0] || '';
 
           if (statusLine.includes('200')) {
             // Tell Chrome the tunnel is ready
             clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
 
             // Send any remaining bytes received from upstream
-            const remaining = chunk.subarray(Buffer.byteLength(headerBuffer.slice(0, endOfHeaders + delimiterLength), 'utf-8'));
+            const remaining = headerBuffer.subarray(endOfHeaders + delimiterLength);
+            headerBuffer = Buffer.alloc(0);
             if (remaining.length > 0) {
               clientSocket.write(remaining);
             }
@@ -363,15 +372,23 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
 
   // Start local server on a free port bound to localhost only
   const port = await new Promise<number>((resolve, reject) => {
+    const onStartupError = (err: Error) => {
+      reject(err);
+    };
+    server.once('error', onStartupError);
     server.listen(0, '127.0.0.1', () => {
+      server.removeListener('error', onStartupError);
       const addr = server.address();
+      const boundPort = addr && typeof addr === 'object' ? addr.port : 0;
+      server.on('error', (err) => {
+        log.debug('Proxy tunnel server error', { port: boundPort, profileId, err: err.message });
+      });
       if (addr && typeof addr === 'object') {
         resolve(addr.port);
       } else {
         reject(new Error('Could not bind proxy tunnel to 127.0.0.1'));
       }
     });
-    server.on('error', reject);
   });
 
   debugLog(`[ProxyTunnel] Local Authenticating Proxy active on http://127.0.0.1:${port} -> ${upstreamProtocol}://${upstreamHost}:${upstreamPort}`);
@@ -379,6 +396,7 @@ export async function createProxyTunnel(options: ProxyTunnelOptions): Promise<Pr
   return {
     port,
     close: () => {
+      isClosed = true;
       debugLog(`[ProxyTunnel] Shutting down tunnel on port ${port} for profile "${profileId}"...`);
       for (const s of activeSockets) {
         try {

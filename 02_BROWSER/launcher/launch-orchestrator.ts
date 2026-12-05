@@ -19,7 +19,7 @@ import { CURRENT_ENGINE_DISTRIBUTION } from '../../10_CONFIG/engine-config.js';
 import { getProxyById, getDecryptedProxyCredentials, testAndSaveProxyStatus } from '../services/proxy-service.js';
 import { resolveDirectPublicGeoLocation } from '../services/proxy-test-service.js';
 import { getExtensions } from '../services/extension-service.js';
-import { createProxyTunnel, type ProxyTunnelHandle } from '../proxy-tunnel.js';
+import { createProxyTunnel, createSocks5Relay, type ProxyTunnelHandle } from '../proxy-tunnel.js';
 import { injectNativeStealthPreferences } from '../stealth-native-preferences.js';
 import { resolveMultiCoreExecutablePath } from '../services/multi-core-resolver.js';
 import { buildVideoCaptureFlags } from '../services/video-capture-service.js';
@@ -29,7 +29,6 @@ import {
   isRealHardwareFingerprintMode,
   resolveEffectiveWebrtcPolicy,
   applyStrictWebrtcArgs,
-  extractChromeMajorVersion,
   synchronizeBrowserSettingsToBinaryVersion,
   type TimezoneMismatchWarning,
   type LaunchedProcessInfo,
@@ -39,7 +38,8 @@ import {
   hasExistingSession,
   prepareSessionPersistence,
   writeChromeProxyPreferences,
-  buildProxyHostResolverRule,
+  resolveProxyRelayPlan,
+  buildProxyLaunchArgs,
   buildSanitizedLaunchArgs,
 } from './chromium-args-builder.js';
 import {
@@ -422,18 +422,20 @@ export async function launchBrowser(
     // Step 5: Network & Proxy Configuration (Step 15 Direct Network Contract)
     // -------------------------------------------------------------
     debugLog(`[Launcher Step 5/7] Configuring network and proxy settings...`);
-    const chromeMajor = Number.parseInt(extractChromeMajorVersion(resolvedBinaryVersion), 10) || 138;
     if (!settings?.network?.directConnection && settings?.network?.proxyId) {
       const proxy = cachedProxy || getProxyById(settings.network.proxyId);
       if (proxy) {
         const credentials = cachedCredentials ?? getDecryptedProxyCredentials(proxy.id);
-        const needsLocalRelay =
-          Boolean(credentials?.username && credentials?.password) ||
-          proxy.protocol === 'socks5' ||
-          proxy.protocol === 'https';
+        const relayPlan = resolveProxyRelayPlan({
+          protocol: proxy.protocol,
+          host: proxy.host,
+          port: proxy.port,
+          username: credentials?.username,
+          password: credentials?.password,
+        });
 
-        let effectiveProxyServer: string;
-        if (needsLocalRelay) {
+        let effectiveProxyServer: string | undefined;
+        if (relayPlan && relayPlan.relayKind !== 'direct') {
           if (cachedHealthResult?.success) {
             debugLog(
               `[Launcher Step 5/7] Proxy healthy (cached check). Actual IP: ${cachedHealthResult.ip || 'unknown'} | Country: ${cachedHealthResult.countryCode || 'unknown'} | Latency: ${cachedHealthResult.latencyMs}ms`
@@ -444,37 +446,52 @@ export async function launchBrowser(
             );
           }
 
-          proxyTunnel = await createProxyTunnel({
-            upstreamHost: proxy.host,
-            upstreamPort: proxy.port,
-            upstreamProtocol: proxy.protocol,
-            username: credentials?.username,
-            password: credentials?.password,
-            profileId: profile.id,
-          });
-          effectiveProxyServer = `http://127.0.0.1:${proxyTunnel.port}`;
-          debugLog(
-            `[Launcher Step 5/7] Local Proxy Relay ready: 127.0.0.1:${proxyTunnel.port} -> ${proxy.protocol}://${proxy.host}:${proxy.port}`
-          );
-        } else {
-          effectiveProxyServer = `${proxy.protocol}://${proxy.host}:${proxy.port}`;
+          if (relayPlan.relayKind === 'socks5-relay') {
+            proxyTunnel = await createSocks5Relay({
+              upstreamHost: relayPlan.host,
+              upstreamPort: relayPlan.port,
+              upstreamProtocol: relayPlan.protocol,
+              username: credentials?.username,
+              password: credentials?.password,
+              profileId: profile.id,
+            });
+            effectiveProxyServer = `socks5://127.0.0.1:${proxyTunnel.port}`;
+            debugLog(
+              `[Launcher Step 5/7] Local SOCKS5 Relay ready: ${effectiveProxyServer} -> ${relayPlan.protocol}://${relayPlan.host}:${relayPlan.port}`
+            );
+          } else {
+            proxyTunnel = await createProxyTunnel({
+              upstreamHost: relayPlan.host,
+              upstreamPort: relayPlan.port,
+              upstreamProtocol: relayPlan.protocol,
+              username: credentials?.username,
+              password: credentials?.password,
+              profileId: profile.id,
+            });
+            effectiveProxyServer = `http://127.0.0.1:${proxyTunnel.port}`;
+            debugLog(
+              `[Launcher Step 5/7] Local HTTP Proxy Tunnel ready: ${effectiveProxyServer} -> ${relayPlan.protocol}://${relayPlan.host}:${relayPlan.port}`
+            );
+          }
+        } else if (relayPlan) {
+          effectiveProxyServer = `${relayPlan.protocol}://${relayPlan.host}:${relayPlan.port}`;
           debugLog(`[Launcher Step 5/7] Direct Proxy Server: ${effectiveProxyServer}`);
+        } else {
+          debugLog(
+            `[Launcher Step 5/7 WARNING] Proxy ${proxy.id} has invalid host/port configuration, enforcing direct connection.`
+          );
         }
 
-        if (chromeMajor >= 135) {
+        if (effectiveProxyServer) {
           writeChromeProxyPreferences(storageDir, {
             mode: 'fixed_servers',
             server: effectiveProxyServer,
             bypassList: '<-loopback>',
           });
-        }
-        args.push(`--proxy-server=${effectiveProxyServer}`);
-        args.push('--proxy-bypass-list=<-loopback>');
-
-        // DNS leak prevention via --host-resolver-rules (skip for SOCKS4 per Chromium protocol rules)
-        const resolverRule = buildProxyHostResolverRule(proxy.protocol, proxy.host);
-        if (resolverRule) {
-          args.push(`--host-resolver-rules=${resolverRule}`);
+          args.push(...buildProxyLaunchArgs(effectiveProxyServer, '<-loopback>'));
+        } else {
+          writeChromeProxyPreferences(storageDir, { mode: 'direct' });
+          args.push('--no-proxy-server');
         }
 
         if (resolveEffectiveWebrtcPolicy(settings) !== 'allow_all') {
@@ -484,16 +501,12 @@ export async function launchBrowser(
         debugLog(
           `[Launcher Step 5/7] Proxy ID ${settings.network.proxyId} not found in database, enforcing direct connection.`
         );
-        if (chromeMajor >= 135) {
-          writeChromeProxyPreferences(storageDir, { mode: 'direct' });
-        }
+        writeChromeProxyPreferences(storageDir, { mode: 'direct' });
         args.push('--no-proxy-server');
       }
     } else {
       // Step 15 Direct Network Contract: Profile with NO proxy must strictly enforce direct connection without WPAD
-      if (chromeMajor >= 135) {
-        writeChromeProxyPreferences(storageDir, { mode: 'direct' });
-      }
+      writeChromeProxyPreferences(storageDir, { mode: 'direct' });
       args.push('--no-proxy-server');
       debugLog(`[Launcher Step 5/7] Direct connection contract enforced (--no-proxy-server).`);
     }

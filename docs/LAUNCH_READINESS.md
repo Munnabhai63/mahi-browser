@@ -1,8 +1,8 @@
 # MAHI Browser — Production Launch Readiness Checklist
 
 **Document Status:** Live Operational Checklist  
-**Version Target:** v1.7.0  
-**Last Updated:** December 03, 2026  
+**Version Target:** v1.7.1  
+**Last Updated:** December 05, 2026  
 **Audience:** Owner (Mahipal Choudhary), Lead Engineers, DevOps  
 
 ---
@@ -13,11 +13,11 @@ The following components are fully tested, integrated, and verified working in c
 
 - [x] **Automated Regression Suite Green**
   - **Evidence:** `npm run test:ci` -> `1572 passed | 0 failed | 15 skipped` tests across `185` unit & integration test files (`183` passing, `2` skipped), plus headless `npm run test:e2e` and `npm run test:stress`.
-  - **Components Covered:** Pricing calculation, YouPI adapter, manual UPI UTR flow, webhook HMAC verification, anti-detect launcher (Chromium 138 UA/CH locking, GeoIP timezone/locale sync, `--remote-debugging-pipe` emulation, `'real'` Native Hardware mode, `--host-resolver-rules` DNS leak guard, `--disable-encryption`, built-in SOCKS5/HTTP relay, zero `about:blank`), light-themed desktop UI overhaul (GoLogin-style Profiles Table, Mobile Android table view, 7-Tab Edit Profile + Profile Summary, Quick Drawer, Workspace Invites), delta cloud sync, mobile IP rotator, strict Electron CSP (`script-src 'self'`), Prisma 7 adapter wiring, Zod 4 schemas, structured logger & SSRF guards, desktop license IPC routing & render stability, and commercial auth.
+  - **Components Covered:** Pricing calculation, YouPI adapter, manual UPI UTR flow, webhook HMAC verification, anti-detect launcher (Chromium 138 UA/CH locking, GeoIP timezone/locale sync, `--remote-debugging-pipe` emulation, `'real'` Native Hardware mode, `--disable-encryption`, built-in SOCKS5/HTTP local proxy relay without `--host-resolver-rules` warning banners, zero `about:blank`), light-themed desktop UI overhaul (GoLogin-style Profiles Table, Mobile Android table view, 7-Tab Edit Profile + Profile Summary, Quick Drawer, Workspace Invites), delta cloud sync, mobile IP rotator, strict Electron CSP (`script-src 'self'`), Prisma 7 adapter wiring, Zod 4 schemas, structured logger & SSRF guards, desktop license IPC routing & render stability, and commercial auth.
 - [x] **Typecheck, Audit & Modern Stack Build Pass Cleanly**
   - **Evidence:** Root `npm run typecheck`, `npm run build:gateway`, `npm run build` (`vite@^7.3.8` + `electron@^45.5.0` + `react@^19.3.1` + `@tailwindcss/vite@^4.3.5`), `npm --prefix landing run typecheck`, `npm --prefix landing run build` (`next@16.4.6` + `react@^19.3.1` + `@tailwindcss/postcss@^4.3.5`), `npm run lint`, `npm --prefix landing run lint` (`0` warnings/errors), and `npm audit --omit=dev --audit-level=high` (`0` critical / `0` high vulnerabilities) exit cleanly with code `0`.
-- [x] **GitHub Release Pipeline Ready (v1.7.0 Target; Prior v1.4.0–v1.6.0 Releases Verified)**
-  - **Evidence:** Release tag `v1.7.0` prepared (`package.json`, `landing/package.json`, `brand-assets.json`, `CHANGELOG.md`, `generate-release-manifest.cjs` with `mandatory: false`); prior public releases on `Munnabhai63/mahi-browser` verified Windows installers, blockmap, checksums, and manifests.
+- [x] **GitHub Release Pipeline Ready (v1.7.1 Target; Prior v1.4.0–v1.7.0 Releases Verified)**
+  - **Evidence:** Release tag `v1.7.1` prepared (`package.json`, `landing/package.json`, `brand-assets.json`, `CHANGELOG.md`, `generate-release-manifest.cjs` with `mandatory: false`); prior public releases on `Munnabhai63/mahi-browser` verified Windows installers, blockmap, checksums, and manifests.
 - [x] **Production Download & Auto-Update Endpoints (Verified Live)**
   - **Status:** [x] VERIFIED WORKING
   - **Evidence:** Live production endpoints on `https://mahibrowser.com`:

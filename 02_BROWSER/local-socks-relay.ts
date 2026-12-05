@@ -1,6 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
-import { openSocks5TunnelSocket } from './socks-tunnel.js';
+import { openSocks5TunnelSocket, Socks5Error } from './socks-tunnel.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 
 const logger = createLogger('local-socks-relay');
@@ -43,15 +43,18 @@ function parseSocks5ConnectRequest(
     if (buf.length < 10) return null;
     const host = `${buf[4]}.${buf[5]}.${buf[6]}.${buf[7]}`;
     const port = buf.readUInt16BE(8);
+    if (port === 0) throw new Error('Invalid SOCKS5 IPv4 target port 0');
     return { targetHost: host, targetPort: port, consumed: 10 };
   }
 
   if (atyp === 0x03) {
     if (buf.length < 5) return null;
     const len = buf[4];
+    if (len === 0) throw new Error('Empty SOCKS5 domain target');
     if (buf.length < 7 + len) return null;
     const host = buf.subarray(5, 5 + len).toString('utf8');
     const port = buf.readUInt16BE(5 + len);
+    if (port === 0) throw new Error('Invalid SOCKS5 domain target port 0');
     return { targetHost: host, targetPort: port, consumed: 7 + len };
   }
 
@@ -59,6 +62,7 @@ function parseSocks5ConnectRequest(
     if (buf.length < 22) return null;
     const host = formatIpv6(buf.subarray(4, 20));
     const port = buf.readUInt16BE(20);
+    if (port === 0) throw new Error('Invalid SOCKS5 IPv6 target port 0');
     return { targetHost: host, targetPort: port, consumed: 22 };
   }
 
@@ -78,9 +82,20 @@ function connectViaHttpConnect(options: {
   const { upstreamHost, upstreamPort, useTls, targetHost, targetPort, username, password, timeoutMs } = options;
 
   return new Promise((resolve, reject) => {
-    const socket = useTls
-      ? tls.connect({ host: upstreamHost, port: upstreamPort, servername: upstreamHost })
-      : net.connect(upstreamPort, upstreamHost);
+    let socket: net.Socket;
+    if (useTls) {
+      const tlsOpts: tls.ConnectionOptions = {
+        host: upstreamHost,
+        port: upstreamPort,
+        rejectUnauthorized: process.env.MAHI_ALLOW_SELF_SIGNED_PROXY !== '1',
+      };
+      if (!net.isIP(upstreamHost)) {
+        tlsOpts.servername = upstreamHost;
+      }
+      socket = tls.connect(tlsOpts);
+    } else {
+      socket = net.connect(upstreamPort, upstreamHost);
+    }
 
     let settled = false;
     let buf: Buffer = Buffer.alloc(0);
@@ -108,8 +123,8 @@ function connectViaHttpConnect(options: {
     const formattedHost = targetHost.includes(':') && !targetHost.startsWith('[') ? `[${targetHost}]` : targetHost;
     const authority = `${formattedHost}:${targetPort}`;
     const headers = [`CONNECT ${authority} HTTP/1.1`, `Host: ${authority}`];
-    if (username && password) {
-      const auth = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+    if (username !== undefined && username !== '') {
+      const auth = Buffer.from(`${username}:${password ?? ''}`, 'utf8').toString('base64');
       headers.push(`Proxy-Authorization: Basic ${auth}`);
     }
     headers.push('Connection: keep-alive', '', '');
@@ -121,11 +136,16 @@ function connectViaHttpConnect(options: {
 
     const onData = (chunk: Buffer) => {
       buf = buf.length > 0 ? Buffer.concat([buf, chunk]) : chunk;
-      const headerEnd = buf.indexOf('\r\n\r\n');
+      let headerEnd = buf.indexOf('\r\n\r\n');
+      let delimLen = 4;
+      if (headerEnd === -1) {
+        headerEnd = buf.indexOf('\n\n');
+        delimLen = 2;
+      }
       if (headerEnd === -1) return;
 
       const headerStr = buf.subarray(0, headerEnd).toString('latin1');
-      const statusLine = headerStr.split('\r\n')[0] || '';
+      const statusLine = headerStr.split(/\r?\n/)[0] || '';
       const statusMatch = statusLine.match(/^HTTP\/\d\.\d\s+(\d{3})/i);
       const statusCode = statusMatch ? Number.parseInt(statusMatch[1], 10) : 0;
       if (statusCode < 200 || statusCode >= 300) {
@@ -136,7 +156,7 @@ function connectViaHttpConnect(options: {
       settled = true;
       clearTimeout(timer);
       socket.removeListener('data', onData);
-      resolve({ socket, initialData: buf.subarray(headerEnd + 4) });
+      resolve({ socket, initialData: buf.subarray(headerEnd + delimLen) });
     };
 
     socket.on('data', onData);
@@ -158,9 +178,15 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
     timeoutMs = 15000,
   } = options;
 
+  let isClosed = false;
   const activeSockets = new Set<net.Socket>();
   const server = net.createServer((clientSocket) => {
+    if (isClosed) {
+      clientSocket.destroy();
+      return;
+    }
     activeSockets.add(clientSocket);
+    clientSocket.setNoDelay(true);
     let stage: 'GREETING' | 'REQUEST' | 'TUNNEL' = 'GREETING';
     let buffer: Buffer = Buffer.alloc(0);
     let upstreamSocket: net.Socket | null = null;
@@ -210,7 +236,20 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
           return;
         }
         if (buffer.length < 2 + nMethods) return;
+        const methods = buffer.subarray(2, 2 + nMethods);
         buffer = buffer.subarray(2 + nMethods);
+        if (!methods.includes(0x00)) {
+          logger.warn('[LocalSocksRelay] Rejected client greeting without NO_AUTH (0x00)', { profileId });
+          try {
+            if (!clientSocket.destroyed && clientSocket.writable) {
+              clientSocket.end(Buffer.from([0x05, 0xff]));
+            }
+          } catch (err) {
+            logger.debug('local-socks-relay method rejection reply skipped', { err });
+          }
+          cleanup();
+          return;
+        }
         stage = 'REQUEST';
         clientSocket.write(Buffer.from([0x05, 0x00]));
         if (buffer.length === 0) return;
@@ -220,7 +259,11 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
         let parsed: { targetHost: string; targetPort: number; consumed: number } | null;
         try {
           parsed = parseSocks5ConnectRequest(buffer);
-        } catch {
+        } catch (parseErr) {
+          logger.warn('[LocalSocksRelay] Rejected invalid SOCKS5 request', {
+            profileId,
+            error: parseErr instanceof Error ? parseErr.message : String(parseErr),
+          });
           failSocks5(0x07);
           return;
         }
@@ -229,6 +272,7 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
         const clientTrailing = buffer.subarray(parsed.consumed);
         buffer = Buffer.alloc(0);
         stage = 'TUNNEL';
+        clientSocket.pause();
         clientSocket.removeListener('data', onData);
 
         try {
@@ -258,11 +302,12 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
           upstreamSocket = opened.socket;
           activeSockets.add(upstreamSocket);
 
-          if (clientSocket.destroyed) {
+          if (isClosed || clientSocket.destroyed) {
             cleanup();
             return;
           }
 
+          upstreamSocket.setNoDelay(true);
           clientSocket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
           if (opened.initialData.length > 0) {
             clientSocket.write(opened.initialData);
@@ -271,12 +316,40 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
             upstreamSocket.write(clientTrailing);
           }
 
-          upstreamSocket.on('error', () => cleanup());
+          upstreamSocket.on('error', (sockErr) => {
+            logger.debug('[LocalSocksRelay] Upstream socket error during tunnel', {
+              profileId,
+              targetHost: parsed.targetHost,
+              targetPort: parsed.targetPort,
+              error: sockErr.message,
+            });
+            cleanup();
+          });
           upstreamSocket.on('close', () => cleanup());
           clientSocket.pipe(upstreamSocket);
           upstreamSocket.pipe(clientSocket);
-        } catch {
-          failSocks5(0x05);
+        } catch (err) {
+          const errorMsg = err instanceof Error ? err.message : String(err);
+          const errorCode = err instanceof Socks5Error ? err.errorCode : 'CONNECTION_FAILED';
+          logger.warn('[LocalSocksRelay] Upstream proxy connection failed', {
+            profileId,
+            upstreamProtocol,
+            upstreamHost,
+            upstreamPort,
+            targetHost: parsed.targetHost,
+            targetPort: parsed.targetPort,
+            errorCode,
+            error: errorMsg,
+          });
+          const replyCode =
+            errorCode === 'CONNECTION_REFUSED'
+              ? 0x05
+              : errorCode === 'DNS_FAILURE' || errorCode === 'TIMEOUT'
+                ? 0x04
+                : errorCode === 'PROXY_REJECTED'
+                  ? 0x02
+                  : 0x01;
+          failSocks5(replyCode);
         }
       }
     };
@@ -311,6 +384,7 @@ export async function createSocks5Relay(options: Socks5RelayOptions): Promise<So
   return {
     port,
     close: () => {
+      isClosed = true;
       for (const s of activeSockets) {
         try {
           s.destroy();

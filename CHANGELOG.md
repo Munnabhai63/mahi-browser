@@ -2,6 +2,14 @@
 
 All notable releases and engineering upgrades to **MAHI Browser** are documented in this file.
 
+## [v1.7.1] — 2026-12-05
+
+### Proxy Relay & Core Engine Hotfix
+- Eliminated `ERR_PROXY_CONNECTION_FAILED` and Chromium's unsupported `--host-resolver-rules` warning banner when launching profiles with SOCKS5/HTTP proxies by omitting `--host-resolver-rules` by default (`buildProxyHostResolverRule()` / `launch-orchestrator.ts`) while relying on Chromium's native remote DNS resolution over proxy tunnels.
+- Routed `socks5` (with or without auth) and credentialed `socks4` profiles natively through `local-socks-relay` (`socks5://127.0.0.1:<port>` with RFC 1929 auth and `ATYP=0x03` remote DNS) and `https` / credentialed `http` profiles through `proxy-tunnel` (`http://127.0.0.1:<port>`), keeping `--proxy-server` and `Default/Preferences.proxy` synchronized without embedded credentials across all Chromium versions.
+- Hardened `local-socks-relay`, `proxy-tunnel`, and `socks-tunnel` with structured upstream error logging + RFC 1928 reply codes, strict auth/greeting validation, handshake buffering (`clientSocket.pause()`), IP-literal SNI/TLS guards, multi-chunk CONNECT header parsing, and close-race leak prevention.
+- Includes all **v1.7.0** UI/UX overhaul features (light-first Profiles Table, Mobile Profiles Android table view, 7-Tab Edit Browser Profile + live Profile Summary, auto-saving Quick Profile Drawer, direct Workspace invite links, cross-OS cookie portability, starter Bookmarks/New Tab shortcuts, graceful session restore, and hardened Local REST API).
+
 ## [v1.7.0] — 2026-12-03
 
 ### UI/UX Overhaul (Light-First Desktop Redesign)
