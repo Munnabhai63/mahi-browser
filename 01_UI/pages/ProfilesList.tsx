@@ -683,15 +683,17 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           protocol: parsed.protocol,
           username: parsed.username,
           password: parsed.password,
+          autoDetectProtocol: !parsed.protocolExplicit,
         });
+        const resolvedProtocol = testRes.success && testRes.detectedProtocol ? testRes.detectedProtocol : parsed.protocol;
         const countryCode = testRes.countryCode || 'US';
         const countryName = testRes.country || getCountryNameFromCode(countryCode) || 'United States';
         const publicIp = testRes.ip || parsed.host;
 
         const { createProxy } = useProxyStore.getState();
         const newProxy = await createProxy({
-          name: `${parsed.host}:${parsed.port}`,
-          protocol: parsed.protocol,
+          name: `${resolvedProtocol.toUpperCase()} · ${parsed.host}:${parsed.port}`,
+          protocol: resolvedProtocol,
           host: parsed.host,
           port: parsed.port,
           username: parsed.username || '',
@@ -711,7 +713,7 @@ export const ProfilesList: React.FC<ProfilesListProps> = ({ onNavigate }) => {
           await fetchProfiles();
           showToast({
             type: testRes.success ? 'success' : 'warning',
-            title: testRes.success ? 'Proxy Verified' : 'Proxy Applied',
+            title: testRes.success ? `Proxy Verified (${resolvedProtocol.toUpperCase()})` : 'Proxy Applied',
             message: `${getFlagEmoji(countryCode)} ${countryName} • ${testRes.latencyMs || 0}ms`,
           });
         }

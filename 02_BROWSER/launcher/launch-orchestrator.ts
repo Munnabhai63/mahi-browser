@@ -474,7 +474,9 @@ export async function launchBrowser(
             );
           }
         } else if (relayPlan) {
-          effectiveProxyServer = `${relayPlan.protocol}://${relayPlan.host}:${relayPlan.port}`;
+          const formattedHost =
+            relayPlan.host.includes(':') && !relayPlan.host.startsWith('[') ? `[${relayPlan.host}]` : relayPlan.host;
+          effectiveProxyServer = `${relayPlan.protocol}://${formattedHost}:${relayPlan.port}`;
           debugLog(`[Launcher Step 5/7] Direct Proxy Server: ${effectiveProxyServer}`);
         } else {
           debugLog(

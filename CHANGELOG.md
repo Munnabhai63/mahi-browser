@@ -2,6 +2,13 @@
 
 All notable releases and engineering upgrades to **MAHI Browser** are documented in this file.
 
+## [v1.7.2] — 2026-12-05
+
+### Universal Smart Proxy Paste & All-Protocol Proxy Support
+- Added single-source `parseUniversalProxyString` in `10_CONFIG/shared/utils/proxy-parser.ts` with instant `onPaste` auto-fill across all proxy inputs (`Host/IP`, Quick Proxy Popover, 7-Tab `Edit Browser Profile -> Proxy`, `Proxies` Add/Bulk Import, and Mobile Profiles), supporting `ip:port`, `ip:port:user:pass` (including `:` or `@` in passwords), `user:pass@ip:port`, `ip:port@user:pass`, `user:pass:ip:port`, full URIs (`http://`, `https://`, `socks4://`, `socks4a://`, `socks5://`, `socks5h://`, `socks://`), whitespace/tab/semicolon/pipe delimiters, and bracketed IPv6 (`[2001:db8::1]:8080`).
+- Implemented automatic protocol fallback detection (`HTTP` -> `SOCKS5` -> `HTTPS` -> `SOCKS4`) in `proxy-test-service.ts` and `proxy-service.ts` when scheme is omitted, fast-stopping on terminal errors (`CONNECTION_REFUSED`, `DNS_FAILURE`, `AUTHENTICATION_FAILED`) and persisting/updating `detectedProtocol` automatically.
+- Completed all-protocol relay parity (`HTTP`, `HTTPS`, `SOCKS4`, `SOCKS5`, with and without auth) with zero auth popups and zero warning banners: fixed `SOCKS4` handshake `socksVersion: 4` & HTTPS Basic auth formatting, routed all `socks4`/`socks5` profiles through `local-socks-relay` and `https`/auth-`http` through `proxy-tunnel`, added `SOCKS4` + Check/Auto-Detect controls in `ProxyManager` & `EditProfilePrimaryTabs`, and verified via `proxy-universal-all-protocol.test.ts`.
+
 ## [v1.7.1] — 2026-12-05
 
 ### Proxy Relay & Core Engine Hotfix

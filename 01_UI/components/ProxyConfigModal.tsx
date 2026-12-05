@@ -20,7 +20,7 @@ import { useProxyStore } from '../stores/useProxyStore.js';
 import { useToastStore } from '../stores/useToastStore.js';
 import { getDefaultProfileSettings } from '../../10_CONFIG/shared/constants/defaults.js';
 import { CountryFlag, getFlagEmoji } from './CountryFlag.js';
-import { parseProxyInput } from '../utils/phase1-ui-helpers.js';
+import { parseUniversalProxyString } from '../../10_CONFIG/shared/utils/proxy-parser.js';
 
 interface ProxyConfigModalProps {
   profile: Profile;
@@ -41,6 +41,7 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
 
   const [rawInput, setRawInput] = useState('');
   const [protocol, setProtocol] = useState<ProxyProtocol>('http');
+  const [protocolExplicit, setProtocolExplicit] = useState(false);
   const [host, setHost] = useState('');
   const [port, setPort] = useState<number | string>('');
   const [username, setUsername] = useState('');
@@ -56,6 +57,7 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
     if (isOpen) {
       if (initialProxy) {
         setProtocol(initialProxy.protocol || 'http');
+        setProtocolExplicit(true);
         setHost(initialProxy.host || '');
         setPort(initialProxy.port || '');
         setUsername(initialProxy.username || '');
@@ -76,6 +78,7 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
         );
       } else {
         setProtocol('http');
+        setProtocolExplicit(false);
         setHost('');
         setPort('');
         setUsername('');
@@ -91,14 +94,15 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
   // Smart Parser for all proxy string formats
   const handleSmartParse = (text: string) => {
     setRawInput(text);
-    const parsed = parseProxyInput(text);
+    const parsed = parseUniversalProxyString(text);
     if (!parsed) return;
 
     setProtocol(parsed.protocol as ProxyProtocol);
+    setProtocolExplicit(parsed.protocolExplicit);
     setHost(parsed.host);
     if (!Number.isNaN(parsed.port)) setPort(parsed.port);
-    if (parsed.username !== undefined) setUsername(parsed.username);
-    if (parsed.password !== undefined) setPassword(parsed.password);
+    setUsername(parsed.username ?? '');
+    setPassword(parsed.password ?? '');
   };
 
   // Paste from clipboard button
@@ -139,14 +143,22 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
         protocol,
         username: username.trim() || undefined,
         password: password || undefined,
+        autoDetectProtocol: !protocolExplicit,
       });
 
       setTestResult(res);
 
       if (res.success) {
+        const resolvedProto = res.detectedProtocol || protocol;
+        if (res.detectedProtocol && res.detectedProtocol !== protocol) {
+          setProtocol(res.detectedProtocol);
+          setProtocolExplicit(true);
+        }
         showToast({
           type: 'success',
-          title: '● Proxy Live',
+          title: res.detectedProtocol && res.detectedProtocol !== protocol
+            ? `● Proxy Live (Auto-Detected ${resolvedProto.toUpperCase()})`
+            : '● Proxy Live',
           message: `${getFlagEmoji(res.countryCode)} ${res.country || 'Location'} • ${res.latencyMs}ms latency`,
         });
       } else {
@@ -181,47 +193,71 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
 
     setApplying(true);
     try {
+      let resolvedProtocol: ProxyProtocol = protocol;
+      let resolvedTest = testResult;
+      if (!resolvedTest && !protocolExplicit && window.mahiAPI?.testProxy) {
+        try {
+          const autoRes = await window.mahiAPI.testProxy({
+            proxyId: initialProxy?.id,
+            host: cleanHost,
+            port: cleanPort,
+            protocol,
+            username: username.trim() || undefined,
+            password: password || undefined,
+            autoDetectProtocol: true,
+          });
+          resolvedTest = autoRes;
+          if (autoRes.success && autoRes.detectedProtocol) {
+            resolvedProtocol = autoRes.detectedProtocol;
+            setProtocol(resolvedProtocol);
+            setProtocolExplicit(true);
+          }
+        } catch {
+          // Proceed with current protocol when offline/unreachable
+        }
+      }
+
       let proxyId = initialProxy?.id;
-      const countryCode = testResult?.countryCode || initialProxy?.countryRegion || 'US';
-      const countryName = testResult?.country || initialProxy?.countryName || 'United States';
+      const countryCode = resolvedTest?.countryCode || initialProxy?.countryRegion || 'US';
+      const countryName = resolvedTest?.country || initialProxy?.countryName || 'United States';
 
       if (proxyId) {
         // Update existing proxy
         await updateProxy(proxyId, {
           name: `${cleanHost}:${cleanPort}`,
-          protocol,
+          protocol: resolvedProtocol,
           host: cleanHost,
           port: cleanPort,
           username: username.trim() || '',
           password: password || undefined,
           countryRegion: countryCode,
           countryName,
-          city: testResult?.city,
-          region: testResult?.region,
-          timezone: testResult?.timezone,
-          isp: testResult?.isp,
-          asn: testResult?.asn,
-          ip: testResult?.ip,
-          status: testResult?.success ? 'CONNECTED' : 'UNKNOWN',
-          latencyMs: testResult?.latencyMs,
+          city: resolvedTest?.city,
+          region: resolvedTest?.region,
+          timezone: resolvedTest?.timezone,
+          isp: resolvedTest?.isp,
+          asn: resolvedTest?.asn,
+          ip: resolvedTest?.ip,
+          status: resolvedTest?.success ? 'CONNECTED' : 'UNKNOWN',
+          latencyMs: resolvedTest?.latencyMs,
         });
       } else {
         // Create new proxy
         const newPx = await createProxy({
           name: `${cleanHost}:${cleanPort}`,
-          protocol,
+          protocol: resolvedProtocol,
           host: cleanHost,
           port: cleanPort,
           username: username.trim() || '',
           password: password || '',
           countryRegion: countryCode,
           countryName,
-          city: testResult?.city,
-          region: testResult?.region,
-          timezone: testResult?.timezone,
-          isp: testResult?.isp,
-          asn: testResult?.asn,
-          ip: testResult?.ip,
+          city: resolvedTest?.city,
+          region: resolvedTest?.region,
+          timezone: resolvedTest?.timezone,
+          isp: resolvedTest?.isp,
+          asn: resolvedTest?.asn,
+          ip: resolvedTest?.ip,
         });
         if (newPx) proxyId = newPx.id;
       }
@@ -241,7 +277,7 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
         showToast({
           type: 'success',
           title: '✓ Proxy Applied',
-          message: `${getFlagEmoji(countryCode)} ${countryName} • ${protocol.toUpperCase()}://${cleanHost}:${cleanPort}`,
+          message: `${getFlagEmoji(countryCode)} ${countryName} • ${resolvedProtocol.toUpperCase()}://${cleanHost}:${cleanPort}`,
         });
         onClose();
       }
@@ -336,7 +372,10 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
               </label>
               <select
                 value={protocol}
-                onChange={(e) => setProtocol(e.target.value as ProxyProtocol)}
+                onChange={(e) => {
+                  setProtocol(e.target.value as ProxyProtocol);
+                  setProtocolExplicit(true);
+                }}
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-bold uppercase focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
               >
                 <option value="http">HTTP</option>
@@ -354,7 +393,14 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
                 type="text"
                 value={host}
                 onChange={(e) => setHost(e.target.value)}
-                placeholder="e.g. 192.168.1.1 or geo.g-w.info"
+                onPaste={(e) => {
+                  const pasted = e.clipboardData?.getData('text') || '';
+                  if (parseUniversalProxyString(pasted)) {
+                    e.preventDefault();
+                    handleSmartParse(pasted);
+                  }
+                }}
+                placeholder="e.g. 192.168.1.1 or paste host:port:user:pass"
                 className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
               />
             </div>

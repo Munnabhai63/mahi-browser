@@ -268,6 +268,7 @@ export const ProfileSettingsPage: React.FC<ProfileSettingsProps> = ({ onNavigate
       protocol: target.protocol,
       host: target.host,
       port: target.port,
+      username: target.username,
     });
   };
 

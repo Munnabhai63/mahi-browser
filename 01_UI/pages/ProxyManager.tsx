@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { useProxyStore } from '../stores/useProxyStore.js';
 import { useProfileStore } from '../stores/useProfileStore.js';
-import type { ProxyItem, ProxyProtocol } from '../../10_CONFIG/shared/types/proxy.js';
+import type { ProxyItem, ProxyProtocol, ProxyTestResult } from '../../10_CONFIG/shared/types/proxy.js';
+import { parseUniversalProxyString } from '../../10_CONFIG/shared/utils/proxy-parser.js';
 import { ConfirmModal } from '../components/ConfirmModal.js';
 import type { NavigationPage } from '../components/Sidebar.js';
 import { CountryFlag } from '../components/CountryFlag.js';
@@ -38,56 +39,32 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
   const [rawInput, setRawInput] = useState('');
   const [name, setName] = useState('');
   const [protocol, setProtocol] = useState<ProxyProtocol>('http');
+  const [protocolExplicit, setProtocolExplicit] = useState(false);
   const [host, setHost] = useState('');
   const [port, setPort] = useState(8080);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [countryRegion, setCountryRegion] = useState('');
   const [notes, setNotes] = useState('');
+  const [isModalTesting, setIsModalTesting] = useState(false);
+  const [modalTestResult, setModalTestResult] = useState<ProxyTestResult | null>(null);
 
-  // Smart Parser for all proxy string formats
+  // Smart Parser for all proxy string formats (single source of truth)
   const handleSmartParse = (text: string) => {
     setRawInput(text);
-    let s = text.trim().replace(/^["']|["']$/g, '');
-    if (!s) return;
+    const parsed = parseUniversalProxyString(text);
+    if (!parsed) return;
 
-    // Check protocol prefix
-    const protoMatch = s.match(/^(https?|socks[45]?):\/\//i);
-    if (protoMatch) {
-      const p = protoMatch[1].toLowerCase();
-      if (p === 'http' || p === 'https' || p === 'socks5') {
-        setProtocol(p as ProxyProtocol);
-      }
-      s = s.slice(protoMatch[0].length);
-    }
+    setProtocol(parsed.protocol);
+    setProtocolExplicit(parsed.protocolExplicit);
+    setHost(parsed.host);
+    setPort(parsed.port);
+    setUsername(parsed.username ?? '');
+    setPassword(parsed.password ?? '');
+    setModalTestResult(null);
 
-    // Check user:pass@host:port
-    const atIdx = s.indexOf('@');
-    if (atIdx > 0) {
-      const creds = s.slice(0, atIdx);
-      s = s.slice(atIdx + 1);
-      const [u, ...pParts] = creds.split(':');
-      setUsername(u || '');
-      setPassword(pParts.join(':') || '');
-    }
-
-    // Parse host:port or host:port:user:pass
-    const parts = s.split(':');
-    if (parts.length >= 2) {
-      const parsedHost = parts[0].trim();
-      setHost(parsedHost);
-      const pNum = parseInt(parts[1].trim(), 10);
-      if (!Number.isNaN(pNum)) setPort(pNum);
-
-      // host:port:user:pass
-      if (parts.length >= 4 && atIdx === -1) {
-        setUsername(parts[2].trim());
-        setPassword(parts.slice(3).join(':').trim());
-      }
-
-      if (!name) {
-        setName(`Proxy ${parsedHost}:${parts[1].trim()}`);
-      }
+    if (!name.trim()) {
+      setName(`Proxy ${parsed.host}:${parsed.port}`);
     }
   };
 
@@ -101,12 +78,14 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
     setRawInput('');
     setName('');
     setProtocol('http');
+    setProtocolExplicit(false);
     setHost('');
     setPort(8080);
     setUsername('');
     setPassword('');
     setCountryRegion('');
     setNotes('');
+    setModalTestResult(null);
     setIsModalOpen(true);
   };
 
@@ -115,39 +94,96 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
     setRawInput(`${p.protocol}://${p.host}:${p.port}`);
     setName(p.name);
     setProtocol(p.protocol);
+    setProtocolExplicit(true);
     setHost(p.host);
     setPort(p.port);
     setUsername(p.username || '');
     setPassword('');
     setCountryRegion(p.countryRegion || '');
     setNotes(p.notes || '');
+    setModalTestResult(null);
     setIsModalOpen(true);
+  };
+
+  const handleCheckModalProxy = async () => {
+    const cleanHost = host.trim();
+    if (!cleanHost || !port || isModalTesting) return;
+    setIsModalTesting(true);
+    setModalTestResult(null);
+    try {
+      const res = await testProxy({
+        ...(editingProxy?.id ? { proxyId: editingProxy.id } : {}),
+        protocol,
+        host: cleanHost,
+        port,
+        username: username.trim() || undefined,
+        password: password || undefined,
+        autoDetectProtocol: !protocolExplicit,
+      });
+      setModalTestResult(res);
+      if (res.success) {
+        if (res.detectedProtocol) {
+          setProtocol(res.detectedProtocol);
+          setProtocolExplicit(true);
+        }
+        if (res.countryCode && !countryRegion) {
+          setCountryRegion(res.countryCode);
+        }
+      }
+    } finally {
+      setIsModalTesting(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || !host || !port) return;
 
+    let resolvedProtocol: ProxyProtocol = protocol;
+    let detectedCountry = countryRegion || undefined;
+    if (!editingProxy && !modalTestResult && !protocolExplicit && window.mahiAPI?.testProxy) {
+      try {
+        const probe = await window.mahiAPI.testProxy({
+          protocol,
+          host: host.trim(),
+          port,
+          username: username.trim() || undefined,
+          password: password || undefined,
+          autoDetectProtocol: true,
+        });
+        if (probe.success && probe.detectedProtocol) {
+          resolvedProtocol = probe.detectedProtocol;
+          setProtocol(resolvedProtocol);
+          setProtocolExplicit(true);
+        }
+        if (probe.countryCode && !detectedCountry) {
+          detectedCountry = probe.countryCode;
+        }
+      } catch {
+        // Proceed with current protocol when offline/unreachable
+      }
+    }
+
     if (editingProxy) {
       await updateProxy(editingProxy.id, {
         name,
-        protocol,
-        host,
+        protocol: resolvedProtocol,
+        host: host.trim(),
         port,
         username: username || undefined,
         password: password || undefined,
-        countryRegion: countryRegion || undefined,
+        countryRegion: detectedCountry,
         notes: notes || undefined,
       });
     } else {
       await createProxy({
         name,
-        protocol,
-        host,
+        protocol: resolvedProtocol,
+        host: host.trim(),
         port,
         username: username || undefined,
         password: password || undefined,
-        countryRegion: countryRegion || undefined,
+        countryRegion: detectedCountry,
         notes: notes || undefined,
       });
     }
@@ -500,12 +536,16 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
                   <label htmlFor="field-002" className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Protocol</label>
                   <select
                     value={protocol}
-                    onChange={(e) => setProtocol(e.target.value as ProxyProtocol)}
+                    onChange={(e) => {
+                      setProtocol(e.target.value as ProxyProtocol);
+                      setProtocolExplicit(true);
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl"
                   >
                     <option value="http">HTTP</option>
                     <option value="https">HTTPS</option>
                     <option value="socks5">SOCKS5</option>
+                    <option value="socks4">SOCKS4</option>
                   </select>
                 </div>
 
@@ -516,7 +556,14 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
                     required
                     value={host}
                     onChange={(e) => setHost(e.target.value)}
-                    placeholder="127.0.0.1 or proxy.example.com"
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text') || '';
+                      if (parseUniversalProxyString(pasted)) {
+                        e.preventDefault();
+                        handleSmartParse(pasted);
+                      }
+                    }}
+                    placeholder="127.0.0.1 or paste host:port:user:pass"
                     className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl"
                   />
                 </div>
@@ -557,7 +604,29 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
                 </div>
               </div>
 
+              {modalTestResult && (
+                <div
+                  className={`p-2.5 rounded-xl border text-[11px] font-medium ${
+                    modalTestResult.success
+                      ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {modalTestResult.success
+                    ? `Connected via ${(modalTestResult.detectedProtocol || protocol).toUpperCase()} · ${modalTestResult.ip || host} · ${modalTestResult.latencyMs}ms`
+                    : modalTestResult.errorMessage || 'Connection failed'}
+                </div>
+              )}
+
               <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={handleCheckModalProxy}
+                  disabled={!host.trim() || !port || isModalTesting}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 font-semibold disabled:opacity-40"
+                >
+                  {isModalTesting ? 'Checking...' : 'Check / Auto-Detect'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}

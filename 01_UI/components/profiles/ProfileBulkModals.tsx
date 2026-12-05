@@ -221,7 +221,7 @@ export const BulkProxyModal: React.FC<BulkProxyModalProps> = memo(({
 
                 <div>
                   <label htmlFor="field-004" className="text-xs font-bold text-slate-400 uppercase tracking-wider block mb-1.5">
-                    Or Paste Proxies (1 per line, format: host:port or host:port:user:pass)
+                    Or Paste Proxies (1 per line: host:port, host:port:user:pass, user:pass@host:port, or socks5://...)
                   </label>
                   <textarea
                     rows={3}

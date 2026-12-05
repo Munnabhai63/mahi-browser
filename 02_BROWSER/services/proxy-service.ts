@@ -2,11 +2,14 @@ import crypto from 'node:crypto';
 import { getDatabase } from '../../06_DATABASE/connection.js';
 import type {
   ProxyItem,
+  ProxyProtocol,
   CreateProxyDTO,
   UpdateProxyDTO,
+  ProxyTestRequest,
   ProxyTestResult,
   ProxyStatus,
 } from '../../10_CONFIG/shared/types/proxy.js';
+import { parseUniversalProxyString as parseSharedUniversalProxyString } from '../../10_CONFIG/shared/utils/proxy-parser.js';
 import { encryptData, decryptData } from '../../08_SECURITY/encryption.js';
 import { logActivity } from '../../07_BACKEND/services/audit-service.js';
 import { testProxy } from './proxy-test-service.js';
@@ -235,7 +238,7 @@ export function deleteProxy(id: string): boolean {
   return true;
 }
 
-export async function testProxyConnection(dto: Partial<CreateProxyDTO>): Promise<ProxyTestResult> {
+export async function testProxyConnection(dto: ProxyTestRequest): Promise<ProxyTestResult> {
   return await testProxy(dto);
 }
 
@@ -257,112 +260,96 @@ export async function testAndSaveProxyStatus(id: string): Promise<ProxyTestResul
   const db = getDatabase();
   const now = new Date().toISOString();
   const status: ProxyStatus = result.success ? 'CONNECTED' : 'FAILED';
+  const nextProtocol = result.success && result.detectedProtocol ? result.detectedProtocol : proxy.protocol;
 
   db.prepare(`
     UPDATE proxies 
-    SET status = ?, latency_ms = ?, country_region = COALESCE(?, country_region), country_name = COALESCE(?, country_name), public_ip = COALESCE(?, public_ip), last_tested_at = ?, updated_at = ?
+    SET protocol = ?, status = ?, latency_ms = ?, country_region = COALESCE(?, country_region), country_name = COALESCE(?, country_name), public_ip = COALESCE(?, public_ip), last_tested_at = ?, updated_at = ?
     WHERE id = ?
-  `).run(status, result.latencyMs, result.countryCode || null, result.country || null, result.ip || null, now, now, id);
+  `).run(nextProtocol, status, result.latencyMs, result.countryCode || null, result.country || null, result.ip || null, now, now, id);
 
   return result;
 }
 
+export type ParsedUniversalProxyDTO = CreateProxyDTO & { protocolExplicit: boolean };
+
 /**
- * Universal Proxy String Parser
- * Handles:
- * 1. ip:port:username:password
- * 2. username:password@ip:port
- * 3. protocol://username:password@ip:port
- * 4. protocol://ip:port:username:password
- * 5. ip:port
+ * Universal Proxy String Parser (delegates to single-source shared parser)
  */
-export function parseUniversalProxyString(raw: string): CreateProxyDTO | null {
-  if (!raw || typeof raw !== 'string') return null;
-  const str = raw.trim();
-  if (!str) return null;
+export function parseUniversalProxyString(raw: string): ParsedUniversalProxyDTO | null {
+  const parsed = parseSharedUniversalProxyString(raw);
+  if (!parsed) return null;
 
-  let protocol: ProxyItem['protocol'] = 'http';
-  let host = '';
-  let port = 0;
-  let username: string | undefined;
-  let password: string | undefined;
-
-  let clean = str;
-
-  // Check URL scheme
-  const schemeMatch = clean.match(/^([a-zA-Z0-9]+):\/\/(.*)$/);
-  if (schemeMatch) {
-    const scheme = schemeMatch[1].toLowerCase();
-    if (scheme === 'http' || scheme === 'https' || scheme === 'socks4' || scheme === 'socks5') {
-      protocol = scheme as ProxyItem['protocol'];
-    }
-    clean = schemeMatch[2];
-  }
-
-  // Format 1: user:pass@host:port
-  if (clean.includes('@')) {
-    const [authPart, hostPart] = clean.split('@');
-    if (authPart && hostPart) {
-      const [u, ...pParts] = authPart.split(':');
-      username = u;
-      password = pParts.join(':');
-
-      const [h, p] = hostPart.split(':');
-      host = h;
-      port = parseInt(p, 10);
-    }
-  } else if (clean.includes(':')) {
-    const parts = clean.split(':');
-    if (parts.length === 2) {
-      // host:port
-      host = parts[0];
-      port = parseInt(parts[1], 10);
-    } else if (parts.length >= 4) {
-      // host:port:user:pass
-      host = parts[0];
-      port = parseInt(parts[1], 10);
-      username = parts[2];
-      password = parts.slice(3).join(':');
-    } else if (parts.length === 3) {
-      host = parts[0];
-      port = parseInt(parts[1], 10);
-      username = parts[2];
-    }
-  }
-
-  if (!host || Number.isNaN(port) || port <= 0 || port > 65535) {
-    return null;
-  }
-
-  const name = `${protocol.toUpperCase()} · ${host}:${port}`;
+  const formattedHost = parsed.host.includes(':') && !parsed.host.startsWith('[') ? `[${parsed.host}]` : parsed.host;
+  const name = `${parsed.protocol.toUpperCase()} · ${formattedHost}:${parsed.port}`;
 
   return {
     name,
-    protocol,
-    host: host.trim(),
-    port,
-    username: username ? username.trim() : undefined,
-    password: password ? password.trim() : undefined,
+    protocol: parsed.protocol,
+    protocolExplicit: parsed.protocolExplicit,
+    host: parsed.host,
+    port: parsed.port,
+    username: parsed.username,
+    password: parsed.password,
   };
 }
 
 /**
- * Parses raw proxy string, saves to database, tests latency, and returns the record.
+ * Parses raw proxy string, tests latency (auto-detecting protocol when omitted),
+ * saves to database with the verified working protocol, and returns the record.
  */
-export async function parseAndCreateProxy(rawString: string, customName?: string): Promise<{ proxy: ProxyItem; testResult: ProxyTestResult }> {
+export async function parseAndCreateProxy(
+  rawString: string,
+  customName?: string,
+  options?: { allowPrivateTargets?: boolean; probeTarget?: { host: string; port: number; useTls?: boolean; resolveGeo?: boolean } }
+): Promise<{ proxy: ProxyItem; testResult: ProxyTestResult }> {
   const parsed = parseUniversalProxyString(rawString);
   if (!parsed) {
-    throw new Error('Invalid proxy format. Supported formats: ip:port:user:pass, http://user:pass@ip:port, or ip:port');
+    throw new Error('Invalid proxy format. Supported formats: host:port:user:pass, protocol://user:pass@host:port, user:pass@host:port, or host:port');
   }
 
-  if (customName?.trim()) {
-    parsed.name = customName.trim();
-  }
+  const testResult = await testProxy(
+    {
+      host: parsed.host,
+      port: parsed.port,
+      protocol: parsed.protocol,
+      username: parsed.username,
+      password: parsed.password,
+      autoDetectProtocol: !parsed.protocolExplicit,
+    },
+    options
+  );
 
-  const proxy = createProxy(parsed);
-  const testResult = await testAndSaveProxyStatus(proxy.id);
+  const resolvedProtocol: ProxyProtocol =
+    testResult.success && testResult.detectedProtocol ? testResult.detectedProtocol : parsed.protocol;
+  const formattedHost = parsed.host.includes(':') && !parsed.host.startsWith('[') ? `[${parsed.host}]` : parsed.host;
+  const finalName = customName?.trim() || `${resolvedProtocol.toUpperCase()} · ${formattedHost}:${parsed.port}`;
 
-  const updatedProxy = getProxyById(proxy.id) ?? proxy;
+  const proxy = createProxy({
+    name: finalName,
+    protocol: resolvedProtocol,
+    host: parsed.host,
+    port: parsed.port,
+    username: parsed.username,
+    password: parsed.password,
+    countryRegion: testResult.countryCode,
+    countryName: testResult.country,
+    city: testResult.city,
+    ip: testResult.ip,
+  });
+
+  const db = getDatabase();
+  const now = new Date().toISOString();
+  const status: ProxyStatus = testResult.success ? 'CONNECTED' : 'FAILED';
+  db.prepare('UPDATE proxies SET status = ?, latency_ms = ?, last_tested_at = ?, updated_at = ? WHERE id = ?').run(
+    status,
+    testResult.latencyMs,
+    now,
+    now,
+    proxy.id
+  );
+
+  const updatedProxy = getProxyById(proxy.id) ?? { ...proxy, status, latencyMs: testResult.latencyMs };
   return { proxy: updatedProxy, testResult };
 }
 

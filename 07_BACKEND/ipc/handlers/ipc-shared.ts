@@ -1,6 +1,6 @@
 import { getAccountSession } from '../../../08_SECURITY/account-service.js';
 import { VALID_BILLING_CYCLES, type BillingCycleType } from '../../../10_CONFIG/shared/types/commercial.js';
-import type { CreateProxyDTO } from '../../../10_CONFIG/shared/types/proxy.js';
+import type { ProxyTestRequest } from '../../../10_CONFIG/shared/types/proxy.js';
 import { getActiveUserId } from '../../commercial/session-context.js';
 
 export function toErrMsg(err: unknown): string {
@@ -27,7 +27,7 @@ export function getActiveOwnerId(): string {
   return 'SYSTEM_OWNER';
 }
 
-export type ProxiesTestInput = Partial<CreateProxyDTO> & { proxyId?: string; id?: string };
+export type ProxiesTestInput = ProxyTestRequest;
 
 export interface ManualUpiPaymentInput {
   plan_id?: string;

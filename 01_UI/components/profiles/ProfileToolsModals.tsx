@@ -2,6 +2,7 @@ import type React from 'react';
 import { useState, memo } from 'react';
 import { Shield, Activity, Play, Sparkles, Cookie } from 'lucide-react';
 import type { Profile } from '../../../10_CONFIG/shared/types/profile.js';
+import { parseUniversalProxyString } from '../../../10_CONFIG/shared/utils/proxy-parser.js';
 import { CountryFlag } from '../CountryFlag.js';
 
 export type WarmerDepth = 'quick' | 'standard' | 'deep';
@@ -9,6 +10,7 @@ export type WarmerDepth = 'quick' | 'standard' | 'deep';
 interface RawProxyTestResult {
   success: boolean;
   latencyMs?: number;
+  detectedProtocol?: string;
   country?: string;
   countryCode?: string;
   errorMessage?: string;
@@ -86,14 +88,26 @@ export const UniversalProxyModal: React.FC<UniversalProxyModalProps> = memo(({
               type="text"
               value={rawProxyInput}
               onChange={(e) => setRawProxyInput(e.target.value)}
-              placeholder="123.45.67.89:8080:username:password"
+              placeholder="host:port:user:pass, user:pass@host:port, socks5://..., [ipv6]:port"
               className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-mono focus:border-teal-500 focus:outline-none"
             />
-            <p className="text-[10px] text-slate-400 mt-1">
-              Formats: <code className="text-teal-500">ip:port:user:pass</code>,{' '}
-              <code className="text-teal-500">http://user:pass@ip:port</code>, or{' '}
-              <code className="text-teal-500">ip:port</code>
-            </p>
+            {(() => {
+              const preview = rawProxyInput.trim() ? parseUniversalProxyString(rawProxyInput) : null;
+              if (preview) {
+                return (
+                  <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono mt-1">
+                    Parsed: {preview.protocolExplicit ? preview.protocol.toUpperCase() : 'AUTO (HTTP→SOCKS5→HTTPS→SOCKS4)'} • {preview.host}:{preview.port}
+                    {preview.username ? ` • user=${preview.username}` : ''}
+                  </p>
+                );
+              }
+              return (
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Supports <code className="text-teal-500">host:port:user:pass</code>, <code className="text-teal-500">user:pass@host:port</code>,{' '}
+                  <code className="text-teal-500">socks5://</code>, <code className="text-teal-500">https://</code>, <code className="text-teal-500">socks4://</code>
+                </p>
+              );
+            })()}
           </div>
 
           {rawTestResult && (
@@ -107,7 +121,11 @@ export const UniversalProxyModal: React.FC<UniversalProxyModalProps> = memo(({
               <div className="flex items-center space-x-2">
                 <CountryFlag countryCode={rawTestResult.countryCode || 'US'} className="text-lg" />
                 <div>
-                  <div className="font-bold">{rawTestResult.success ? '● Proxy Live & Ready' : '● Connection Failed'}</div>
+                  <div className="font-bold">
+                    {rawTestResult.success
+                      ? `● Proxy Live${rawTestResult.detectedProtocol ? ` (${rawTestResult.detectedProtocol.toUpperCase()})` : ' & Ready'}`
+                      : '● Connection Failed'}
+                  </div>
                   <div className="text-[10px] opacity-80">
                     {rawTestResult.success
                       ? `${rawTestResult.country || 'Location'} • ${rawTestResult.latencyMs} ms latency`

@@ -128,7 +128,7 @@ export function resolveProxyRelayPlan(input: {
       (typeof input.password === 'string' && input.password.length > 0)
   );
 
-  if (protocol === 'socks5' || (protocol === 'socks4' && hasCredentials)) {
+  if (protocol === 'socks5' || protocol === 'socks4') {
     return { protocol, host: cleanHost, port, hasCredentials, relayKind: 'socks5-relay' };
   }
   if (protocol === 'https' || hasCredentials) {

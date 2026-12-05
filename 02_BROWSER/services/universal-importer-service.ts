@@ -6,6 +6,7 @@ import { createProxy } from './proxy-service.js';
 import { getDefaultProfileSettings, generateConsistentEnvironmentSettings } from '../../10_CONFIG/shared/constants/defaults.js';
 import { logActivity } from '../../07_BACKEND/services/audit-service.js';
 import type { CookieItem } from '../../10_CONFIG/shared/types/cookie.js';
+import { parseUniversalProxyString } from '../../10_CONFIG/shared/utils/proxy-parser.js';
 import { createLogger } from '../../07_BACKEND/utils/logger.js';
 
 const log = createLogger('universal-importer-service');
@@ -594,23 +595,15 @@ function parseDelimitedLine(line: string, index: number): ParsedAccountItem | nu
 
 function parseProxyString(raw: string): ParsedProxyInfo | undefined {
   try {
-    let clean = raw.trim();
-    let protocol: 'http' | 'https' | 'socks4' | 'socks5' = 'http';
-
-    if (clean.includes('://')) {
-      const proto = clean.split('://')[0].toLowerCase();
-      if (proto.startsWith('socks5')) protocol = 'socks5';
-      else if (proto.startsWith('socks4')) protocol = 'socks4';
-      else if (proto.startsWith('https')) protocol = 'https';
-      clean = clean.split('://')[1];
-    }
-
-    const parts = clean.split(':');
-    if (parts.length >= 4) {
-      return { protocol, host: parts[0], port: parseInt(parts[1], 10) || 8080, username: parts[2], password: parts[3] };
-    } else if (parts.length >= 2) {
-      return { protocol, host: parts[0], port: parseInt(parts[1], 10) || 8080 };
-    }
+    const parsed = parseUniversalProxyString(raw);
+    if (!parsed) return undefined;
+    return {
+      protocol: parsed.protocol,
+      host: parsed.host,
+      port: parsed.port,
+      username: parsed.username,
+      password: parsed.password,
+    };
   } catch (err) {
     log.debug('universal-importer proxy string parse failed', { err });
   }

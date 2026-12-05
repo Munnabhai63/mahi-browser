@@ -4,6 +4,7 @@ import { FolderOpen, Globe2, Plus, RefreshCw, Trash2, Wifi } from 'lucide-react'
 import type { BrowserEngine, ProfileSettings } from '../../../../10_CONFIG/shared/types/profile.js';
 import type { ExtensionItem } from '../../../../10_CONFIG/shared/types/extension.js';
 import type { ProxyItem, ProxyProtocol } from '../../../../10_CONFIG/shared/types/proxy.js';
+import { parseUniversalProxyString } from '../../../../10_CONFIG/shared/utils/proxy-parser.js';
 import { LANGUAGES, TIMEZONES } from '../../../../10_CONFIG/shared/constants/defaults.js';
 import { ToggleSwitchRow, LabeledSelect } from './ToggleSwitchRow.js';
 
@@ -287,11 +288,26 @@ export const ProxyTab: React.FC<{
   const [host, setHost] = useState('');
   const [port, setPort] = useState('8080');
   const [protocol, setProtocol] = useState<ProxyProtocol>('http');
+  const [protocolExplicit, setProtocolExplicit] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isBusy, setIsBusy] = useState(false);
+  const [customTestBanner, setCustomTestBanner] = useState<{ success: boolean; message: string } | null>(null);
 
   const selectedProxy = proxies.find((p) => p.id === settings.network?.proxyId);
+
+  const applySmartProxyText = (text: string) => {
+    const parsed = parseUniversalProxyString(text);
+    if (!parsed) return false;
+    setProtocol(parsed.protocol);
+    setProtocolExplicit(parsed.protocolExplicit);
+    setHost(parsed.host);
+    setPort(String(parsed.port));
+    setUsername(parsed.username ?? '');
+    setPassword(parsed.password ?? '');
+    setCustomTestBanner(null);
+    return true;
+  };
 
   return (
     <div className="space-y-5">
@@ -378,8 +394,12 @@ export const ProxyTab: React.FC<{
                 id="edit-proxy-paste"
                 type="text"
                 value={rawPaste}
-                onChange={(e) => setRawPaste(e.target.value)}
-                placeholder="Paste host:port:user:pass or socks5://user:pass@host:port"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRawPaste(val);
+                  applySmartProxyText(val);
+                }}
+                placeholder="Paste host:port:user:pass, user:pass@host:port, or socks5://..."
                 className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
               />
               <button
@@ -396,7 +416,7 @@ export const ProxyTab: React.FC<{
                 }}
                 className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-40"
               >
-                Paste & Bind
+                Paste &amp; Bind
               </button>
             </div>
 
@@ -405,7 +425,11 @@ export const ProxyTab: React.FC<{
                 id="edit-proxy-proto"
                 label="Protocol"
                 value={protocol}
-                onChange={(v) => setProtocol(v as ProxyProtocol)}
+                onChange={(v) => {
+                  setProtocol(v as ProxyProtocol);
+                  setProtocolExplicit(true);
+                  setCustomTestBanner(null);
+                }}
                 options={[
                   { value: 'http', label: 'HTTP' },
                   { value: 'https', label: 'HTTPS' },
@@ -421,8 +445,17 @@ export const ProxyTab: React.FC<{
                   id="edit-proxy-host"
                   type="text"
                   value={host}
-                  onChange={(e) => setHost(e.target.value)}
-                  placeholder="127.0.0.1"
+                  onChange={(e) => {
+                    setHost(e.target.value);
+                    setCustomTestBanner(null);
+                  }}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text') || '';
+                    if (applySmartProxyText(pasted)) {
+                      e.preventDefault();
+                    }
+                  }}
+                  placeholder="127.0.0.1 or paste proxy"
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
@@ -438,7 +471,44 @@ export const ProxyTab: React.FC<{
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
-              <div className="flex items-end">
+              <div className="flex items-end gap-1.5">
+                <button
+                  type="button"
+                  disabled={isBusy || !host.trim()}
+                  onClick={async () => {
+                    const numPort = Number.parseInt(port, 10) || 8080;
+                    const api = typeof window !== 'undefined' ? window.mahiAPI : undefined;
+                    if (!api?.testProxy) return;
+                    setIsBusy(true);
+                    setCustomTestBanner(null);
+                    try {
+                      const res = await api.testProxy({
+                        protocol,
+                        host: host.trim(),
+                        port: numPort,
+                        username: username.trim() || undefined,
+                        password: password || undefined,
+                        autoDetectProtocol: !protocolExplicit,
+                      });
+                      const resolvedProto = res.success && res.detectedProtocol ? res.detectedProtocol : protocol;
+                      if (res.success && res.detectedProtocol && res.detectedProtocol !== protocol) {
+                        setProtocol(res.detectedProtocol);
+                        setProtocolExplicit(true);
+                      }
+                      setCustomTestBanner({
+                        success: res.success,
+                        message: res.success
+                          ? `Live (${resolvedProto.toUpperCase()}) · ${res.ip || host.trim()} · ${res.latencyMs}ms`
+                          : res.errorMessage || 'Proxy check failed',
+                      });
+                    } finally {
+                      setIsBusy(false);
+                    }
+                  }}
+                  className="py-2 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-800 dark:text-slate-100 text-xs font-semibold disabled:opacity-40 shrink-0"
+                >
+                  Check
+                </button>
                 <button
                   type="button"
                   disabled={isBusy || !host.trim()}
@@ -446,9 +516,26 @@ export const ProxyTab: React.FC<{
                     const numPort = Number.parseInt(port, 10) || 8080;
                     setIsBusy(true);
                     try {
+                      let finalProto: ProxyProtocol = protocol;
+                      const api = typeof window !== 'undefined' ? window.mahiAPI : undefined;
+                      if (!protocolExplicit && api?.testProxy) {
+                        const probe = await api.testProxy({
+                          protocol,
+                          host: host.trim(),
+                          port: numPort,
+                          username: username.trim() || undefined,
+                          password: password || undefined,
+                          autoDetectProtocol: true,
+                        });
+                        if (probe.success && probe.detectedProtocol) {
+                          finalProto = probe.detectedProtocol;
+                          setProtocol(probe.detectedProtocol);
+                          setProtocolExplicit(true);
+                        }
+                      }
                       await onCreateAndAssignProxy({
-                        name: `${protocol.toUpperCase()} ${host.trim()}:${numPort}`,
-                        protocol,
+                        name: `${finalProto.toUpperCase()} ${host.trim()}:${numPort}`,
+                        protocol: finalProto,
                         host: host.trim(),
                         port: numPort,
                         ...(username.trim() ? { username: username.trim() } : {}),
@@ -457,16 +544,30 @@ export const ProxyTab: React.FC<{
                       setHost('');
                       setUsername('');
                       setPassword('');
+                      setProtocolExplicit(false);
+                      setCustomTestBanner(null);
                     } finally {
                       setIsBusy(false);
                     }
                   }}
-                  className="w-full py-2 px-3 rounded-xl bg-slate-900 dark:bg-slate-700 hover:opacity-90 text-white text-xs font-semibold disabled:opacity-40"
+                  className="flex-1 py-2 px-3 rounded-xl bg-slate-900 dark:bg-slate-700 hover:opacity-90 text-white text-xs font-semibold disabled:opacity-40"
                 >
                   Save Proxy
                 </button>
               </div>
             </div>
+
+            {customTestBanner && (
+              <div
+                className={`px-3 py-2 rounded-lg text-[11px] font-medium border ${
+                  customTestBanner.success
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {customTestBanner.message}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>

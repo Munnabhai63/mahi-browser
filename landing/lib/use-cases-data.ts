@@ -403,6 +403,6 @@ export const USE_CASE_HUB_FAQS: readonly UseCaseFaq[] = [
   {
     question: 'How fast can I test MAHI Browser across these workflows?',
     answer:
-      'Download MAHI Browser v1.7.1 on Windows, macOS, or Linux and create up to 15 full-featured local profiles free forever with zero credit card required.',
+      'Download MAHI Browser v1.7.2 on Windows, macOS, or Linux and create up to 15 full-featured local profiles free forever with zero credit card required.',
   },
 ];

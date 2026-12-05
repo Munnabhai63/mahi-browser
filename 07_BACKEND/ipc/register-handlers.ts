@@ -18,7 +18,6 @@ import {
 import { startAccountStatusScheduler } from '../../08_SECURITY/account-service.js';
 import { initCloudSync } from '../../08_SECURITY/cloud-sync-service.js';
 import { sanitizeError } from '../../08_SECURITY/sanitizer.js';
-import type { CreateProxyDTO } from '../../10_CONFIG/shared/types/proxy.js';
 import { APP_VERSION } from '../../10_CONFIG/shared/version.js';
 import { addLogListener } from '../services/audit-service.js';
 import { cleanProfileCaches, type CleanCacheResult } from '../services/profile-cache-cleaner.js';
@@ -85,12 +84,13 @@ export async function handleProxiesTest(dto: ProxiesTestInput) {
           }
         }
 
-        const testDto: Partial<CreateProxyDTO> = {
+        const testDto: ProxiesTestInput = {
           protocol: dto.protocol || savedProxy.protocol,
           host: dto.host || savedProxy.host,
           port: dto.port ? Number(dto.port) : savedProxy.port,
           username: dto.username !== undefined ? dto.username : (savedProxy.username || undefined),
           password: password || undefined,
+          ...(dto.autoDetectProtocol !== undefined ? { autoDetectProtocol: dto.autoDetectProtocol } : {}),
         };
 
         return await testProxyConnection(testDto);

@@ -66,9 +66,17 @@ export interface UpdateProxyDTO {
   notes?: string;
 }
 
+export interface ProxyTestRequest extends Partial<CreateProxyDTO> {
+  proxyId?: string;
+  id?: string;
+  /** When true, falls back through http -> socks5 -> https -> socks4 if protocol was omitted. */
+  autoDetectProtocol?: boolean;
+}
+
 export interface ProxyTestResult {
   success: boolean;
   latencyMs: number;
+  detectedProtocol?: ProxyProtocol;
   ip?: string;
   country?: string;
   countryCode?: string;

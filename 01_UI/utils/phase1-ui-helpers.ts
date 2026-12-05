@@ -4,6 +4,8 @@
  * Web Dashboard (ProfilesPage), and automated parity tests.
  */
 
+import { parseUniversalProxyString } from '../../10_CONFIG/shared/utils/proxy-parser.js';
+
 export type SupportedProxyProtocol = 'http' | 'https' | 'socks4' | 'socks5';
 
 export interface ParsedProxyInput {
@@ -15,69 +17,18 @@ export interface ParsedProxyInput {
 }
 
 /**
- * 1-Click Smart Proxy Parser (GoLogin Section 3.C parity)
- * Supports:
- * - host:port
- * - host:port:user:pass
- * - user:pass@host:port
- * - proto://user:pass@host:port (with URI-encoded passwords and trailing slashes)
+ * 1-Click Smart Proxy Parser delegating to single-source parseUniversalProxyString.
  */
 export function parseProxyInput(input: string): ParsedProxyInput | null {
-  let s = (input || '').trim().replace(/^["']|["']$/g, '');
-  if (!s) return null;
-
-  let protocol: SupportedProxyProtocol = 'http';
-
-  // 1. Detect protocol prefix first
-  const protoMatch = s.match(/^(https?|socks[45]?):\/\//i);
-  if (protoMatch) {
-    const p = protoMatch[1].toLowerCase();
-    if (p === 'http' || p === 'https' || p === 'socks4' || p === 'socks5') {
-      protocol = p;
-    }
-    s = s.slice(protoMatch[0].length);
-  }
-
-  // 2. Remove trailing slashes or URL path segments
-  s = s.replace(/\/+.*$/, '');
-
-  let username = '';
-  let password = '';
-
-  // 3. Detect user:pass@host:port format
-  const atIdx = s.indexOf('@');
-  if (atIdx > 0) {
-    const creds = s.slice(0, atIdx);
-    s = s.slice(atIdx + 1);
-    const [u, ...pParts] = creds.split(':');
-    try {
-      username = decodeURIComponent(u || '');
-      password = decodeURIComponent(pParts.join(':') || '');
-    } catch {
-      username = u || '';
-      password = pParts.join(':') || '';
-    }
-  }
-
-  // 4. Parse host:port or host:port:user:pass
-  const parts = s.split(':');
-  if (parts.length >= 2) {
-    const host = parts[0].trim();
-    const port = parseInt(parts[1].trim(), 10);
-    if (parts.length >= 4 && atIdx === -1) {
-      username = parts[2].trim();
-      password = parts.slice(3).join(':').trim();
-    }
-    return {
-      protocol,
-      host,
-      port,
-      username: username || undefined,
-      password: password || undefined,
-    };
-  }
-
-  return null;
+  const parsed = parseUniversalProxyString(input);
+  if (!parsed) return null;
+  return {
+    protocol: parsed.protocol,
+    host: parsed.host,
+    port: parsed.port,
+    username: parsed.username,
+    password: parsed.password,
+  };
 }
 
 export type LatencyBadgeKind = 'timeout' | 'fast' | 'moderate' | 'untested';

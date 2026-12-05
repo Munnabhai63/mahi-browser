@@ -210,7 +210,7 @@ export const COMPETITOR_ALTERNATIVES: Record<CompetitorSlug, CompetitorProfile> 
       },
       {
         title: 'Run MAHI Bulk Profile Importer',
-        detail: 'Open MAHI Browser v1.7.1, select Import Profiles, and drop your cookie/proxy list (supports user:pass@host:port).',
+        detail: 'Open MAHI Browser v1.7.2, select Import Profiles, and drop your cookie/proxy list (supports user:pass@host:port).',
       },
       {
         title: 'Bind Bayesian OS Fingerprint',
@@ -316,7 +316,7 @@ export const COMPETITOR_ALTERNATIVES: Record<CompetitorSlug, CompetitorProfile> 
           'Yes. Growth and Ultimate plans include Visual RPA Studio, automated Cookie Warmer & Session Healer, multi-window Synchronizer, and full Playwright/Puppeteer Local API automation.',
       },
       {
-        question: 'Why switch from AdsPower SunBrowser to MAHI Browser v1.7.1?',
+        question: 'Why switch from AdsPower SunBrowser to MAHI Browser v1.7.2?',
         answer:
           'MAHI keeps upstream parity at Chromium 138 + Camoufox C++ and removes CDP Runtime.enable leaks cleanly while costing ₹1,499 ($24)/year for unlimited local profiles instead of escalating monthly profile tiers.',
       },

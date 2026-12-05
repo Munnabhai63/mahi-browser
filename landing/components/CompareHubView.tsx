@@ -103,7 +103,7 @@ export default function CompareHubView() {
                     Capability
                   </th>
                   <th className="p-4 font-semibold text-zinc-900 bg-red-50/40 border-x border-red-200/50 min-w-[200px]">
-                    MAHI Browser v1.7.1
+                    MAHI Browser v1.7.2
                   </th>
                   <th className="p-4 font-semibold min-w-[140px]">GoLogin</th>
                   <th className="p-4 font-semibold min-w-[140px]">AdsPower</th>

@@ -16,6 +16,7 @@ import type {
   ProxyItem,
   CreateProxyDTO,
   UpdateProxyDTO,
+  ProxyTestRequest,
   ProxyTestResult,
 } from './proxy.js';
 import type {
@@ -232,7 +233,7 @@ export interface MahiBrowserAPI {
   parseAndCreateProxy: (rawString: string, customName?: string) => Promise<{ proxy: ProxyItem; testResult: ProxyTestResult }>;
   updateProxy: (id: string, dto: UpdateProxyDTO) => Promise<ProxyItem>;
   deleteProxy: (id: string) => Promise<boolean>;
-  testProxy: (dto: Partial<CreateProxyDTO> & { proxyId?: string; id?: string }) => Promise<ProxyTestResult>;
+  testProxy: (dto: ProxyTestRequest) => Promise<ProxyTestResult>;
 
   // Commercial Proxy Catalog & Provider Platform (Phase 5)
   getProxyCatalog: (query?: ProxyCatalogQuery) => Promise<ProxyCatalogResult>;

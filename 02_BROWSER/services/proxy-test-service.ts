@@ -1,6 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
-import type { CreateProxyDTO, ProxyTestResult } from '../../10_CONFIG/shared/types/proxy.js';
+import type { CreateProxyDTO, ProxyProtocol, ProxyTestRequest, ProxyTestResult } from '../../10_CONFIG/shared/types/proxy.js';
 import { openSocks5TunnelSocket, Socks5Error } from '../socks-tunnel.js';
 import {
   ProxySecurityError,
@@ -297,16 +297,21 @@ function testHttpsConnectThroughProxy(
   username?: string,
   password?: string,
   timeoutMs = 7000,
-  connectHost?: string
+  connectHost?: string,
+  probeTarget: { host: string; port: number; useTls?: boolean } = { host: 'api.ipify.org', port: 443, useTls: true }
 ): Promise<{ success: boolean; latencyMs: number; publicIp?: string; error?: string; errorCode?: string }> {
   const startTime = Date.now();
   const targetAddress = connectHost || host;
+  const dstAuthorityHost = probeTarget.host.includes(':') && !probeTarget.host.startsWith('[') ? `[${probeTarget.host}]` : probeTarget.host;
+  const dstAuthority = `${dstAuthorityHost}:${probeTarget.port}`;
+  const useTlsTarget = probeTarget.useTls !== false;
 
   return new Promise((resolve) => {
     let isResolved = false;
-    const authHeader = username && password
-      ? `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`
-      : null;
+    const authHeader =
+      username !== undefined && username !== ''
+        ? `Basic ${Buffer.from(`${username}:${password ?? ''}`).toString('base64')}`
+        : null;
 
     const timer = setTimeout(() => {
       if (!isResolved) {
@@ -345,8 +350,7 @@ function testHttpsConnectThroughProxy(
     let rawSocket: net.Socket;
 
     const onConnectEstablished = () => {
-      // Send CONNECT to api.ipify.org:443
-      let connectReq = `CONNECT api.ipify.org:443 HTTP/1.1\r\nHost: api.ipify.org:443\r\n`;
+      let connectReq = `CONNECT ${dstAuthority} HTTP/1.1\r\nHost: ${dstAuthority}\r\n`;
       if (authHeader) {
         connectReq += `Proxy-Authorization: ${authHeader}\r\n`;
       }
@@ -376,14 +380,18 @@ function testHttpsConnectThroughProxy(
           }
 
           if (statusLine.includes('200')) {
+            if (!useTlsTarget) {
+              finish({ success: true, latencyMs: Date.now() - startTime });
+              return;
+            }
             // Tunnel is established! Upgrade socket to TLS to read public IP from api.ipify.org
             try {
               const tlsSocket = tls.connect({
                 socket: rawSocket,
-                servername: 'api.ipify.org',
+                servername: probeTarget.host,
                 rejectUnauthorized: true,
               }, () => {
-                tlsSocket.write(`GET /?format=json HTTP/1.1\r\nHost: api.ipify.org\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n`);
+                tlsSocket.write(`GET /?format=json HTTP/1.1\r\nHost: ${probeTarget.host}\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n`);
               });
 
               let body = '';
@@ -410,7 +418,6 @@ function testHttpsConnectThroughProxy(
               });
 
               tlsSocket.on('error', () => {
-                // If TLS failed but CONNECT succeeded, proxy is still alive
                 finish({ success: true, latencyMs: Date.now() - startTime });
               });
             } catch {
@@ -465,31 +472,46 @@ function testHttpsConnectThroughProxy(
 }
 
 /**
- * Performs native RFC 1928 / RFC 1929 SOCKS5 handshake through the proxy, then
- * upgrades to TLS to retrieve the real public exit IP visible to websites.
+ * Performs native RFC 1928 / RFC 1929 SOCKS5 or SOCKS4/4a handshake through the proxy, then
+ * upgrades to TLS (unless probeTarget.useTls === false) to retrieve public exit IP.
  */
-async function testSocks5ThroughProxy(
+async function testSocksThroughProxy(
   host: string,
   port: number,
+  socksVersion: 4 | 5 = 5,
   username?: string,
   password?: string,
   timeoutMs = 7000,
-  connectHost?: string
+  connectHost?: string,
+  probeTarget: { host: string; port: number; useTls?: boolean } = { host: 'api.ipify.org', port: 443, useTls: true }
 ): Promise<{ success: boolean; latencyMs: number; publicIp?: string; error?: string; errorCode?: string }> {
   const startTime = Date.now();
   const targetAddress = connectHost || host;
+  const useTlsTarget = probeTarget.useTls !== false;
   try {
     const { socket, initialData } = await openSocks5TunnelSocket({
       proxyHost: targetAddress,
       proxyPort: port,
-      targetHost: 'api.ipify.org',
-      targetPort: 443,
+      targetHost: probeTarget.host,
+      targetPort: probeTarget.port,
       username,
       password,
+      socksVersion,
       timeoutMs,
     });
     if (initialData.length > 0) {
       socket.unshift(initialData);
+    }
+
+    if (!useTlsTarget) {
+      try {
+        socket.destroy();
+      } catch (destroyErr) {
+        log.debug('SOCKS test non-TLS socket destroy skipped', {
+          err: destroyErr instanceof Error ? destroyErr.message : String(destroyErr),
+        });
+      }
+      return { success: true, latencyMs: Date.now() - startTime };
     }
 
     return await new Promise((resolve) => {
@@ -516,7 +538,7 @@ async function testSocks5ThroughProxy(
       };
 
       const tlsTimer = setTimeout(() => {
-        // SOCKS5 CONNECT succeeded; return success even if exit IP lookup stalled
+        // SOCKS CONNECT succeeded; return success even if exit IP lookup stalled
         done({ success: true, latencyMs: Date.now() - startTime });
       }, Math.min(3500, timeoutMs));
 
@@ -525,12 +547,12 @@ async function testSocks5ThroughProxy(
         tlsSocket = tls.connect(
           {
             socket,
-            servername: 'api.ipify.org',
+            servername: probeTarget.host,
             rejectUnauthorized: process.env.MAHI_ALLOW_SELF_SIGNED_PROXY !== '1',
           },
           () => {
             tlsSocket.write(
-              'GET /?format=json HTTP/1.1\r\nHost: api.ipify.org\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n'
+              `GET /?format=json HTTP/1.1\r\nHost: ${probeTarget.host}\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n`
             );
           }
         );
@@ -543,7 +565,7 @@ async function testSocks5ThroughProxy(
             err: destroyErr instanceof Error ? destroyErr.message : String(destroyErr),
           });
         }
-        log.debug('SOCKS5 test TLS upgrade skipped; CONNECT already succeeded', {
+        log.debug('SOCKS test TLS upgrade skipped; CONNECT already succeeded', {
           err: tlsErr instanceof Error ? tlsErr.message : String(tlsErr),
         });
         resolve({ success: true, latencyMs: Date.now() - startTime });
@@ -592,21 +614,36 @@ async function testSocks5ThroughProxy(
       success: false,
       latencyMs: Date.now() - startTime,
       errorCode: 'CONNECTION_FAILED',
-      error: err instanceof Error ? err.message : 'SOCKS5 connection failed',
+      error: err instanceof Error ? err.message : `SOCKS${socksVersion} connection failed`,
     };
   }
 }
 
+export interface TestProxyOptions {
+  allowPrivateTargets?: boolean;
+  lookupFn?: ProxyDnsLookupFn;
+  autoDetectProtocol?: boolean;
+  probeTimeoutMs?: number;
+  probeTarget?: { host: string; port: number; useTls?: boolean; resolveGeo?: boolean };
+}
+
 /**
  * Master Proxy Testing & Geolocation Service
+ * Supports all 4 protocols (HTTP, HTTPS, SOCKS5, SOCKS4) and smart fallback auto-detection.
  */
 export async function testProxy(
-  dto: Partial<CreateProxyDTO>,
-  options?: { allowPrivateTargets?: boolean; lookupFn?: ProxyDnsLookupFn }
+  dto: ProxyTestRequest,
+  options?: TestProxyOptions
 ): Promise<ProxyTestResult> {
-  const host = dto.host?.trim();
+  const host = dto.host?.trim().replace(/^\[|\]$/g, '');
   const port = Number(dto.port);
-  const protocol = (dto.protocol || 'http').toLowerCase();
+  const rawProto = (dto.protocol || 'http').toLowerCase();
+  const initialProtocol: ProxyProtocol =
+    rawProto === 'https' || rawProto === 'socks4' || rawProto === 'socks5' ? rawProto : 'http';
+  const autoDetect = Boolean(options?.autoDetectProtocol ?? dto.autoDetectProtocol);
+  const probeTimeoutMs = options?.probeTimeoutMs ?? 7000;
+  const fallbackTimeoutMs = Math.min(probeTimeoutMs, 4000);
+  const probeTarget = options?.probeTarget || { host: 'api.ipify.org', port: 443, useTls: true, resolveGeo: true };
 
   debugLog(`[ProxyTestService] Starting validation for: ${sanitizeProxyLog(dto)}`);
 
@@ -632,23 +669,47 @@ export async function testProxy(
     };
   }
 
-  // 2. Perform End-to-End Handshake Test based on Protocol (connecting to validated IP)
-  let testResult: { success: boolean; latencyMs: number; publicIp?: string; error?: string; errorCode?: string };
+  const probeSingleProtocol = (
+    proto: ProxyProtocol,
+    timeoutMs: number
+  ): Promise<{ success: boolean; latencyMs: number; publicIp?: string; error?: string; errorCode?: string }> => {
+    if (proto === 'socks5' || proto === 'socks4') {
+      const socksVersion: 4 | 5 = proto === 'socks4' ? 4 : 5;
+      debugLog(`[ProxyTestService] Testing SOCKS${socksVersion} handshake through ${proto}://${host}:${port}...`);
+      return testSocksThroughProxy(host, port, socksVersion, dto.username, dto.password, timeoutMs, connectHost, probeTarget);
+    }
+    debugLog(`[ProxyTestService] Testing ${proto.toUpperCase()} CONNECT through ${proto}://${host}:${port}...`);
+    return testHttpsConnectThroughProxy(host, port, proto, dto.username, dto.password, timeoutMs, connectHost, probeTarget);
+  };
 
-  if (protocol === 'socks5' || protocol === 'socks4') {
-    debugLog(`[ProxyTestService] Testing SOCKS5 handshake through ${protocol}://${host}:${port}...`);
-    testResult = await testSocks5ThroughProxy(host, port, dto.username, dto.password, 7000, connectHost);
-  } else {
-    debugLog(`[ProxyTestService] Testing HTTPS CONNECT through ${protocol}://${host}:${port}...`);
-    testResult = await testHttpsConnectThroughProxy(host, port, protocol, dto.username, dto.password, 7000, connectHost);
+  // 2. Perform End-to-End Handshake Test (with HTTP -> SOCKS5 -> HTTPS -> SOCKS4 fallback when autoDetect=true)
+  const candidateProtocols: ProxyProtocol[] = autoDetect
+    ? Array.from(new Set<ProxyProtocol>([initialProtocol, 'http', 'socks5', 'https', 'socks4']))
+    : initialProtocol === 'http' || initialProtocol === 'https'
+      ? [initialProtocol, initialProtocol === 'https' ? 'http' : 'https']
+      : [initialProtocol];
 
-    // If initial protocol failed, try alternate protocol (e.g. if configured as http, try https, or vice versa)
-    if (!testResult.success && testResult.errorCode !== 'AUTHENTICATION_FAILED') {
-      const altProtocol = protocol === 'https' ? 'http' : 'https';
-      debugLog(`[ProxyTestService] Retrying with alternate protocol (${altProtocol})...`);
-      const altResult = await testHttpsConnectThroughProxy(host, port, altProtocol, dto.username, dto.password, 4000, connectHost);
-      if (altResult.success) {
-        testResult = altResult;
+  let matchedProtocol: ProxyProtocol = initialProtocol;
+  let testResult = await probeSingleProtocol(candidateProtocols[0], probeTimeoutMs);
+
+  if (!testResult.success) {
+    const terminalErrors = new Set(['CONNECTION_REFUSED', 'DNS_FAILURE', 'AUTHENTICATION_FAILED']);
+    if (!terminalErrors.has(testResult.errorCode || '')) {
+      for (let i = 1; i < candidateProtocols.length; i++) {
+        const nextProto = candidateProtocols[i];
+        debugLog(`[ProxyTestService] Auto-detect fallback probing ${nextProto.toUpperCase()} on ${host}:${port}...`);
+        const attempt = await probeSingleProtocol(nextProto, fallbackTimeoutMs);
+        if (attempt.success) {
+          testResult = attempt;
+          matchedProtocol = nextProto;
+          debugLog(`[ProxyTestService] Auto-detected working protocol: ${nextProto.toUpperCase()}`);
+          break;
+        }
+        if (attempt.errorCode === 'AUTHENTICATION_FAILED') {
+          testResult = attempt;
+          matchedProtocol = nextProto;
+          break;
+        }
       }
     }
   }
@@ -663,20 +724,26 @@ export async function testProxy(
     };
   }
 
-  debugLog(`[ProxyTestService] Connection verified (${testResult.latencyMs}ms, Exit IP: ${testResult.publicIp || 'unknown'}). Resolving location...`);
+  debugLog(
+    `[ProxyTestService] Connection verified via ${matchedProtocol.toUpperCase()} (${testResult.latencyMs}ms, Exit IP: ${testResult.publicIp || 'unknown'}). Resolving location...`
+  );
 
-  // 3. Resolve Geolocation for the actual public exit IP
-  const targetIp = testResult.publicIp || host;
-  const geo = await resolveGeoLocation(targetIp);
+  // 3. Resolve Geolocation for the actual public exit IP (skip external GeoIP when probeTarget disables it in offline tests)
+  let geo: GeoLocationDetails | null = null;
+  if (probeTarget.resolveGeo !== false) {
+    const targetIp = testResult.publicIp || host;
+    geo = await resolveGeoLocation(targetIp);
+  }
 
   const countryCode = geo?.countryCode || 'US';
   const country = geo?.country || 'United States';
 
-  debugLog(`[ProxyTestService] Resolved Location: ${countryCode} - ${country} (Exit IP: ${geo?.ip || targetIp})`);
+  debugLog(`[ProxyTestService] Resolved Location: ${countryCode} - ${country} (Exit IP: ${geo?.ip || testResult.publicIp || host})`);
 
   return {
     success: true,
     latencyMs: testResult.latencyMs,
+    detectedProtocol: matchedProtocol,
     ip: geo?.ip || testResult.publicIp || host,
     countryCode,
     country,

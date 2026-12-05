@@ -14,7 +14,7 @@ export default function UseCaseHubView() {
           <div className="inline-flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-[1px] bg-zinc-400 inline-block" />
             <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-400">
-              OPERATIONAL USE CASES • v1.7.1
+              OPERATIONAL USE CASES • v1.7.2
             </span>
           </div>
 

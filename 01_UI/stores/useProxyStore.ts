@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ProxyItem, CreateProxyDTO, UpdateProxyDTO, ProxyTestResult } from '../../10_CONFIG/shared/types/proxy.js';
+import type { ProxyItem, CreateProxyDTO, UpdateProxyDTO, ProxyTestRequest, ProxyTestResult } from '../../10_CONFIG/shared/types/proxy.js';
 import { useToastStore } from './useToastStore.js';
 
 interface ProxyState {
@@ -11,7 +11,7 @@ interface ProxyState {
   parseAndCreateProxy: (rawString: string, customName?: string) => Promise<{ proxy: ProxyItem; testResult: ProxyTestResult } | null>;
   updateProxy: (id: string, dto: UpdateProxyDTO) => Promise<ProxyItem | null>;
   deleteProxy: (id: string) => Promise<boolean>;
-  testProxy: (dto: Partial<CreateProxyDTO> & { proxyId?: string; id?: string }) => Promise<ProxyTestResult>;
+  testProxy: (dto: ProxyTestRequest) => Promise<ProxyTestResult>;
 }
 
 export const useProxyStore = create<ProxyState>((set, get) => ({
@@ -126,7 +126,7 @@ export const useProxyStore = create<ProxyState>((set, get) => ({
     }
   },
 
-  testProxy: async (dto: Partial<CreateProxyDTO> & { proxyId?: string; id?: string }) => {
+  testProxy: async (dto: ProxyTestRequest) => {
     try {
       const result = await window.mahiAPI.testProxy(dto);
       if (result.success) {
