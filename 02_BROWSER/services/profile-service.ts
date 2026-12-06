@@ -12,6 +12,8 @@ import type {
   ProfileFilterOptions,
   ProfileStatus,
 } from '../../10_CONFIG/shared/types/profile.js';
+import { CHROMIUM_PRODUCTION_VERSION } from '../../10_CONFIG/engine-config.js';
+import { getDeterministicGreaseTriplet } from '../../10_CONFIG/shared/utils/fingerprint-coherence.js';
 import {
   deepMergeProfileSettings,
   getDefaultProfileSettings,
@@ -1002,6 +1004,19 @@ export function createAndroidMobileProfile(
   options: Partial<CreateProfileDTO> = {}
 ): Profile {
   const defaultSettings = getDefaultProfileSettings();
+  const chromeMajor = CHROMIUM_PRODUCTION_VERSION.split('.')[0] || '138';
+  const gpuByModel =
+    model === 'Galaxy S23'
+      ? { vendor: 'Qualcomm', renderer: 'Adreno (TM) 740' }
+      : model === 'Xiaomi 13'
+        ? { vendor: 'Qualcomm', renderer: 'Adreno (TM) 740' }
+        : { vendor: 'ARM', renderer: 'Mali-G710 MC10' };
+  const { greaseBrand, greaseVersion } = getDeterministicGreaseTriplet(`android:${model}`);
+  const brands = [
+    { brand: greaseBrand, version: greaseVersion },
+    { brand: 'Chromium', version: chromeMajor },
+    { brand: 'Google Chrome', version: chromeMajor },
+  ];
 
   const mobileSettings: PartialProfileSettings = {
     ...defaultSettings,
@@ -1011,12 +1026,23 @@ export function createAndroidMobileProfile(
       deviceScaleFactor: 2.625,
       colorDepth: 24,
     },
+    mobile: {
+      enable: true,
+      width: 412,
+      height: 915,
+      deviceScaleFactor: 2.625,
+    },
     browser: {
       ...defaultSettings.browser,
-      userAgent: `Mozilla/5.0 (Linux; Android 14; ${model}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36`,
+      version: CHROMIUM_PRODUCTION_VERSION,
+      userAgent: `Mozilla/5.0 (Linux; Android 14; ${model}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajor}.0.0.0 Mobile Safari/537.36`,
     },
     fingerprint: {
       ...defaultSettings.fingerprint,
+      os: 'android',
+      platform: 'Linux armv8l',
+      architecture: 'arm',
+      isM1: false,
       canvas: 'noise',
       webgl: 'noise',
       audio: 'noise',
@@ -1024,8 +1050,25 @@ export function createAndroidMobileProfile(
       maxTouchPoints: 5,
       hardwareConcurrency: 8,
       deviceMemory: 8,
-      webglVendor: 'ARM',
-      webglRenderer: 'Mali-G710 MC10',
+      webglVendor: gpuByModel.vendor,
+      webglRenderer: gpuByModel.renderer,
+      fonts: ['Roboto', 'Noto Sans', 'Droid Sans'],
+      clientHints: {
+        brands,
+        mobile: true,
+        platform: 'Android',
+        platformVersion: '14.0.0',
+        architecture: 'arm',
+        model,
+        bitness: '64',
+        fullVersionList: brands.map((b) => ({
+          brand: b.brand,
+          version:
+            b.brand === 'Chromium' || b.brand === 'Google Chrome'
+              ? CHROMIUM_PRODUCTION_VERSION
+              : `${b.version}.0.0.0`,
+        })),
+      },
     },
   };
 

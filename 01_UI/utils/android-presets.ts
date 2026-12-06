@@ -1,7 +1,9 @@
+import { CHROMIUM_PRODUCTION_VERSION } from '../../10_CONFIG/engine-config.js';
 import {
   DEFAULT_USER_AGENTS,
   getDefaultProfileSettings,
 } from '../../10_CONFIG/shared/constants/defaults.js';
+import { getDeterministicGreaseTriplet } from '../../10_CONFIG/shared/utils/fingerprint-coherence.js';
 import type { CreateProfileDTO, Profile } from '../../10_CONFIG/shared/types/profile.js';
 
 export type AndroidPresetKey = 'pixel8' | 'galaxyS23' | 'xiaomi14';
@@ -100,6 +102,16 @@ export function buildAndroidPresetCreateDto(
   const preset = getAndroidDevicePreset(deviceModel);
   const base = getDefaultProfileSettings();
   const suffix = suffixNumber ?? Math.floor(Math.random() * 900 + 100);
+  const androidMatch = preset.userAgent.match(/Android\s+([0-9]+)(?:\.[0-9]+)?(?:;\s*([^;)]+))?/i);
+  const androidPlatformVersion = `${androidMatch?.[1] || '14'}.0.0`;
+  const androidModel = androidMatch?.[2]?.trim() || preset.label;
+  const chromeMajor = CHROMIUM_PRODUCTION_VERSION.split('.')[0] || '138';
+  const { greaseBrand, greaseVersion } = getDeterministicGreaseTriplet(`android:${deviceModel}`);
+  const brands = [
+    { brand: greaseBrand, version: greaseVersion },
+    { brand: 'Chromium', version: chromeMajor },
+    { brand: 'Google Chrome', version: chromeMajor },
+  ];
 
   return {
     name: `${preset.namePrefix} #${suffix}`,
@@ -111,6 +123,7 @@ export function buildAndroidPresetCreateDto(
       browser: {
         ...base.browser,
         engine: 'chrome',
+        version: CHROMIUM_PRODUCTION_VERSION,
         userAgent: preset.userAgent,
       },
       display: {
@@ -128,9 +141,30 @@ export function buildAndroidPresetCreateDto(
       },
       fingerprint: {
         ...base.fingerprint,
+        os: 'android',
+        platform: 'Linux armv8l',
+        architecture: 'arm',
+        isM1: false,
         maxTouchPoints: 5,
         webglVendor: preset.webglVendor,
         webglRenderer: preset.webglRenderer,
+        fonts: ['Roboto', 'Noto Sans', 'Droid Sans'],
+        clientHints: {
+          brands,
+          mobile: true,
+          platform: 'Android',
+          platformVersion: androidPlatformVersion,
+          architecture: 'arm',
+          model: androidModel,
+          bitness: '64',
+          fullVersionList: brands.map((b) => ({
+            brand: b.brand,
+            version:
+              b.brand === 'Chromium' || b.brand === 'Google Chrome'
+                ? CHROMIUM_PRODUCTION_VERSION
+                : `${b.version}.0.0.0`,
+          })),
+        },
       },
       network: {
         ...base.network,

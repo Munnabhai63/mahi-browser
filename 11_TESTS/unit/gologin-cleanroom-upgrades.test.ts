@@ -132,7 +132,7 @@ describe('GoLogin Clean-Room Upgrades Integration Suite', () => {
     expect(res.invalid).toContain('--bad-arg;rm -rf /');
   });
 
-  it('buildSanitizedLaunchArgs emits --disable-encryption, Start URL, images, autoplay, Google services, DoH DNS, and validated args', () => {
+  it('buildSanitizedLaunchArgs keeps Windows DPAPI encryption ON by default, emits opt-in --disable-encryption, Start URL, images, autoplay, Google services, DoH DNS, and validated args', () => {
     const tempStorage = fs.mkdtempSync(path.join(os.tmpdir(), 'mahi-args-suite-'));
     createdTempDirs.push(tempStorage);
 
@@ -151,7 +151,8 @@ describe('GoLogin Clean-Room Upgrades Integration Suite', () => {
       mode: 'normal',
     });
 
-    expect(args).toContain('--disable-encryption');
+    // Real DPAPI cookie encryption stays enabled by default (no --disable-encryption)
+    expect(args).not.toContain('--disable-encryption');
     expect(args).toContain('--disable-infobars');
     expect(args).toContain('--lang=en-US');
     expect(args).not.toContain('about:blank');
@@ -162,6 +163,19 @@ describe('GoLogin Clean-Room Upgrades Integration Suite', () => {
     const disableFeatures = args.find((a) => a.startsWith('--disable-features='));
     expect(disableFeatures).toBeDefined();
     expect(disableFeatures).not.toContain('Translate');
+
+    const optInArgs = buildSanitizedLaunchArgs({
+      storageDir: tempStorage,
+      settings: {
+        ...defaults,
+        browser: {
+          ...defaults.browser,
+          disableEncryption: true,
+        },
+      },
+      mode: 'normal',
+    });
+    expect(optInArgs).toContain('--disable-encryption');
 
     expect(args).toContain('--blink-settings=imagesEnabled=false');
     expect(args).toContain('--autoplay-policy=document-user-activation-required');

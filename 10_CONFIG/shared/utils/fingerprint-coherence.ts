@@ -113,12 +113,21 @@ interface CoherentMutableSettings {
     platform?: string;
     isM1?: boolean;
     architecture?: string;
+    os?: string;
     webglVendor?: string;
     webglRenderer?: string;
     maxTouchPoints?: number;
     hardwareConcurrency?: number;
     deviceMemory?: number;
     fonts?: string[];
+    clientHints?: {
+      mobile?: boolean;
+      platform?: string;
+      platformVersion?: string;
+      architecture?: string;
+      model?: string;
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
   };
   display: {
@@ -268,6 +277,39 @@ export function validateAndNormalizeFingerprintCoherence<
     if (!normalized.mobile?.enable) {
       normalized.mobile = normalized.mobile || {};
       normalized.mobile.enable = true;
+    }
+    if (fp.os && fp.os !== 'android') {
+      warnings.push(`Fingerprint OS "${fp.os}" contradicts Android/Mobile User-Agent. Normalized to "android".`);
+      fp.os = 'android';
+    }
+    if (fp.clientHints && typeof fp.clientHints === 'object') {
+      const ch = fp.clientHints;
+      const androidMatch = ua.match(/Android\s+([0-9]+)(?:\.[0-9]+)?(?:;\s*([^;)]+))?/i);
+      const expectedAndroidVer = `${androidMatch?.[1] || '14'}.0.0`;
+      const rawModel = androidMatch?.[2]?.trim() || '';
+      const expectedModel =
+        rawModel && rawModel !== 'K' && rawModel.toLowerCase() !== 'mobile' ? rawModel : 'Pixel 8';
+
+      if (ch.platform && ch.platform !== 'Android') {
+        warnings.push(`ClientHints platform "${ch.platform}" contradicts Android User-Agent. Normalized to "Android".`);
+        ch.platform = 'Android';
+      }
+      if (ch.mobile !== true) {
+        warnings.push('ClientHints mobile flag must be true on Android/Mobile profiles.');
+        ch.mobile = true;
+      }
+      if (ch.architecture && ch.architecture !== 'arm') {
+        ch.architecture = 'arm';
+      }
+      if (ch.platformVersion === '6.5.0' || ch.platformVersion === '15.0.0' || ch.platformVersion === '14.5.0') {
+        warnings.push(
+          `ClientHints platformVersion "${ch.platformVersion}" contradicts Android OS. Normalized to "${expectedAndroidVer}".`
+        );
+        ch.platformVersion = expectedAndroidVer;
+      }
+      if (!ch.model) {
+        ch.model = expectedModel;
+      }
     }
   }
 

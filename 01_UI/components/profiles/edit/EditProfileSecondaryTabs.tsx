@@ -511,8 +511,8 @@ export const AdvancedTab: React.FC<{
         <ToggleSwitchRow
           id="edit-adv-disable-encryption"
           label="Disable SQLite cookie encryption (--disable-encryption)"
-          description="Store cookies & saved passwords portably for cross-device / cross-OS sync."
-          checked={settings.browser.disableEncryption !== false}
+          description="Off by default for native Windows DPAPI cookie persistence. Enable only for portable cross-OS cookie transfer."
+          checked={settings.browser.disableEncryption === true}
           onChange={(checked) => onUpdateBrowser({ disableEncryption: checked })}
         />
       </div>

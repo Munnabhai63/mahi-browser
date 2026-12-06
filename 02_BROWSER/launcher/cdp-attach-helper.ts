@@ -715,6 +715,122 @@ export async function attachCdpEmulationController(options: CdpEmulationAttachOp
 }
 
 /**
+ * Gracefully requests browser shutdown over CDP (`Browser.close`) so Chromium
+ * flushes SQLite WAL files (`Default/Network/Cookies-wal`), Local State, and session state
+ * cleanly before any OS signal or force-kill fallback runs.
+ */
+export async function closeBrowserViaCdp(
+  profileId: string,
+  debugPort?: number,
+  timeoutMs = 2000
+): Promise<boolean> {
+  const effectiveTimeout = Math.max(250, Math.min(timeoutMs, 10000));
+  const bridge = profileId ? getActiveCdpBridge(profileId) : undefined;
+
+  if (bridge?.isAlive()) {
+    let raceTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        bridge.sendBrowser('Browser.close', {}),
+        new Promise<never>((_resolve, reject) => {
+          raceTimer = setTimeout(() => reject(new Error('CDP Browser.close timeout')), effectiveTimeout);
+          raceTimer.unref?.();
+        }),
+      ]);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      // Chromium often closes the debugging pipe/WebSocket immediately upon accepting Browser.close
+      if (/exited|closed|destroyed|ended/i.test(msg)) {
+        return true;
+      }
+      log.debug('Active CDP bridge Browser.close fallback to debugPort', {
+        profileId,
+        err: msg,
+      });
+    } finally {
+      if (raceTimer) clearTimeout(raceTimer);
+    }
+  }
+
+  if (!debugPort || !Number.isInteger(debugPort) || debugPort <= 0 || debugPort > 65535) {
+    return false;
+  }
+
+  let wsUrl = '';
+  try {
+    const controller = new AbortController();
+    const abortTimer = setTimeout(() => controller.abort(), Math.min(1200, effectiveTimeout));
+    abortTimer.unref?.();
+    try {
+      const resp = await fetch(`http://127.0.0.1:${debugPort}/json/version`, {
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        const meta = (await resp.json()) as { webSocketDebuggerUrl?: unknown };
+        if (typeof meta?.webSocketDebuggerUrl === 'string' && meta.webSocketDebuggerUrl.startsWith('ws')) {
+          wsUrl = meta.webSocketDebuggerUrl;
+        }
+      }
+    } finally {
+      clearTimeout(abortTimer);
+    }
+  } catch {
+    return false;
+  }
+
+  if (!wsUrl) {
+    return false;
+  }
+
+  const ws = new WebSocket(wsUrl);
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    let sentClose = false;
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close();
+        }
+      } catch {
+        // ignore close error
+      }
+      resolve(ok);
+    };
+
+    const timer = setTimeout(() => finish(sentClose), effectiveTimeout);
+    timer.unref?.();
+
+    ws.addEventListener('open', () => {
+      try {
+        sentClose = true;
+        ws.send(JSON.stringify({ id: 1, method: 'Browser.close', params: {} }));
+      } catch {
+        finish(false);
+      }
+    });
+
+    ws.addEventListener('message', (ev) => {
+      if (typeof ev.data !== 'string') return;
+      try {
+        const msg = JSON.parse(ev.data) as { id?: number; error?: unknown };
+        if (msg.id === 1) {
+          finish(!msg.error);
+        }
+      } catch {
+        // ignore non-JSON frame
+      }
+    });
+
+    ws.addEventListener('close', () => finish(sentClose));
+    ws.addEventListener('error', () => finish(false));
+  });
+}
+
+/**
  * Backward-compatible entrypoint for applying persistent CDP timezone & locale overrides
  * on a running debugPort.
  */

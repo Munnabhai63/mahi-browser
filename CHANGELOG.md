@@ -2,6 +2,13 @@
 
 All notable releases and engineering upgrades to **MAHI Browser** are documented in this file.
 
+## [v1.7.3] — 2026-12-06
+
+### Stability & Session Persistence Hotfix (Desktop & Mobile/Android)
+- Fixed Google/Gmail auto-logout across Desktop and Mobile/Android profiles by restoring native Windows DPAPI v10 AES-256-GCM cookie persistence (`--disable-encryption` is no longer forced by default and remains opt-in for portable cross-OS cookie transfer), while hardening `prepareCleanProfilePreferences()` so `Local State` `os_crypt` and malformed existing preference files are never overwritten.
+- Fixed Android `clientHints.platformVersion` determinism (eliminating Linux `'6.5.0'` fallback in favor of `'14.0.0'`/`'13.0.0'`), ensured Android presets and profiles preserve coherent User-Agent/Client Hints/GPU signals across restarts, and anchored stealth seed derivation to immutable `profile.id`.
+- Upgraded profile shutdown to a 3-stage Graceful Exit sequence (`CDP Browser.close` -> `WM_CLOSE`/`SIGTERM` -> `SingletonLock` release wait before any force-kill fallback) so Chromium cleanly flushes `Default/Network/Cookies-wal` and session state before marking profiles `STOPPED` or triggering cloud sync.
+
 ## [v1.7.2] — 2026-12-05
 
 ### Universal Smart Proxy Paste & All-Protocol Proxy Support

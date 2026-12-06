@@ -92,7 +92,8 @@ export function injectNativeStealthPreferences(
       }
     }
 
-    const seed = getDeterministicSeed(`${profile.id}_${profile.name || 'mahi'}`);
+    // Derive noise mathematically from immutable profile.id so renaming never shifts device fingerprint
+    const seed = getDeterministicSeed(profile.id || profile.name || 'mahi');
     const canvasNoiseVal = getNoiseValueFromSeed(seed, 500000);
     const audioNoiseVal = getNoiseValueFromSeed(seed, 1000000);
     const webglNoiseVal = getNoiseValueFromSeed(seed, 750000);

@@ -30,6 +30,7 @@ export {
   getProfileDebugPort,
   allocateEphemeralDebugPort,
   getActiveCdpBridge,
+  closeBrowserViaCdp,
   type ActiveCdpBridge,
   type CdpTargetSummary,
 } from './launcher/cdp-attach-helper.js';

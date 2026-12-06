@@ -6,7 +6,7 @@ import { getProxyById } from './services/proxy-service.js';
 
 import { logActivity } from '../07_BACKEND/services/audit-service.js';
 import { recordSessionStart, recordSessionStop } from '../07_BACKEND/services/stats-service.js';
-import { launchBrowser, markCleanExit } from './launcher.js';
+import { launchBrowser, markCleanExit, closeBrowserViaCdp } from './launcher.js';
 import { synchronizerHub } from '../09_AUTOMATION/sync-hub.js';
 import { platformAdapter } from './services/platform-adapter.js';
 import type { ProxyTunnelHandle } from './proxy-tunnel.js';
@@ -71,6 +71,44 @@ export function keepMainWindowActive(): void {
 
 class ProcessManager {
   private activeProcesses = new Map<string, ActiveProcessEntry>();
+  private stoppingProfiles = new Set<string>();
+
+  private async shutdownEntryGracefully(profileId: string, entry: ActiveProcessEntry): Promise<void> {
+    this.stoppingProfiles.add(profileId);
+    try {
+      // Stage 1: Request graceful CDP Browser.close so Chromium flushes Default/Network/Cookies-wal & Local State
+      const cdpRequested = await closeBrowserViaCdp(profileId, entry.debugPort, 2000).catch(() => false);
+      let exitedAndUnlocked = false;
+      if (cdpRequested) {
+        exitedAndUnlocked = await platformAdapter
+          .waitForProcessAndLockRelease(entry.pid, entry.storageDir, 3000)
+          .catch(() => false);
+      }
+
+      // Stage 2 & 3: Graceful WM_CLOSE / SIGTERM + SingletonLock wait -> force-kill fallback on timeout
+      if (!exitedAndUnlocked) {
+        await platformAdapter
+          .terminateProcess(entry.pid, 3500, {
+            storageDir: entry.storageDir,
+            lockReleaseTimeoutMs: 1500,
+          })
+          .catch((termErr) => {
+            log.debug('Graceful terminateProcess fallback completed with warning', {
+              profileId,
+              pid: entry.pid,
+              err: termErr instanceof Error ? termErr.message : String(termErr),
+            });
+            return false;
+          });
+
+        await platformAdapter
+          .waitForProcessAndLockRelease(entry.pid, entry.storageDir, 1500)
+          .catch(() => false);
+      }
+    } finally {
+      this.stoppingProfiles.delete(profileId);
+    }
+  }
   private startingProfiles = new Set<string>();
   private cancelledStarts = new Set<string>();
   private statusListeners = new Set<StatusChangeListener>();
@@ -604,20 +642,48 @@ class ProcessManager {
         }
         logActivity('PROFILE', 'SUCCESS', 'Start Browser', `Started "${profile.name}" [PID: ${pid}]`, profileId, profile.name);
 
-        // Handle process termination cleanly
+        // Handle process termination cleanly (defer to shutdownEntryGracefully when stopProfile/stopAll initiated shutdown)
+        let externalExitPending = false;
         child.on('exit', (code, signal) => {
           debugLog(`[ProcessManager] Profile "${profile.name}" exited with code: ${code}, signal: ${signal}`);
-          if (code !== 0 && code !== null) {
-            this.handleProcessClosed(profileId, entry, `Process exited abnormally with code ${code}`);
-          } else if (signal) {
-            this.handleProcessClosed(profileId, entry, `Process terminated by signal ${signal}`);
-          } else {
-            this.handleProcessClosed(profileId, entry);
+          if (this.stoppingProfiles.has(profileId) || externalExitPending) {
+            return;
           }
+          const exitError =
+            code !== 0 && code !== null
+              ? `Process exited abnormally with code ${code}`
+              : signal
+                ? `Process terminated by signal ${signal}`
+                : undefined;
+
+          if (!platformAdapter.hasSingletonLock(entry.storageDir)) {
+            if (!exitError && this.activeProcesses.has(profileId)) {
+              markCleanExit(entry.storageDir, entry.profileName);
+            }
+            this.handleProcessClosed(profileId, entry, exitError);
+            return;
+          }
+
+          externalExitPending = true;
+          void platformAdapter
+            .waitForProcessAndLockRelease(entry.pid, entry.storageDir, 2500)
+            .catch(() => false)
+            .finally(() => {
+              externalExitPending = false;
+              if (!this.stoppingProfiles.has(profileId) && this.activeProcesses.has(profileId)) {
+                if (!exitError) {
+                  markCleanExit(entry.storageDir, entry.profileName);
+                }
+                this.handleProcessClosed(profileId, entry, exitError);
+              }
+            });
         });
 
         child.on('error', (err) => {
           debugLog(`[ProcessManager ERROR] Profile "${profile.name}" process error: ${err.message}`);
+          if (this.stoppingProfiles.has(profileId) || externalExitPending) {
+            return;
+          }
           this.handleProcessClosed(profileId, entry, err.message);
         });
 
@@ -673,11 +739,7 @@ class ProcessManager {
     }
 
     try {
-      // Allow Chromium to receive WM_CLOSE / SIGTERM and flush open/closed tabs into Sessions/ BEFORE post-exit checks
-      await Promise.race([
-        platformAdapter.terminateProcess(entry.pid, 3500).catch(() => false),
-        new Promise((resolve) => setTimeout(resolve, 4800)),
-      ]);
+      await this.shutdownEntryGracefully(profileId, entry);
 
       markCleanExit(entry.storageDir, entry.profileName);
       this.handleProcessClosed(profileId, entry);
@@ -840,13 +902,7 @@ class ProcessManager {
     await Promise.all(
       Array.from(this.activeProcesses.entries()).map(async ([profileId, entry]) => {
         try {
-          await platformAdapter.terminateProcess(entry.pid, 3500).catch((termErr) => {
-            log.debug('Failed terminating browser process on stopAll', {
-              profileId,
-              pid: entry.pid,
-              err: termErr instanceof Error ? termErr.message : String(termErr),
-            });
-          });
+          await this.shutdownEntryGracefully(profileId, entry);
           markCleanExit(entry.storageDir, entry.profileName);
           if (entry.proxyTunnel) {
             try {

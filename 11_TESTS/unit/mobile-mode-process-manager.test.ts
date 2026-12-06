@@ -21,6 +21,7 @@ vi.mock('../../02_BROWSER/launcher.js', () => ({
   launchBrowser: (...args: unknown[]) => mockLaunchBrowser(...args),
   markCleanExit: vi.fn(),
   getProfileDebugPort: vi.fn(() => undefined),
+  closeBrowserViaCdp: vi.fn(async () => false),
 }));
 
 import { processManager } from '../../02_BROWSER/process-manager.js';

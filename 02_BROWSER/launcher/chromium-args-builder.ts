@@ -281,11 +281,19 @@ export function prepareCleanProfilePreferences(
       [key: string]: unknown;
     }
     let localState: ChromiumLocalStateDoc = {};
+    let skipLocalStateWrite = false;
     if (fs.existsSync(localStatePath)) {
       try {
-        localState = JSON.parse(fs.readFileSync(localStatePath, 'utf8')) as ChromiumLocalStateDoc;
+        const rawLocalState = fs.readFileSync(localStatePath, 'utf8').replace(/^\uFEFF/, '');
+        const parsedLocalState = JSON.parse(rawLocalState) as unknown;
+        if (!parsedLocalState || typeof parsedLocalState !== 'object' || Array.isArray(parsedLocalState)) {
+          skipLocalStateWrite = true;
+        } else {
+          localState = parsedLocalState as ChromiumLocalStateDoc;
+        }
       } catch {
-        localState = {};
+        // Preserve existing Local State (including os_crypt.encrypted_key) rather than overwriting with {}.
+        skipLocalStateWrite = true;
       }
     }
     if (!localState.browser || typeof localState.browser !== 'object') {
@@ -319,10 +327,14 @@ export function prepareCleanProfilePreferences(
       };
     }
 
-    try {
-      fs.writeFileSync(localStatePath, JSON.stringify(localState, null, 2), 'utf8');
-    } catch (lsErr) {
-      debugLog(`[Launcher] Note: Could not write Local State: ${lsErr}`);
+    if (!skipLocalStateWrite) {
+      try {
+        fs.writeFileSync(localStatePath, JSON.stringify(localState, null, 2), 'utf8');
+      } catch (lsErr) {
+        debugLog(`[Launcher] Note: Could not write Local State: ${lsErr}`);
+      }
+    } else {
+      debugLog('[Launcher] Preserved existing Local State (unreadable/non-object JSON; skipped write to protect os_crypt).');
     }
 
     // 3. Prepare Default/Preferences (profile-specific preferences)
@@ -368,9 +380,16 @@ export function prepareCleanProfilePreferences(
     let prefs: ChromiumBaselinePrefsDoc = {};
     if (fs.existsSync(prefsPath)) {
       try {
-        prefs = JSON.parse(fs.readFileSync(prefsPath, 'utf8')) as ChromiumBaselinePrefsDoc;
+        const rawPrefs = fs.readFileSync(prefsPath, 'utf8').replace(/^\uFEFF/, '');
+        const parsedPrefs = JSON.parse(rawPrefs) as unknown;
+        if (!parsedPrefs || typeof parsedPrefs !== 'object' || Array.isArray(parsedPrefs)) {
+          debugLog('[Launcher] Preserved existing Default/Preferences (non-object JSON; skipped write).');
+          return;
+        }
+        prefs = parsedPrefs as ChromiumBaselinePrefsDoc;
       } catch {
-        prefs = {};
+        debugLog('[Launcher] Preserved existing Default/Preferences (unparseable JSON; skipped write).');
+        return;
       }
     }
 
@@ -737,7 +756,8 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
   if (!googleServicesEnabled) {
     args.push('--disable-sync');
   }
-  if (settings?.browser?.disableEncryption !== false) {
+  // Keep real native Windows DPAPI AES-256-GCM cookie encryption ON by default so Google/Gmail sessions persist across restarts.
+  if (settings?.browser?.disableEncryption === true) {
     args.push('--disable-encryption');
   }
   args.push(

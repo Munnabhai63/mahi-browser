@@ -209,7 +209,45 @@ export class PlatformAdapter {
     return true;
   }
 
-  public async terminateProcess(pid: number, gracefulTimeoutMs = 3500): Promise<boolean> {
+  /**
+   * Returns true while Chromium's `SingletonLock` entry (file or POSIX symlink) still exists in `storageDir`.
+   */
+  public hasSingletonLock(storageDir?: string): boolean {
+    if (!storageDir) return false;
+    try {
+      fs.lstatSync(path.join(storageDir, 'SingletonLock'));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Polls until BOTH the process has exited and any `SingletonLock` in `storageDir` has been released.
+   */
+  public async waitForProcessAndLockRelease(
+    pid: number,
+    storageDir?: string,
+    timeoutMs = 3000
+  ): Promise<boolean> {
+    const safePid = Number.isInteger(pid) && pid > 0 ? pid : 0;
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (Date.now() < deadline) {
+      const processDone = safePid === 0 || !this.isProcessAlive(safePid);
+      const lockDone = !this.hasSingletonLock(storageDir);
+      if (processDone && lockDone) {
+        return true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return (safePid === 0 || !this.isProcessAlive(safePid)) && !this.hasSingletonLock(storageDir);
+  }
+
+  public async terminateProcess(
+    pid: number,
+    gracefulTimeoutMs = 3500,
+    options?: { storageDir?: string; lockReleaseTimeoutMs?: number }
+  ): Promise<boolean> {
     const safePid = Math.trunc(Number(pid));
     if (!Number.isFinite(safePid) || safePid <= 0) {
       return false;
@@ -217,11 +255,20 @@ export class PlatformAdapter {
 
     if (this.isWindows()) {
       try {
-        // First request graceful window close (WM_CLOSE) WITHOUT /F so Chromium flushes Sessions/ and exits cleanly
+        // First request graceful window close (WM_CLOSE) WITHOUT /F so Chromium flushes Sessions/ and Cookies-wal cleanly
         await execFileAsync('taskkill', ['/PID', String(safePid)], { timeout: 5000 }).catch(() => null);
-        const exitedGracefully = await this.waitForProcessExit(safePid, gracefulTimeoutMs);
+        const exitedGracefully = await this.waitForProcessAndLockRelease(
+          safePid,
+          options?.storageDir,
+          gracefulTimeoutMs
+        );
         if (!exitedGracefully && this.isProcessAlive(safePid)) {
           await execFileAsync('taskkill', ['/F', '/T', '/PID', String(safePid)], { timeout: 5000 }).catch(() => null);
+          await this.waitForProcessAndLockRelease(
+            safePid,
+            options?.storageDir,
+            options?.lockReleaseTimeoutMs ?? 1500
+          );
         }
         winCpuPrevSamples.delete(safePid);
         return true;
