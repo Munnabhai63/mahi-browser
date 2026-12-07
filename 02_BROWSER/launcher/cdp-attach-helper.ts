@@ -73,6 +73,11 @@ export interface CdpUserAgentOverrideOptions {
   };
 }
 
+export interface CdpTouchEmulationOptions {
+  enabled: boolean;
+  maxTouchPoints?: number;
+}
+
 export interface CdpEmulationAttachOptions {
   profileId?: string;
   child?: ChildProcess | null;
@@ -80,6 +85,7 @@ export interface CdpEmulationAttachOptions {
   tz?: string;
   locale?: string;
   userAgentOverride?: CdpUserAgentOverrideOptions;
+  touchEmulation?: CdpTouchEmulationOptions;
   stealthScript?: string;
 }
 
@@ -249,7 +255,8 @@ async function configurePersistentCdpSession(
     mode: 'pipe' | 'websocket';
     debugPort?: number;
     isAlive: () => boolean;
-  }
+  },
+  touchEmulation?: CdpTouchEmulationOptions
 ): Promise<{ ok: boolean; bridge?: ActiveCdpBridge }> {
   const configuredSessions = new Set<string>();
   const attachedTargetIds = new Set<string>();
@@ -274,69 +281,116 @@ async function configurePersistentCdpSession(
     configuredSessions.add(sessionId);
 
     const isDomTarget = targetType === 'page' || targetType === 'iframe' || !targetType;
-    if (targetType === 'page' || targetType === 'iframe') {
-      await rpc
-        .send(
-          'Target.setAutoAttach',
-          { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
-          sessionId
-        )
-        .catch(() => undefined);
-    }
+    const setupTasks: Array<Promise<unknown>> = [];
 
-    if (stealthScript && isDomTarget) {
-      await rpc.send('Page.enable', {}, sessionId).catch(() => undefined);
-      await rpc
-        .send(
-          'Page.addScriptToEvaluateOnNewDocument',
-          { source: stealthScript, runImmediately: true },
-          sessionId
-        )
-        .catch((scriptErr: unknown) => {
-          log.debug('CDP Page.addScriptToEvaluateOnNewDocument skipped for target', {
-            targetType,
-            err: scriptErr instanceof Error ? scriptErr.message : String(scriptErr),
-          });
-        });
-    }
-
-    if (tz) {
-      await rpc.send('Emulation.setTimezoneOverride', { timezoneId: tz }, sessionId).catch((tzErr: unknown) => {
-        log.debug('CDP Emulation.setTimezoneOverride skipped for target', {
-          targetType,
-          err: tzErr instanceof Error ? tzErr.message : String(tzErr),
-        });
-      });
-    }
-
-    if (locale) {
-      await rpc.send('Emulation.setLocaleOverride', { locale }, sessionId).catch((locErr: unknown) => {
-        log.debug('CDP Emulation.setLocaleOverride skipped for target', {
-          targetType,
-          err: locErr instanceof Error ? locErr.message : String(locErr),
-        });
-      });
-    }
-
-    if (userAgentOverride?.userAgent) {
-      const uaParams: Record<string, unknown> = {
-        userAgent: userAgentOverride.userAgent,
-      };
-      if (userAgentOverride.acceptLanguage) {
-        uaParams.acceptLanguage = userAgentOverride.acceptLanguage;
+    try {
+      if (targetType === 'page' || targetType === 'iframe') {
+        setupTasks.push(
+          rpc
+            .send(
+              'Target.setAutoAttach',
+              { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+              sessionId
+            )
+            .catch(() => undefined)
+        );
       }
-      if (userAgentOverride.platform) {
-        uaParams.platform = userAgentOverride.platform;
+
+      if (stealthScript && isDomTarget) {
+        setupTasks.push(
+          rpc
+            .send('Page.enable', {}, sessionId)
+            .catch(() => undefined)
+            .then(() =>
+              rpc
+                .send(
+                  'Page.addScriptToEvaluateOnNewDocument',
+                  { source: stealthScript, runImmediately: true },
+                  sessionId
+                )
+                .catch((scriptErr: unknown) => {
+                  log.debug('CDP Page.addScriptToEvaluateOnNewDocument skipped for target', {
+                    targetType,
+                    err: scriptErr instanceof Error ? scriptErr.message : String(scriptErr),
+                  });
+                })
+            )
+        );
       }
-      if (userAgentOverride.userAgentMetadata) {
-        uaParams.userAgentMetadata = userAgentOverride.userAgentMetadata;
+
+      if (tz) {
+        setupTasks.push(
+          rpc.send('Emulation.setTimezoneOverride', { timezoneId: tz }, sessionId).catch((tzErr: unknown) => {
+            log.debug('CDP Emulation.setTimezoneOverride skipped for target', {
+              targetType,
+              err: tzErr instanceof Error ? tzErr.message : String(tzErr),
+            });
+          })
+        );
       }
-      await rpc.send('Emulation.setUserAgentOverride', uaParams, sessionId).catch((uaErr: unknown) => {
-        log.debug('CDP Emulation.setUserAgentOverride skipped for target', {
-          targetType,
-          err: uaErr instanceof Error ? uaErr.message : String(uaErr),
-        });
-      });
+
+      if (locale) {
+        setupTasks.push(
+          rpc.send('Emulation.setLocaleOverride', { locale }, sessionId).catch((locErr: unknown) => {
+            log.debug('CDP Emulation.setLocaleOverride skipped for target', {
+              targetType,
+              err: locErr instanceof Error ? locErr.message : String(locErr),
+            });
+          })
+        );
+      }
+
+      if (userAgentOverride?.userAgent) {
+        const uaParams: Record<string, unknown> = {
+          userAgent: userAgentOverride.userAgent,
+        };
+        if (userAgentOverride.acceptLanguage) {
+          uaParams.acceptLanguage = userAgentOverride.acceptLanguage;
+        }
+        if (userAgentOverride.platform) {
+          uaParams.platform = userAgentOverride.platform;
+        }
+        if (userAgentOverride.userAgentMetadata) {
+          uaParams.userAgentMetadata = userAgentOverride.userAgentMetadata;
+        }
+        setupTasks.push(
+          rpc.send('Emulation.setUserAgentOverride', uaParams, sessionId).catch((uaErr: unknown) => {
+            log.debug('CDP Emulation.setUserAgentOverride skipped for target', {
+              targetType,
+              err: uaErr instanceof Error ? uaErr.message : String(uaErr),
+            });
+          })
+        );
+      }
+
+      if (isDomTarget && touchEmulation?.enabled) {
+        const maxTouchPoints =
+          typeof touchEmulation.maxTouchPoints === 'number' && touchEmulation.maxTouchPoints > 0
+            ? Math.round(touchEmulation.maxTouchPoints)
+            : 5;
+        setupTasks.push(
+          rpc
+            .send(
+              'Emulation.setTouchEmulationEnabled',
+              { enabled: true, maxTouchPoints },
+              sessionId
+            )
+            .catch((touchErr: unknown) => {
+              log.debug('CDP Emulation.setTouchEmulationEnabled skipped for target', {
+                targetType,
+                err: touchErr instanceof Error ? touchErr.message : String(touchErr),
+              });
+            })
+        );
+      }
+
+      if (setupTasks.length > 0) {
+        await Promise.allSettled(setupTasks);
+      }
+    } finally {
+      // Chromium 138 can hold newly created window.open/popup targets waiting for debugger resumption
+      // even when waitForDebuggerOnStart=false; always resume so popup tabs never stall at about:blank.
+      await rpc.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => undefined);
     }
 
     if (targetType === 'page') {
@@ -477,7 +531,8 @@ async function attachViaDebuggingPipe(
   locale: string,
   userAgentOverride?: CdpUserAgentOverrideOptions,
   stealthScript?: string,
-  profileId?: string
+  profileId?: string,
+  touchEmulation?: CdpTouchEmulationOptions
 ): Promise<boolean> {
   const rawStdio = child.stdio as Array<Writable | Readable | null | undefined> | undefined;
   const pipeWrite = rawStdio?.[3] as Writable | undefined;
@@ -538,11 +593,19 @@ async function attachViaDebuggingPipe(
   child.once?.('exit', cleanup);
 
   try {
-    const res = await configurePersistentCdpSession(rpc, tz, locale, userAgentOverride, stealthScript, {
-      profileId,
-      mode: 'pipe',
-      isAlive: () => !cleanedUp && !pipeWrite.destroyed && child.exitCode === null,
-    });
+    const res = await configurePersistentCdpSession(
+      rpc,
+      tz,
+      locale,
+      userAgentOverride,
+      stealthScript,
+      {
+        profileId,
+        mode: 'pipe',
+        isAlive: () => !cleanedUp && !pipeWrite.destroyed && child.exitCode === null,
+      },
+      touchEmulation
+    );
     registeredBridge = res.bridge;
     return res.ok;
   } catch (err) {
@@ -585,7 +648,8 @@ async function attachViaDebugWebSocket(
   child?: ChildProcess | null,
   userAgentOverride?: CdpUserAgentOverrideOptions,
   stealthScript?: string,
-  profileId?: string
+  profileId?: string,
+  touchEmulation?: CdpTouchEmulationOptions
 ): Promise<boolean> {
   if (typeof WebSocket !== 'function') {
     log.debug('Global WebSocket unavailable for CDP WebSocket override', { debugPort });
@@ -651,12 +715,20 @@ async function attachViaDebugWebSocket(
       );
     });
 
-    const res = await configurePersistentCdpSession(rpc, tz, locale, userAgentOverride, stealthScript, {
-      profileId,
-      mode: 'websocket',
-      debugPort,
-      isAlive: () => !cleanedUp && ws.readyState === WebSocket.OPEN,
-    });
+    const res = await configurePersistentCdpSession(
+      rpc,
+      tz,
+      locale,
+      userAgentOverride,
+      stealthScript,
+      {
+        profileId,
+        mode: 'websocket',
+        debugPort,
+        isAlive: () => !cleanedUp && ws.readyState === WebSocket.OPEN,
+      },
+      touchEmulation
+    );
     registeredBridge = res.bridge;
     return res.ok;
   } catch (err) {
@@ -680,11 +752,16 @@ export async function attachCdpEmulationController(options: CdpEmulationAttachOp
   const cleanTz = options.tz && options.tz.trim().toLowerCase() !== 'auto' ? options.tz.trim() : '';
   const cleanLocale = (options.locale || '').trim();
   const uaOverride = options.userAgentOverride?.userAgent ? options.userAgentOverride : undefined;
+  const touchEmulation: CdpTouchEmulationOptions | undefined = options.touchEmulation?.enabled
+    ? options.touchEmulation
+    : uaOverride?.userAgentMetadata?.mobile
+      ? { enabled: true, maxTouchPoints: 5 }
+      : undefined;
   const stealthScript =
     typeof options.stealthScript === 'string' && options.stealthScript.trim().length > 0
       ? options.stealthScript
       : undefined;
-  if (!options.profileId && !cleanTz && !cleanLocale && !uaOverride && !stealthScript) {
+  if (!options.profileId && !cleanTz && !cleanLocale && !uaOverride && !stealthScript && !touchEmulation) {
     return false;
   }
 
@@ -696,7 +773,8 @@ export async function attachCdpEmulationController(options: CdpEmulationAttachOp
       options.child,
       uaOverride,
       stealthScript,
-      options.profileId
+      options.profileId,
+      touchEmulation
     );
   }
 
@@ -707,7 +785,8 @@ export async function attachCdpEmulationController(options: CdpEmulationAttachOp
       cleanLocale,
       uaOverride,
       stealthScript,
-      options.profileId
+      options.profileId,
+      touchEmulation
     );
   }
 

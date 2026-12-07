@@ -485,14 +485,16 @@ export function prepareCleanProfilePreferences(
       prefs.profile.name = cleanProfileName;
     }
 
-    // Content settings: Disable image loading if requested
+    // Content settings: Allow pop-ups & redirects (e.g., YouTube/Google Ads window.open & ad-tracking tabs),
+    // and configure image loading if requested.
+    if (
+      !prefs.profile.default_content_setting_values ||
+      typeof prefs.profile.default_content_setting_values !== 'object'
+    ) {
+      prefs.profile.default_content_setting_values = {};
+    }
+    prefs.profile.default_content_setting_values.popups = 1;
     if (options?.imagesEnabled === false || options?.imagesEnabled === true) {
-      if (
-        !prefs.profile.default_content_setting_values ||
-        typeof prefs.profile.default_content_setting_values !== 'object'
-      ) {
-        prefs.profile.default_content_setting_values = {};
-      }
       prefs.profile.default_content_setting_values.images = options.imagesEnabled === false ? 2 : 1;
     }
 
@@ -837,7 +839,7 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
 
   args.push(`--font-masking-mode=${isMobileUa ? 1 : 2}`);
   if (isMobileUa) {
-    args.push('--enable-features=TouchEvents,MobileViewport');
+    pushUniqueFlag(args, '--touch-events=enabled');
   }
   args.push('--password-store=basic');
 

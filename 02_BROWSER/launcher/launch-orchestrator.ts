@@ -584,6 +584,16 @@ export async function launchBrowser(
     }
 
     if ((exposeCdpPort && debugPort > 0) || useRemotePipe) {
+      const isMobileProfile = Boolean(
+        cdpUaOverride?.userAgentMetadata?.mobile ||
+          settings?.mobile?.enable ||
+          (typeof settings?.browser?.userAgent === 'string' &&
+            (settings.browser.userAgent.includes('Android') || settings.browser.userAgent.includes('Mobile')))
+      );
+      const maxTouchPoints =
+        typeof settings?.fingerprint?.maxTouchPoints === 'number' && settings.fingerprint.maxTouchPoints > 0
+          ? settings.fingerprint.maxTouchPoints
+          : 5;
       const ok = await attachCdpEmulationController({
         profileId: profile.id,
         child,
@@ -591,6 +601,7 @@ export async function launchBrowser(
         tz: targetTz,
         locale: targetLocale || 'en-US',
         ...(cdpUaOverride ? { userAgentOverride: cdpUaOverride } : {}),
+        ...(isMobileProfile ? { touchEmulation: { enabled: true, maxTouchPoints } } : {}),
         ...(cdpStealthScript ? { stealthScript: cdpStealthScript } : {}),
       }).catch(() => false);
       if (!ok) {

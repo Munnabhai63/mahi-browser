@@ -1,5 +1,10 @@
 # Decisions Log
 
+## 2026-12-07 - Desktop Release v1.7.4 (YouTube Ad Popup Navigation & Mobile Touch Emulation)
+- **Context:** Users reported that clicking YouTube Ads inside MAHI Browser profiles failed to open or navigate the ad landing page in a second tab, and mobile ad CTAs/touch handlers were unresponsive.
+- **Decision:** Parallelize per-target CDP session configuration and always invoke `Runtime.runIfWaitingForDebugger` inside `finally` on `Target.attachedToTarget` (`02_BROWSER/launcher/cdp-attach-helper.ts`), enable `popups = 1` in `Default/Preferences` (`chromium-args-builder.ts`) and `dom.disable_open_during_load = false` (`camoufox-launcher.ts`), and enable native Mobile touch via `--touch-events=enabled` plus `Emulation.setTouchEmulationEnabled` on DOM targets (without `Emulation.setEmitTouchEventsForMouse` so desktop mouse testing remains intact while Mobile touch events emit cleanly).
+- **Reason:** Eliminates CDP debugger pause deadlocks on newly spawned `about:blank` / `window.open` ad tabs while keeping mobile ad CTA click-throughs reliable.
+
 ## 2026-12-06 - Priority #2 (Windows DPAPI Cookie Persistence & Android Determinism) and Priority #4 (Staged CDP Shutdown)
 - **Context:** Google/Gmail sessions logged out across Desktop and Mobile/Android restarts because `--disable-encryption` was emitted by default (disabling native Windows DPAPI v10 cookie encryption), malformed JSON handling in `prepareCleanProfilePreferences()` risked clobbering `Local State` `os_crypt`, Android `clientHints.platformVersion` fell back to `'6.5.0'` (Linux), `stealth-native-preferences.ts` mixed mutable `profile.name` into seed generation, and `processManager.stopProfile()`/`stopAll()` jumped straight to `taskkill /PID` with a 4800ms race before waiting for CDP flush and `SingletonLock` release.
 - **Decisions:**

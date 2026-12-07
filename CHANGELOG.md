@@ -2,6 +2,12 @@
 
 All notable releases and engineering upgrades to **MAHI Browser** are documented in this file.
 
+## [v1.7.4] — 2026-12-07
+
+### Fixed
+- Fixed YouTube Ad clicks failing to open or navigate in a second tab by resolving the CDP auto-attach popup deadlock (`Runtime.runIfWaitingForDebugger` in `cdp-attach-helper.ts`) and enabling `popups = 1` in `Default/Preferences` and `dom.disable_open_during_load = false` in Camoufox/Firefox profiles.
+- Fixed Mobile/Android touch emulation by switching Chromium args to `--touch-events=enabled` and applying CDP `Emulation.setTouchEmulationEnabled` on DOM targets (`page` / `iframe`) so mobile ad CTAs and touch interactions work natively.
+
 ## [v1.7.3] — 2026-12-06
 
 ### Stability & Session Persistence Hotfix (Desktop & Mobile/Android)

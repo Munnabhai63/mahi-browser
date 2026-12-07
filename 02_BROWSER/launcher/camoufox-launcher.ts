@@ -140,6 +140,9 @@ export async function launchCamoufoxProfile(
       firefoxPrefs['media.peerconnection.ice.no_host'] = true;
     }
 
+    // Allow pop-ups & ad-click redirects (e.g., YouTube/Google Ads window.open & new tab links)
+    firefoxPrefs['dom.disable_open_during_load'] = false;
+
     // Synchronize Firefox user.js prefs in profile storage
     const userJsPath = path.join(storageDir, 'user.js');
     let existingUserJs = '';

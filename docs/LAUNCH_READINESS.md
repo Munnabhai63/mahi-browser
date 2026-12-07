@@ -1,8 +1,8 @@
 # MAHI Browser — Production Launch Readiness Checklist
 
 **Document Status:** Live Operational Checklist  
-**Version Target:** v1.7.3  
-**Last Updated:** December 06, 2026  
+**Version Target:** v1.7.4  
+**Last Updated:** December 07, 2026  
 **Audience:** Owner (Mahipal Choudhary), Lead Engineers, DevOps  
 
 ---
@@ -16,8 +16,8 @@ The following components are fully tested, integrated, and verified working in c
   - **Components Covered:** Pricing calculation, YouPI adapter, manual UPI UTR flow, webhook HMAC verification, anti-detect launcher (Chromium 138 UA/CH locking, GeoIP timezone/locale sync, `--remote-debugging-pipe` emulation, `'real'` Native Hardware mode, default native Windows DPAPI v10 cookie encryption with opt-in `--disable-encryption`, Android `clientHints.platformVersion` determinism & immutable `profile.id` seed stability, staged `CDP Browser.close` -> `WM_CLOSE`/`SIGTERM` -> `SingletonLock` release shutdown, built-in Universal Smart Proxy Paste + auto protocol detection + HTTP/HTTPS/SOCKS4/SOCKS5 local proxy relay without `--host-resolver-rules` warning banners, zero `about:blank`), light-themed desktop UI overhaul (GoLogin-style Profiles Table, Mobile Android table view, 7-Tab Edit Profile + Profile Summary, Quick Drawer, Workspace Invites), delta cloud sync, mobile IP rotator, strict Electron CSP (`script-src 'self'`), Prisma 7 adapter wiring, Zod 4 schemas, structured logger & SSRF guards, desktop license IPC routing & render stability, and commercial auth.
 - [x] **Typecheck, Audit & Modern Stack Build Pass Cleanly**
   - **Evidence:** Root `npm run typecheck`, `npm run build:gateway`, `npm run build` (`vite@^7.3.8` + `electron@^45.5.0` + `react@^19.3.1` + `@tailwindcss/vite@^4.3.5`), `npm --prefix landing run typecheck`, `npm --prefix landing run build` (`next@16.4.6` + `react@^19.3.1` + `@tailwindcss/postcss@^4.3.5`), `npm run lint`, `npm --prefix landing run lint` (`0` warnings/errors), and `npm audit --omit=dev --audit-level=high` (`0` critical / `0` high vulnerabilities) exit cleanly with code `0`.
-- [x] **GitHub Release Pipeline Ready (v1.7.3 Target; Prior v1.4.0–v1.7.2 Releases Verified)**
-  - **Evidence:** Release tag `v1.7.3` prepared (`package.json`, `landing/package.json`, `brand-assets.json`, `CHANGELOG.md`, `generate-release-manifest.cjs` with `mandatory: false`); prior public releases on `Munnabhai63/mahi-browser` verified Windows installers, blockmap, checksums, and manifests.
+- [x] **GitHub Release Pipeline Ready (v1.7.4 Target; Prior v1.4.0–v1.7.3 Releases Verified)**
+  - **Evidence:** Release tag `v1.7.4` prepared (`package.json`, `landing/package.json`, `brand-assets.json`, `CHANGELOG.md`, `generate-release-manifest.cjs` with `mandatory: false`); prior public releases on `Munnabhai63/mahi-browser` verified Windows installers, blockmap, checksums, and manifests.
 - [x] **Production Download & Auto-Update Endpoints (Verified Live)**
   - **Status:** [x] VERIFIED WORKING
   - **Evidence:** Live production endpoints on `https://mahibrowser.com`:

@@ -1,6 +1,9 @@
 # Progress Tracker
 
-## Active Roadmap (`2026-12-06`)
+## Active Roadmap (`2026-12-07`)
+- [x] **YouTube Ad Second-Tab Click & Mobile/Android Touch Emulation Fix (`02_BROWSER/launcher/`, `11_TESTS/`, shipped in `v1.7.4`):**
+  - Resolved CDP auto-attach popup deadlock by parallelizing per-target session configuration and running `Runtime.runIfWaitingForDebugger` in a `finally` block (`cdp-attach-helper.ts`), plus enabling `popups = 1` in `Default/Preferences` (`chromium-args-builder.ts`) and `dom.disable_open_during_load = false` in Camoufox profiles (`camoufox-launcher.ts`).
+  - Enabled native Mobile/Android touch emulation via `--touch-events=enabled` (`chromium-args-builder.ts`) and CDP `Emulation.setTouchEmulationEnabled` on DOM targets (`cdp-attach-helper.ts`, `launch-orchestrator.ts`) so mobile ad CTAs and touch interactions work natively; verified with unit tests (`youtube-ad-popup-navigation.test.ts`) and live Chromium `138.0.7204.0`.
 - [x] **Google/Gmail Session Persistence Fix — Priority #2 (DPAPI Cookies + Pref Protection + Android Determinism) & Priority #4 (Staged CDP Shutdown) (`02_BROWSER/`, `01_UI/`, `03_HARDWARE/`, `10_CONFIG/`, `11_TESTS/`, shipped in `v1.7.3`):**
   - Removed default `--disable-encryption` emission in [chromium-args-builder.ts](02_BROWSER/launcher/chromium-args-builder.ts) (`settings?.browser?.disableEncryption === true` opt-in only) and aligned [EditProfileSecondaryTabs.tsx](01_UI/components/profiles/edit/EditProfileSecondaryTabs.tsx) so Windows native DPAPI AES-256-GCM cookie encryption (`Local State` `os_crypt.encrypted_key` + `Default/Network/Cookies` v10) remains active across restarts.
   - Hardened `prepareCleanProfilePreferences()` in [chromium-args-builder.ts](02_BROWSER/launcher/chromium-args-builder.ts) to preserve existing `Local State` `os_crypt` and abort modifying existing `Local State` / `Default/Preferences` on malformed JSON rather than overwriting with `{}`, while keeping `Secure Preferences`, `Default/Network/Cookies`, and `clear_on_exit` untouched.
@@ -589,3 +592,6 @@ The old claim is therefore downgraded to: **UNVERIFIED - superseded by audit 5b1
 
 ## 2026-12-06 — Desktop Release `v1.7.3` Preparation (Stability & Session Persistence Hotfix)
 - Bumped version from `1.7.2` to `1.7.3` across `package.json`, `package-lock.json`, `landing/package.json`, `landing/package-lock.json`, `brand-assets.json`, `landing/` portal templates/metadata, and `docs/LAUNCH_READINESS.md`, and added `[v1.7.3]` release notes in `CHANGELOG.md`.
+
+## 2026-12-07 — Desktop Release `v1.7.4` Preparation (YouTube Ad Popup & Mobile Touch Fix)
+- Bumped version from `1.7.3` to `1.7.4` across `package.json`, `package-lock.json`, `landing/package.json`, `landing/package-lock.json`, `brand-assets.json`, `landing/` portal templates/metadata, and `docs/LAUNCH_READINESS.md`, and added `[v1.7.4]` release notes in `CHANGELOG.md`.
