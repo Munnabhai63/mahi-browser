@@ -4,6 +4,12 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { getProfileById, getProfileStoragePath } from '../../02_BROWSER/services/profile-service.js';
 import { isPathExcludedFromSync } from '../../02_BROWSER/services/archive-service.js';
+import {
+  type PortableProfileSecrets,
+  exportPortableProfileSecrets,
+  resealPortableProfileSecrets,
+  stripOsCryptFromLocalStateFile,
+} from '../../02_BROWSER/services/chromium-os-crypt.js';
 import { log, pathExists } from './sync-auth-config.js';
 
 const MAX_COOKIE_DELTA_EXTRA_BYTES = 450 * 1024; // Keep cookie/session delta lightweight (< 500 KB)
@@ -17,6 +23,7 @@ export interface CookieDeltaPayload {
   mahiCookiesJson: string | null;
   cookieFiles: Record<string, string>;
   localStorageFiles: Record<string, string>;
+  portableSecrets?: PortableProfileSecrets;
 }
 
 /**
@@ -284,6 +291,19 @@ export async function packCookiesDeltaPayload(
     }
   }
 
+  let portableSecrets: PortableProfileSecrets | undefined;
+  try {
+    const exported = await exportPortableProfileSecrets(baseDir);
+    if (exported.cookies.length > 0 || exported.logins.length > 0) {
+      portableSecrets = exported;
+    }
+  } catch (exportErr) {
+    log.debug('Portable secrets delta export skipped', {
+      profileId,
+      err: exportErr instanceof Error ? exportErr.message : String(exportErr),
+    });
+  }
+
   const payload: CookieDeltaPayload = {
     format: 'mahi-cookies-delta-v1',
     profileId,
@@ -293,6 +313,7 @@ export async function packCookiesDeltaPayload(
     mahiCookiesJson,
     cookieFiles,
     localStorageFiles,
+    portableSecrets,
   };
 
   const jsonBuffer = Buffer.from(JSON.stringify(payload), 'utf8');
@@ -369,6 +390,18 @@ export async function applyCookiesDeltaPayload(
 
   await writeSafeDeltaEntries(payload.cookieFiles);
   await writeSafeDeltaEntries(payload.localStorageFiles);
+
+  if (payload.portableSecrets?.version === 1) {
+    try {
+      await stripOsCryptFromLocalStateFile(path.join(baseDir, 'Local State'));
+      await resealPortableProfileSecrets(baseDir, payload.portableSecrets);
+    } catch (resealErr) {
+      log.warn('Portable DPAPI/OS crypt re-seal after cookie delta apply encountered a handled error', {
+        targetProfileId,
+        err: resealErr instanceof Error ? resealErr.message : String(resealErr),
+      });
+    }
+  }
 
   return { restoredFiles, restoredCookies };
 }

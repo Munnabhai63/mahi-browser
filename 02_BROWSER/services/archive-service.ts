@@ -56,6 +56,14 @@ function normalizeImportedProtocol(raw?: string): ProxyProtocol {
 }
 import { getProfileById, createProfile, getProfileStoragePath } from './profile-service.js';
 import { getCookies, importCookies } from './cookie-service.js';
+import {
+  PORTABLE_SECRETS_ARCHIVE_FILENAME,
+  type PortableProfileSecrets,
+  exportPortableProfileSecrets,
+  resealPortableProfileSecrets,
+  stripOsCryptFromLocalStateBuffer,
+  stripOsCryptFromLocalStateFile,
+} from './chromium-os-crypt.js';
 import { getHistory } from './history-service.js';
 import { getExtensions, installExtension } from './extension-service.js';
 import { createProxy } from './proxy-service.js';
@@ -327,6 +335,22 @@ export async function packProfileSessionTarGz(
     fileCount++;
   }
 
+  const appendTarEntry = (relPath: string, contentBuf: Buffer, mtimeSec = Math.floor(Date.now() / 1000)) => {
+    const ustar = splitUstarPath(relPath);
+    if (!ustar) {
+      // Path exceeds POSIX ustar prefix/name limits: emit GNU @LongLink
+      const longLinkBlocks = createGnuLongLinkBlocks(relPath);
+      for (const b of longLinkBlocks) chunks.push(b);
+      chunks.push(createTarHeader(relPath.substring(0, 100), contentBuf.length, 0o644, mtimeSec, '0', ''));
+    } else {
+      chunks.push(createTarHeader(ustar.name, contentBuf.length, 0o644, mtimeSec, '0', ustar.prefix));
+    }
+    chunks.push(contentBuf);
+    const pad = (512 - (contentBuf.length % 512)) % 512;
+    if (pad > 0) chunks.push(Buffer.alloc(pad, 0));
+    fileCount++;
+  };
+
   // 2. Scan and pack profile storage files (excluding cache bloat per Section 6)
   if (fs.existsSync(baseDir)) {
     function scanDir(currentDir: string) {
@@ -335,7 +359,7 @@ export async function packProfileSessionTarGz(
         const fullPath = path.join(currentDir, entry.name);
         const relPath = path.relative(baseDir, fullPath).replace(/\\/g, '/');
 
-        if (isPathExcludedFromSync(relPath)) {
+        if (isPathExcludedFromSync(relPath) || relPath === PORTABLE_SECRETS_ARCHIVE_FILENAME) {
           continue;
         }
 
@@ -344,24 +368,11 @@ export async function packProfileSessionTarGz(
         } else if (entry.isFile()) {
           try {
             const stat = fs.statSync(fullPath);
-            const content = fs.readFileSync(fullPath);
-
-            const ustar = splitUstarPath(relPath);
-            if (!ustar) {
-              // Path exceeds POSIX ustar prefix/name limits: emit GNU @LongLink
-              const longLinkBlocks = createGnuLongLinkBlocks(relPath);
-              for (const b of longLinkBlocks) chunks.push(b);
-              const header = createTarHeader(relPath.substring(0, 100), stat.size, 0o644, Math.floor(stat.mtimeMs / 1000), '0', '');
-              chunks.push(header);
-            } else {
-              const header = createTarHeader(ustar.name, stat.size, 0o644, Math.floor(stat.mtimeMs / 1000), '0', ustar.prefix);
-              chunks.push(header);
+            let content: Buffer = fs.readFileSync(fullPath);
+            if (relPath === 'Local State') {
+              content = stripOsCryptFromLocalStateBuffer(content).buffer;
             }
-
-            chunks.push(content);
-            const pad = (512 - (content.length % 512)) % 512;
-            if (pad > 0) chunks.push(Buffer.alloc(pad, 0));
-            fileCount++;
+            appendTarEntry(relPath, content, Math.floor(stat.mtimeMs / 1000));
           } catch (readErr) {
             log.warn(`[ArchiveService] Skip unreadable file ${relPath}:`, readErr);
           }
@@ -373,6 +384,19 @@ export async function packProfileSessionTarGz(
       scanDir(baseDir);
     } catch (scanErr) {
       log.warn(`[ArchiveService] Error scanning directory ${baseDir}:`, scanErr);
+    }
+
+    // Export decrypted v10/POSIX portable cookies & logins inside the encrypted sync tar stream
+    try {
+      const secrets = await exportPortableProfileSecrets(baseDir);
+      if (secrets.cookies.length > 0 || secrets.logins.length > 0) {
+        appendTarEntry(PORTABLE_SECRETS_ARCHIVE_FILENAME, Buffer.from(JSON.stringify(secrets), 'utf8'));
+      }
+    } catch (exportSecretsErr) {
+      log.warn('Portable DPAPI/OS crypt secret export skipped during tar pack', {
+        profileId,
+        err: exportSecretsErr instanceof Error ? exportSecretsErr.message : String(exportSecretsErr),
+      });
     }
   }
 
@@ -525,6 +549,30 @@ export async function unpackProfileSessionTarGz(
     }
   }
 
+  // Re-seal portable Chromium cookies & logins for this host OS/DPAPI identity and delete temporary secret file
+  const portableSecretsPath = path.join(targetDir, PORTABLE_SECRETS_ARCHIVE_FILENAME);
+  if (fs.existsSync(portableSecretsPath)) {
+    try {
+      await stripOsCryptFromLocalStateFile(path.join(targetDir, 'Local State'));
+      const rawSecrets = fs.readFileSync(portableSecretsPath, 'utf8');
+      const parsedSecrets = JSON.parse(rawSecrets) as PortableProfileSecrets;
+      if (parsedSecrets?.version === 1) {
+        await resealPortableProfileSecrets(targetDir, parsedSecrets);
+      }
+    } catch (resealErr) {
+      log.warn('Portable DPAPI/OS crypt re-seal after tar unpack encountered a handled error', {
+        targetProfileId,
+        err: resealErr instanceof Error ? resealErr.message : String(resealErr),
+      });
+    } finally {
+      try {
+        if (fs.existsSync(portableSecretsPath)) fs.unlinkSync(portableSecretsPath);
+      } catch {
+        // best-effort cleanup of temp portable secrets
+      }
+    }
+  }
+
   return {
     fileCount,
     bytesExtracted,
@@ -562,8 +610,11 @@ export function collectEssentialStorageFiles(profileId: string): Record<string, 
           if (totalBytes + stat.size > MAX_STORAGE_BYTES) {
             continue;
           }
-          const content = fs.readFileSync(fullPath);
-          totalBytes += stat.size;
+          let content: Buffer = fs.readFileSync(fullPath);
+          if (relPath === 'Local State') {
+            content = stripOsCryptFromLocalStateBuffer(content).buffer;
+          }
+          totalBytes += content.length;
           filesMap[relPath] = content.toString('base64');
         } catch (err) {
           log.debug('archive-service skipped unreadable storage file during export', { relPath, err });

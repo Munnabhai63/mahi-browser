@@ -1,5 +1,12 @@
 # Decisions Log
 
+## 2026-12-08 - ShardBrowser Priority #2: Cross-OS Windows DPAPI `v10` Cookie & Credential Re-Sealing
+- **Context:** While local Windows profiles keep DPAPI `v10` active by default (`--disable-encryption` omitted), syncing profiles across PCs or OSes failed to decrypt Chromium cookies (`Default/Network/Cookies`) and saved passwords (`Login Data`) because `Local State` `os_crypt.encrypted_key` is machine/user-bound, while `cookie-service.ts` also relied on broken sync `sql.js` loading and returned `'[Browser Cookie]'`.
+- **Decisions:**
+  - **Single-DPAPI Master-Key Unwrap + Pure Node AES-256-GCM / AES-128-CBC (`chromium-os-crypt.ts`):** Wrap/unwrap ONLY the 32-byte Windows master key via `ProtectedData` (`-EncodedCommand` + `MAHI_DPAPI_INPUT_B64` env input) cached in RAM by ciphertext, and perform all per-row cookie/login AES-256-GCM (`v10` + optional `sha256(host_key)`) and POSIX `aes-128-cbc` operations in `node:crypto` with an injectable `DpapiBridge` for deterministic cross-machine tests.
+  - **Explicit `v20` App-Bound & Corrupt-File Isolation (`resealCookiesDbBuffer`, `resealLoginsDbBuffer`, `ensureOsCryptKey`):** Leave `v20`-prefixed rows byte-for-byte untouched in SQLite (using explicit `SELECT rowid AS _rowid_` + `db.getRowsModified()` checks so tables declaring `id INTEGER PRIMARY KEY` update accurately), ignore non-SQLite/locked DBs without truncating, and refuse to overwrite unreadable/malformed `Local State` JSON.
+  - **In-Memory `os_crypt` Strip & Ephemeral Portable Secrets in Cloud Sync (`archive-service.ts`, `sync-delta.ts`, `cookie-service.ts`, `browser-data-ipc.ts`):** Strip machine-bound `os_crypt` from `Local State` IN MEMORY when packing tar/zip exports (never mutating PC-1 disk), bundle `mahi-portable-secrets.json` inside the already encrypted Cloud Sync archive/delta payload, strip foreign `os_crypt` + re-seal cookies/logins on PC-2 restore before deleting `mahi-portable-secrets.json` in `finally`, keep synchronous `getCookies`/`exportCookies` signatures compatible for legacy callers via `getCachedSqlEngine()`, and upgrade async `cookies:get`/`cookies:export` IPC handlers to `getCookiesDecryptedAsync`/`exportCookiesDecryptedAsync`.
+
 ## 2026-12-07 - ShardBrowser Priority #1: Proxy UDP / QUIC / STUN + MASQUE Probe
 - **Context:** Proxied profiles lacked pre-launch UDP/QUIC capability detection, risking slow QUIC timeouts or WebRTC public-interface leaks when routed through TCP-only SOCKS4/SOCKS5/HTTP proxies or local TCP relays.
 - **Decisions:**

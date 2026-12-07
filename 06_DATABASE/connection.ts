@@ -151,6 +151,10 @@ export async function initSqlEngine(): Promise<SqlJsStatic> {
   return SQL;
 }
 
+export function getCachedSqlEngine(): SqlJsStatic | null {
+  return SQL;
+}
+
 export function saveDatabaseToDisk(): void {
   if (!dbInstance || transactionDepth > 0) return;
   if (isSaving) {

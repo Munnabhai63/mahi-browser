@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
-
-const esmRequire = createRequire(import.meta.url);
 import { getProfileStoragePath } from './profile-service.js';
+import {
+  type DecryptedCookieRecord,
+  readDecryptedCookiesFromProfileDir,
+  readDecryptedCookiesFromProfileDirSync,
+} from './chromium-os-crypt.js';
 import type {
   CookieItem,
   CookieFilterOptions,
@@ -50,108 +52,68 @@ function saveMahiCustomCookies(profileId: string, cookies: CookieItem[]): void {
   fs.writeFileSync(filePath, JSON.stringify(cookies, null, 2), 'utf8');
 }
 
-/**
- * Reads cookies from Chromium's actual SQLite Cookies database for a profile.
- * Copies the DB file to memory to avoid locking issues when Chrome is running.
- */
-interface SqlJsDatabaseInstance {
-  exec(sql: string): Array<{ values: unknown[][] }>;
-  close(): void;
-}
-
-interface SqlJsModuleShape {
-  Database?: new (data: Uint8Array) => SqlJsDatabaseInstance;
-  default?: {
-    Database?: new (data: Uint8Array) => SqlJsDatabaseInstance;
+function mapDecryptedRecordsToCookieItems(
+  profileId: string,
+  records: DecryptedCookieRecord[]
+): CookieItem[] {
+  const sameSiteMap: Record<DecryptedCookieRecord['sameSite'], CookieItem['sameSite']> = {
+    no_restriction: 'None',
+    lax: 'Lax',
+    strict: 'Strict',
+    unspecified: 'Lax',
   };
+
+  return records.map((r, idx) => {
+    const expiresUnix = r.expiresUtc > 0
+      ? Math.floor(r.expiresUtc / 1000000) - 11644473600
+      : 0;
+    return {
+      id: `chromium-${idx}-${r.hostKey}-${r.name}`,
+      profileId,
+      domain: r.hostKey,
+      name: r.name,
+      value: r.value,
+      path: r.path,
+      expires: expiresUnix > 0 ? expiresUnix : undefined,
+      secure: r.isSecure,
+      httpOnly: r.isHttpOnly,
+      sameSite: sameSiteMap[r.sameSite] || 'Lax',
+    };
+  });
 }
 
 function loadChromiumCookies(profileId: string): CookieItem[] {
-  const dbPath = getProfileCookieDbPath(profileId);
-  if (!dbPath || !fs.existsSync(dbPath)) return [];
-
   try {
-    // Read file into buffer (avoids locking conflicts with running Chrome)
-    const fileBuffer = fs.readFileSync(dbPath);
-    let SQL: SqlJsModuleShape;
-    try {
-      SQL = esmRequire('sql.js') as SqlJsModuleShape;
-    } catch {
-      return [];
-    }
-    // Use synchronous sql.js constructor with the buffer
-    let db: SqlJsDatabaseInstance;
-    try {
-      // sql.js Database constructor can accept a buffer directly when SQL is already loaded
-      const sqlJs = SQL.default || SQL;
-      if (sqlJs.Database) {
-        db = new sqlJs.Database(fileBuffer);
-      } else {
-        return [];
-      }
-    } catch {
-      // If synchronous constructor not available, skip Chromium cookies
-      return [];
-    }
-
-    const cookies: CookieItem[] = [];
-    try {
-      const results = db.exec(
-        `SELECT host_key, name, path, expires_utc, is_secure, is_httponly, 
-                last_access_utc, samesite, creation_utc
-         FROM cookies ORDER BY last_access_utc DESC LIMIT 500`
-      );
-      if (results.length > 0) {
-        const rows = results[0].values;
-        for (const row of rows) {
-          const hostKey = String(row[0] || '');
-          const name = String(row[1] || '');
-          const cookiePath = String(row[2] || '/');
-          const expiresUtc = Number(row[3] || 0);
-          const isSecure = Number(row[4]) === 1;
-          const isHttpOnly = Number(row[5]) === 1;
-          const sameSiteVal = Number(row[7] || 0);
-          const creationUtc = Number(row[8] || 0);
-
-          // Chromium stores time as microseconds since Jan 1, 1601
-          // Convert to Unix seconds: (chromiumTime / 1000000) - 11644473600
-          const expiresUnix = expiresUtc > 0
-            ? Math.floor(expiresUtc / 1000000) - 11644473600
-            : 0;
-
-          const sameSiteMap: Record<number, 'Strict' | 'Lax' | 'None'> = { 0: 'None', 1: 'Lax', 2: 'Strict' };
-
-          cookies.push({
-            id: `chromium-${creationUtc}-${name}`,
-            profileId,
-            domain: hostKey,
-            name,
-            value: '[Browser Cookie]', // Chromium encrypts values with DPAPI — metadata is still useful
-            path: cookiePath,
-            expires: expiresUnix > 0 ? expiresUnix : undefined,
-            secure: isSecure,
-            httpOnly: isHttpOnly,
-            sameSite: sameSiteMap[sameSiteVal] || 'Lax',
-          });
-        }
-      }
-    } finally {
-      try { db.close(); } catch (closeErr) { log.debug('cookie-service sqlite close failed', { err: closeErr }); }
-    }
-    return cookies;
-  } catch {
+    const res = readDecryptedCookiesFromProfileDirSync(getProfileStoragePath(profileId));
+    return mapDecryptedRecordsToCookieItems(profileId, res.cookies);
+  } catch (err) {
+    log.debug('cookie-service sync Chromium cookie read skipped', {
+      profileId,
+      err: err instanceof Error ? err.message : String(err),
+    });
     return [];
   }
 }
 
-export function getCookies(options: CookieFilterOptions): CookieItem[] {
-  const { profileId, searchQuery, domain } = options;
+async function loadChromiumCookiesAsync(profileId: string): Promise<CookieItem[]> {
+  try {
+    const res = await readDecryptedCookiesFromProfileDir(getProfileStoragePath(profileId));
+    return mapDecryptedRecordsToCookieItems(profileId, res.cookies);
+  } catch (err) {
+    log.debug('cookie-service async Chromium cookie read skipped', {
+      profileId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return [];
+  }
+}
 
-  // Load from both sources: manually imported + real Chromium browser cookies
-  const mahiCookies = loadMahiCustomCookies(profileId);
-  const chromiumCookies = loadChromiumCookies(profileId);
-
-  // Merge: mahi custom cookies first, then Chromium cookies (deduplicated by domain+name)
+function mergeAndFilterCookies(
+  mahiCookies: CookieItem[],
+  chromiumCookies: CookieItem[],
+  options: CookieFilterOptions
+): CookieItem[] {
+  const { searchQuery, domain } = options;
   const seen = new Set<string>();
   const merged: CookieItem[] = [];
 
@@ -170,7 +132,6 @@ export function getCookies(options: CookieFilterOptions): CookieItem[] {
     }
   }
 
-  // Filter
   return merged.filter((c) => {
     if (domain && !c.domain.toLowerCase().includes(domain.toLowerCase())) return false;
     if (searchQuery) {
@@ -179,6 +140,18 @@ export function getCookies(options: CookieFilterOptions): CookieItem[] {
     }
     return true;
   });
+}
+
+export function getCookies(options: CookieFilterOptions): CookieItem[] {
+  const mahiCookies = loadMahiCustomCookies(options.profileId);
+  const chromiumCookies = loadChromiumCookies(options.profileId);
+  return mergeAndFilterCookies(mahiCookies, chromiumCookies, options);
+}
+
+export async function getCookiesDecryptedAsync(options: CookieFilterOptions): Promise<CookieItem[]> {
+  const mahiCookies = loadMahiCustomCookies(options.profileId);
+  const chromiumCookies = await loadChromiumCookiesAsync(options.profileId);
+  return mergeAndFilterCookies(mahiCookies, chromiumCookies, options);
 }
 
 export function deleteCookie(profileId: string, cookieId: string): boolean {
@@ -292,15 +265,13 @@ export function importCookies(profileId: string, content: string): CookieImportR
   };
 }
 
-export function exportCookies(options: CookieExportOptions): string {
-  const cookies = getCookies({ profileId: options.profileId });
+function formatCookiesExportOutput(cookies: CookieItem[], options: CookieExportOptions): string {
   logActivity('COOKIE', 'INFO', 'Export Cookies', `Exported ${cookies.length} cookies (${options.format.toUpperCase()})`, options.profileId);
 
   if (options.format === 'json') {
     return JSON.stringify(cookies, null, 2);
   }
 
-  // Netscape format
   const lines = ['# Netscape HTTP Cookie File', '# Created by MAHI BROWSER', ''];
   for (const c of cookies) {
     const prefix = c.httpOnly ? '# HttpOnly_' : '';
@@ -309,4 +280,14 @@ export function exportCookies(options: CookieExportOptions): string {
     lines.push(`${prefix}${c.domain}\tTRUE\t${c.path}\t${secureFlag}\t${expires}\t${c.name}\t${c.value}`);
   }
   return lines.join('\n');
+}
+
+export function exportCookies(options: CookieExportOptions): string {
+  const cookies = getCookies({ profileId: options.profileId });
+  return formatCookiesExportOutput(cookies, options);
+}
+
+export async function exportCookiesDecryptedAsync(options: CookieExportOptions): Promise<string> {
+  const cookies = await getCookiesDecryptedAsync({ profileId: options.profileId });
+  return formatCookiesExportOutput(cookies, options);
 }

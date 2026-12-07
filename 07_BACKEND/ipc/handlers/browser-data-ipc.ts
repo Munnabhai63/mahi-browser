@@ -9,8 +9,8 @@ import {
 import {
   deleteAllCookies,
   deleteCookie,
-  exportCookies,
-  getCookies,
+  exportCookiesDecryptedAsync,
+  getCookiesDecryptedAsync,
   importCookies,
 } from '../../../02_BROWSER/services/cookie-service.js';
 import {
@@ -35,7 +35,7 @@ export function registerBrowserDataIpcHandlers(): void {
         const p = getProfileById(options.profileId, activeOwnerId);
         if (!p) return [];
       }
-      return getCookies(options);
+      return getCookiesDecryptedAsync(options);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
@@ -81,7 +81,7 @@ export function registerBrowserDataIpcHandlers(): void {
         const p = getProfileById(options.profileId, activeOwnerId);
         if (!p) throw new Error(`Profile ${options.profileId} not found or access denied`);
       }
-      return exportCookies(options);
+      return exportCookiesDecryptedAsync(options);
     } catch (err) {
       throw new Error(sanitizeError(err));
     }
