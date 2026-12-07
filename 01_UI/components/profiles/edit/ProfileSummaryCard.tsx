@@ -128,6 +128,16 @@ export const ProfileSummaryCard: React.FC<ProfileSummaryCardProps> = ({
             />
             <SummaryRow label="Custom DNS" value={settings.network?.dnsServer || 'System / Proxy'} />
             <SummaryRow label="WebRTC" value={formatWebrtcSummary(settings.network?.webrtc)} />
+            <SummaryRow
+              label="QUIC / HTTP3"
+              value={
+                settings.network?.quic === 'disabled'
+                  ? 'Force Disabled'
+                  : settings.network?.quic === 'enabled'
+                    ? 'Force Enabled'
+                    : 'Auto (UDP Probe)'
+              }
+            />
           </div>
         </div>
 

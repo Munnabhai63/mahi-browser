@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ProxyUdpReachability } from '../../10_CONFIG/shared/types/proxy.js';
 import type { StoragePreferencesConfig } from '../../10_CONFIG/shared/types/profile.js';
 import {
   normalizeCustomStartupUrls,
@@ -687,6 +688,86 @@ export interface SanitizedLaunchArgsOptions {
   allowCdpDebugPort?: boolean;
 }
 
+export interface ProxyUdpLaunchDecision {
+  quicArg: '--enable-quic' | '--disable-quic' | null;
+  webrtcPolicy: 'disable_non_proxied_udp' | 'default_public_interface_only' | 'allow_all';
+  reason: string;
+}
+
+/**
+ * Resolves QUIC (--enable-quic / --disable-quic) and WebRTC UDP fallback policy dynamically
+ * from pre-launch UDP/STUN/MASQUE reachability and local relay transport constraints.
+ */
+export function resolveProxyUdpLaunchDecision(input: {
+  settings?: LauncherProfileSettings | null;
+  hasProxy: boolean;
+  relayKind?: ProxyRelayPlan['relayKind'];
+  udpReach?: ProxyUdpReachability | null;
+}): ProxyUdpLaunchDecision {
+  const configuredWebrtc = resolveEffectiveWebrtcPolicy(input.settings);
+  const explicitQuic = input.settings?.network?.quic;
+
+  if (!input.hasProxy) {
+    const quicArg =
+      explicitQuic === 'disabled' ? '--disable-quic' : explicitQuic === 'enabled' ? '--enable-quic' : null;
+    return {
+      quicArg,
+      webrtcPolicy: configuredWebrtc,
+      reason: quicArg ? `direct-explicit-${explicitQuic}` : 'direct-default',
+    };
+  }
+
+  const relayKind = input.relayKind ?? 'direct';
+  const relaySupportsUdp = relayKind === 'direct';
+  const upstreamSupportsUdp = Boolean(input.udpReach?.quic);
+
+  let quicArg: '--enable-quic' | '--disable-quic';
+  let reason: string;
+  if (explicitQuic === 'disabled') {
+    quicArg = '--disable-quic';
+    reason = 'proxy-explicit-disabled';
+  } else if (explicitQuic === 'enabled') {
+    quicArg = '--enable-quic';
+    reason = 'proxy-explicit-enabled';
+  } else if (upstreamSupportsUdp && relaySupportsUdp) {
+    quicArg = '--enable-quic';
+    reason = `proxy-udp-verified-${input.udpReach?.method ?? 'udp'}`;
+  } else if (!relaySupportsUdp) {
+    quicArg = '--disable-quic';
+    reason = `local-tcp-relay-${relayKind}`;
+  } else {
+    quicArg = '--disable-quic';
+    reason = input.udpReach ? `proxy-udp-unavailable-${input.udpReach.method}` : 'proxy-udp-unprobed';
+  }
+
+  let webrtcPolicy = configuredWebrtc;
+  if (
+    configuredWebrtc === 'default_public_interface_only' &&
+    (!relaySupportsUdp || !input.udpReach?.webrtc)
+  ) {
+    // Prevent WebRTC falling back to non-proxied host UDP when proxy or local relay lacks IPv4 UDP
+    webrtcPolicy = 'disable_non_proxied_udp';
+  }
+
+  return { quicArg, webrtcPolicy, reason };
+}
+
+/**
+ * Replaces conflicting QUIC flags cleanly while preserving any explicit user override flag.
+ */
+export function applyQuicLaunchArg(
+  args: string[],
+  quicArg: '--enable-quic' | '--disable-quic' | null
+): void {
+  if (!quicArg) return;
+  for (let i = args.length - 1; i >= 0; i--) {
+    if (args[i] === '--enable-quic' || args[i] === '--disable-quic') {
+      args.splice(i, 1);
+    }
+  }
+  pushUniqueFlag(args, quicArg);
+}
+
 /**
  * Builds clean, audited Chromium launch arguments for production browsing.
  * - Suppresses first-run screens, welcome prompts, and default browser banners
@@ -860,6 +941,14 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
     for (const safeArg of valid) {
       pushUniqueFlag(args, safeArg);
     }
+  }
+
+  // Explicit QUIC setting on direct/generic launches when user did not supply a custom flag
+  const hasExplicitQuicFlag = args.includes('--enable-quic') || args.includes('--disable-quic');
+  if (!hasExplicitQuicFlag && settings?.network?.quic === 'disabled') {
+    pushUniqueFlag(args, '--disable-quic');
+  } else if (!hasExplicitQuicFlag && settings?.network?.quic === 'enabled') {
+    pushUniqueFlag(args, '--enable-quic');
   }
 
   return args;

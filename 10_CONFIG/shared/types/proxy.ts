@@ -71,6 +71,23 @@ export interface ProxyTestRequest extends Partial<CreateProxyDTO> {
   id?: string;
   /** When true, falls back through http -> socks5 -> https -> socks4 if protocol was omitted. */
   autoDetectProtocol?: boolean;
+  /** Runs pre-launch UDP/STUN/MASQUE reachability probe unless explicitly false. */
+  probeUdp?: boolean;
+}
+
+export type ProxyUdpMethod = 'socks5-udp-associate' | 'http-masque-bind' | 'https-masque-bind' | 'none';
+
+export interface ProxyUdpReachability {
+  supported: boolean;
+  v4Ms: number | null;
+  v6Ms: number | null;
+  ms: number | null;
+  quic: boolean;
+  webrtc: boolean;
+  families: Array<'ipv4' | 'ipv6'>;
+  method: ProxyUdpMethod;
+  publicAddress?: string;
+  error?: string;
 }
 
 export interface ProxyTestResult {
@@ -86,6 +103,7 @@ export interface ProxyTestResult {
   isp?: string;
   asn?: string;
   org?: string;
+  udpReach?: ProxyUdpReachability;
   errorCode?: string;
   errorMessage?: string;
 }

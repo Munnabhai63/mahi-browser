@@ -1,5 +1,11 @@
 # Decisions Log
 
+## 2026-12-07 - ShardBrowser Priority #1: Proxy UDP / QUIC / STUN + MASQUE Probe
+- **Context:** Proxied profiles lacked pre-launch UDP/QUIC capability detection, risking slow QUIC timeouts or WebRTC public-interface leaks when routed through TCP-only SOCKS4/SOCKS5/HTTP proxies or local TCP relays.
+- **Decisions:**
+  - **Configurable STUN & Clean-Room Probing (`network-endpoints.ts`, `proxy-udp-probe.ts`, `proxy-test-service.ts`):** Derived IPv4/IPv6 STUN servers from `MAHI_STUN_TARGETS_V4`/`MAHI_STUN_TARGETS_V6` env vars (IP-literal defaults so relays never leak local DNS), implemented SOCKS5 `UDP_ASSOCIATE` + HTTP/HTTPS MASQUE `CONNECT-UDP-BIND` probing with strict `BND.ADDR` SSRF checks (`proxy-security.ts`), and ran UDP probing in parallel with GeoIP inside `testProxy`.
+  - **Dynamic Runtime QUIC & WebRTC Tightening (`chromium-args-builder.ts`, `launch-orchestrator.ts`):** Added `resolveProxyUdpLaunchDecision()` (`--enable-quic` only when proxy UDP + direct transport succeed, `--disable-quic` otherwise unless explicitly overridden via `network.quic`, and runtime tightening from `public_interface_only` to `disable_non_proxied_udp` when a proxy/relay lacks IPv4 UDP) without mutating stored profile settings.
+
 ## 2026-12-07 - Desktop Release v1.7.4 (YouTube Ad Popup Navigation & Mobile Touch Emulation)
 - **Context:** Users reported that clicking YouTube Ads inside MAHI Browser profiles failed to open or navigate the ad landing page in a second tab, and mobile ad CTAs/touch handlers were unresponsive.
 - **Decision:** Parallelize per-target CDP session configuration and always invoke `Runtime.runIfWaitingForDebugger` inside `finally` on `Target.attachedToTarget` (`02_BROWSER/launcher/cdp-attach-helper.ts`), enable `popups = 1` in `Default/Preferences` (`chromium-args-builder.ts`) and `dom.disable_open_during_load = false` (`camoufox-launcher.ts`), and enable native Mobile touch via `--touch-events=enabled` plus `Emulation.setTouchEmulationEnabled` on DOM targets (without `Emulation.setEmitTouchEventsForMouse` so desktop mouse testing remains intact while Mobile touch events emit cleanly).

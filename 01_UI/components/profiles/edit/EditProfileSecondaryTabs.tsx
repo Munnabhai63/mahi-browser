@@ -4,6 +4,7 @@ import { Bookmark, FolderOpen, Plus, Trash2, AlertTriangle } from 'lucide-react'
 import type {
   ProfileBookmark,
   ProfileSettings,
+  ProxyQuicMode,
   StoragePreferencesConfig,
   WebRTCMode,
 } from '../../../../10_CONFIG/shared/types/profile.js';
@@ -474,6 +475,19 @@ export const AdvancedTab: React.FC<{
               className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
             />
           </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <LabeledSelect
+            id="edit-adv-quic"
+            label="QUIC / HTTP3 (UDP)"
+            value={settings.network?.quic || 'auto'}
+            onChange={(v) => onUpdateNetwork({ quic: v as ProxyQuicMode })}
+            options={[
+              { value: 'auto', label: 'Auto (Enable only if Proxy passes UDP)' },
+              { value: 'disabled', label: 'Force Disabled (--disable-quic)' },
+              { value: 'enabled', label: 'Force Enabled (--enable-quic)' },
+            ]}
+          />
         </div>
       </div>
 

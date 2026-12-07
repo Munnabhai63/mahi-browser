@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BrowserWindow } from '../../08_SECURITY/electron-bridge.js';
 import type { Profile } from '../../10_CONFIG/shared/types/profile.js';
+import type { ProxyUdpReachability } from '../../10_CONFIG/shared/types/proxy.js';
 import { deriveLocaleFromGeo } from '../../10_CONFIG/shared/constants/defaults.js';
 import { normalizeCustomStartupUrls } from '../../10_CONFIG/shared/utils/launch-arguments.js';
 import { logActivity } from '../../07_BACKEND/services/audit-service.js';
@@ -27,7 +28,6 @@ import {
   log,
   debugLog,
   isRealHardwareFingerprintMode,
-  resolveEffectiveWebrtcPolicy,
   applyStrictWebrtcArgs,
   synchronizeBrowserSettingsToBinaryVersion,
   type TimezoneMismatchWarning,
@@ -39,6 +39,8 @@ import {
   prepareSessionPersistence,
   writeChromeProxyPreferences,
   resolveProxyRelayPlan,
+  resolveProxyUdpLaunchDecision,
+  applyQuicLaunchArg,
   buildProxyLaunchArgs,
   buildSanitizedLaunchArgs,
 } from './chromium-args-builder.js';
@@ -185,6 +187,7 @@ export async function launchBrowser(
       countryCode?: string;
       timezone?: string;
       latencyMs?: number;
+      udpReach?: ProxyUdpReachability;
       errorMessage?: string;
     } | null = null;
     let timezoneMismatchWarning: TimezoneMismatchWarning | undefined;
@@ -496,9 +499,26 @@ export async function launchBrowser(
           args.push('--no-proxy-server');
         }
 
-        if (resolveEffectiveWebrtcPolicy(settings) !== 'allow_all') {
-          applyStrictWebrtcArgs(args, resolveEffectiveWebrtcPolicy(settings) === 'default_public_interface_only' ? 'default_public_interface_only' : 'disable_non_proxied_udp');
+        const hasExplicitQuicCustomFlag =
+          Array.isArray(effectiveSettings?.browser?.additionalArgs) &&
+          effectiveSettings.browser.additionalArgs.some(
+            (flag: string) => flag === '--enable-quic' || flag === '--disable-quic'
+          );
+        const udpDecision = resolveProxyUdpLaunchDecision({
+          settings: effectiveSettings,
+          hasProxy: Boolean(effectiveProxyServer),
+          relayKind: relayPlan?.relayKind ?? 'direct',
+          udpReach: cachedHealthResult?.udpReach,
+        });
+        if (!hasExplicitQuicCustomFlag && udpDecision.quicArg) {
+          applyQuicLaunchArg(args, udpDecision.quicArg);
         }
+        if (udpDecision.webrtcPolicy !== 'allow_all') {
+          applyStrictWebrtcArgs(args, udpDecision.webrtcPolicy);
+        }
+        debugLog(
+          `[Launcher Step 5/7] UDP/QUIC Policy: quic=${udpDecision.quicArg || 'default'}, webrtc=${udpDecision.webrtcPolicy} (${udpDecision.reason})`
+        );
       } else {
         debugLog(
           `[Launcher Step 5/7] Proxy ID ${settings.network.proxyId} not found in database, enforcing direct connection.`

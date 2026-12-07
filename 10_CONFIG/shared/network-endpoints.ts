@@ -6,6 +6,71 @@
 export const DEFAULT_LOCAL_DAEMON_PORT = 32123;
 export const DEFAULT_CLOUD_GATEWAY_PORT = 8989;
 export const PRODUCTION_COMMERCIAL_API_URL = 'https://api.mahibrowser.com';
+export const DEFAULT_PROXY_UDP_TIMEOUT_MS = 1800;
+
+export interface StunEndpoint {
+  host: string;
+  port: number;
+  family: 4 | 6;
+}
+
+const DEFAULT_STUN_V4_SPECS = '74.125.250.129:19302,162.159.207.0:3478';
+const DEFAULT_STUN_V6_SPECS = '[2001:4860:4864:5:8000::1]:19302,[2606:4700:49::]:3478';
+
+/**
+ * Parses comma-separated `host:port` or `[ipv6]:port` STUN target definitions without hardcoded lock-in.
+ */
+export function parseStunTargetList(raw: string, family: 4 | 6): StunEndpoint[] {
+  const results: StunEndpoint[] = [];
+  for (const token of raw.split(',')) {
+    const trimmed = token.trim();
+    if (!trimmed) continue;
+
+    let host = '';
+    let portStr = '';
+    if (trimmed.startsWith('[')) {
+      const closeIdx = trimmed.indexOf(']');
+      if (closeIdx === -1) continue;
+      host = trimmed.slice(1, closeIdx).trim();
+      const rest = trimmed.slice(closeIdx + 1).trim();
+      if (!rest.startsWith(':')) continue;
+      portStr = rest.slice(1).trim();
+    } else {
+      const lastColon = trimmed.lastIndexOf(':');
+      if (lastColon <= 0) continue;
+      host = trimmed.slice(0, lastColon).trim();
+      portStr = trimmed.slice(lastColon + 1).trim();
+    }
+
+    const port = Number.parseInt(portStr, 10);
+    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+    results.push({ host, port, family });
+  }
+  return results;
+}
+
+/**
+ * Returns env-configurable IPv4 & IPv6 STUN servers (IP literals so proxy relays avoid local DNS leaks).
+ */
+export function getDefaultStunTargets(): { v4: StunEndpoint[]; v6: StunEndpoint[] } {
+  const v4Raw = getEnv('MAHI_STUN_TARGETS_V4', DEFAULT_STUN_V4_SPECS).trim() || DEFAULT_STUN_V4_SPECS;
+  const v6Raw = getEnv('MAHI_STUN_TARGETS_V6', DEFAULT_STUN_V6_SPECS).trim() || DEFAULT_STUN_V6_SPECS;
+  const parsedV4 = parseStunTargetList(v4Raw, 4);
+  const parsedV6 = parseStunTargetList(v6Raw, 6);
+  return {
+    v4: parsedV4.length > 0 ? parsedV4 : parseStunTargetList(DEFAULT_STUN_V4_SPECS, 4),
+    v6: parsedV6.length > 0 ? parsedV6 : parseStunTargetList(DEFAULT_STUN_V6_SPECS, 6),
+  };
+}
+
+/**
+ * Resolves bounded pre-launch / health-check UDP probe timeout in milliseconds.
+ */
+export function getDefaultProxyUdpTimeoutMs(): number {
+  const raw = Number.parseInt(getEnv('MAHI_PROXY_UDP_TIMEOUT_MS', String(DEFAULT_PROXY_UDP_TIMEOUT_MS)), 10);
+  if (!Number.isFinite(raw) || raw < 200) return DEFAULT_PROXY_UDP_TIMEOUT_MS;
+  return Math.min(raw, 15000);
+}
 
 interface ImportMetaWithEnv {
   env?: Record<string, string | boolean | undefined>;

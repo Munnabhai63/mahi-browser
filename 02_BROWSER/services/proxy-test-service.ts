@@ -1,6 +1,8 @@
 import net from 'node:net';
 import tls from 'node:tls';
-import type { CreateProxyDTO, ProxyProtocol, ProxyTestRequest, ProxyTestResult } from '../../10_CONFIG/shared/types/proxy.js';
+import type { CreateProxyDTO, ProxyProtocol, ProxyTestRequest, ProxyTestResult, ProxyUdpReachability } from '../../10_CONFIG/shared/types/proxy.js';
+import { getDefaultProxyUdpTimeoutMs, type StunEndpoint } from '../../10_CONFIG/shared/network-endpoints.js';
+import { probeProxyUdp } from './proxy-udp-probe.js';
 import { openSocks5TunnelSocket, Socks5Error } from '../socks-tunnel.js';
 import {
   ProxySecurityError,
@@ -624,6 +626,12 @@ export interface TestProxyOptions {
   lookupFn?: ProxyDnsLookupFn;
   autoDetectProtocol?: boolean;
   probeTimeoutMs?: number;
+  probeUdp?: boolean;
+  udpProbeTimeoutMs?: number;
+  stunTargets?: {
+    v4?: StunEndpoint[];
+    v6?: StunEndpoint[];
+  };
   probeTarget?: { host: string; port: number; useTls?: boolean; resolveGeo?: boolean };
 }
 
@@ -728,17 +736,46 @@ export async function testProxy(
     `[ProxyTestService] Connection verified via ${matchedProtocol.toUpperCase()} (${testResult.latencyMs}ms, Exit IP: ${testResult.publicIp || 'unknown'}). Resolving location...`
   );
 
-  // 3. Resolve Geolocation for the actual public exit IP (skip external GeoIP when probeTarget disables it in offline tests)
-  let geo: GeoLocationDetails | null = null;
-  if (probeTarget.resolveGeo !== false) {
-    const targetIp = testResult.publicIp || host;
-    geo = await resolveGeoLocation(targetIp);
-  }
+  // 3. Resolve Geolocation & UDP/QUIC/STUN/MASQUE Reachability in parallel
+  const shouldProbeUdp = options?.probeUdp !== false && dto.probeUdp !== false;
+  const udpTimeoutMs = options?.udpProbeTimeoutMs ?? Math.min(probeTimeoutMs, getDefaultProxyUdpTimeoutMs());
+
+  const geoPromise: Promise<GeoLocationDetails | null> =
+    probeTarget.resolveGeo !== false
+      ? resolveGeoLocation(testResult.publicIp || host)
+      : Promise.resolve(null);
+
+  const udpPromise: Promise<ProxyUdpReachability | undefined> = shouldProbeUdp
+    ? probeProxyUdp({
+        protocol: matchedProtocol,
+        host,
+        port,
+        username: dto.username,
+        password: dto.password,
+        connectHost,
+        timeoutMs: udpTimeoutMs,
+        allowPrivateTargets: options?.allowPrivateTargets,
+        lookupFn: options?.lookupFn,
+        stunTargets: options?.stunTargets,
+      }).catch((udpErr) => {
+        log.debug('Proxy UDP probe failed non-fatally', {
+          protocol: matchedProtocol,
+          host,
+          port,
+          err: udpErr instanceof Error ? udpErr.message : String(udpErr),
+        });
+        return undefined;
+      })
+    : Promise.resolve(undefined);
+
+  const [geo, udpReach] = await Promise.all([geoPromise, udpPromise]);
 
   const countryCode = geo?.countryCode || 'US';
   const country = geo?.country || 'United States';
 
-  debugLog(`[ProxyTestService] Resolved Location: ${countryCode} - ${country} (Exit IP: ${geo?.ip || testResult.publicIp || host})`);
+  debugLog(
+    `[ProxyTestService] Resolved Location: ${countryCode} - ${country} (Exit IP: ${geo?.ip || testResult.publicIp || host}) | UDP/QUIC=${udpReach ? (udpReach.quic ? `YES (${udpReach.ms}ms via ${udpReach.method})` : `NO (${udpReach.method})`) : 'SKIPPED'}`
+  );
 
   return {
     success: true,
@@ -753,5 +790,6 @@ export async function testProxy(
     isp: geo?.isp,
     asn: geo?.asn,
     org: geo?.org,
+    ...(udpReach ? { udpReach } : {}),
   };
 }

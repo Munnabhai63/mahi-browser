@@ -79,6 +79,7 @@ export const NetworkConfigSchema = z
       ])
       .default('default'),
     dnsServer: z.string().optional(),
+    quic: z.enum(['auto', 'enabled', 'disabled']).optional(),
   });
 
 export const PermissionsConfigSchema = z
@@ -204,6 +205,19 @@ export const CreateProxyDTOSchema = z.object({
 });
 
 export const UpdateProxyDTOSchema = CreateProxyDTOSchema.partial();
+
+export const ProxyTestRequestSchema = z.object({
+  proxyId: z.string().optional(),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  protocol: z.enum(['http', 'https', 'socks4', 'socks5']).optional(),
+  host: z.string().optional(),
+  port: z.union([z.number().int().min(1).max(65535), z.string()]).optional(),
+  username: z.string().optional(),
+  password: z.string().optional(),
+  autoDetectProtocol: z.boolean().optional(),
+  probeUdp: z.boolean().optional(),
+});
 
 export const StepConditionSchema = z.object({
   operator: z.enum(CONDITION_OPERATORS),

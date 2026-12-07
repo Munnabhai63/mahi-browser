@@ -70,11 +70,14 @@ export interface LocaleConfig {
   autoSyncFromIp?: boolean;
 }
 
+export type ProxyQuicMode = 'auto' | 'enabled' | 'disabled';
+
 export interface NetworkConfig {
   proxyId?: string; // Reference to saved proxy
   directConnection: boolean;
   webrtc: WebRTCMode;
   dnsServer?: string;
+  quic?: ProxyQuicMode;
 }
 
 export interface PermissionsConfig {

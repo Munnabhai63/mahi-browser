@@ -19,6 +19,7 @@ import { startAccountStatusScheduler } from '../../08_SECURITY/account-service.j
 import { initCloudSync } from '../../08_SECURITY/cloud-sync-service.js';
 import { sanitizeError } from '../../08_SECURITY/sanitizer.js';
 import { APP_VERSION } from '../../10_CONFIG/shared/version.js';
+import { ProxyTestRequestSchema } from '../../10_CONFIG/shared/validation/schemas.js';
 import { addLogListener } from '../services/audit-service.js';
 import { cleanProfileCaches, type CleanCacheResult } from '../services/profile-cache-cleaner.js';
 import { redactSensitiveTokens } from '../utils/http-security.js';
@@ -53,15 +54,17 @@ export async function handleApplyCacheCleanup(baseDir?: string): Promise<CleanCa
 
 export async function handleProxiesTest(dto: ProxiesTestInput) {
   try {
-    const proxyId = dto?.proxyId || dto?.id;
+    const validatedDto = ProxyTestRequestSchema.parse(dto || {}) as ProxiesTestInput;
+    const proxyId = validatedDto?.proxyId || validatedDto?.id;
     if (proxyId) {
       const savedProxy = getProxyById(proxyId);
       if (savedProxy) {
-        const hasHostOverride = dto.host !== undefined && dto.host !== savedProxy.host;
-        const hasPortOverride = dto.port !== undefined && Number(dto.port) !== Number(savedProxy.port);
-        const hasProtocolOverride = dto.protocol !== undefined && dto.protocol !== savedProxy.protocol;
-        const hasUsernameOverride = dto.username !== undefined && dto.username !== (savedProxy.username || '');
-        const hasNewPassword = Boolean(dto.password);
+        const hasHostOverride = validatedDto.host !== undefined && validatedDto.host !== savedProxy.host;
+        const hasPortOverride = validatedDto.port !== undefined && Number(validatedDto.port) !== Number(savedProxy.port);
+        const hasProtocolOverride = validatedDto.protocol !== undefined && validatedDto.protocol !== savedProxy.protocol;
+        const hasUsernameOverride =
+          validatedDto.username !== undefined && validatedDto.username !== (savedProxy.username || '');
+        const hasNewPassword = Boolean(validatedDto.password);
 
         const isUnchanged =
           !hasHostOverride &&
@@ -76,7 +79,7 @@ export async function handleProxiesTest(dto: ProxiesTestInput) {
 
         // User supplied edited fields in ProxyConfigModal (host, port, protocol, username, or a new password)
         // Fall back to stored creds.password only if host/port/protocol still match the saved proxy and !dto.password
-        let password = dto.password;
+        let password = validatedDto.password;
         if (!password && !hasHostOverride && !hasPortOverride && !hasProtocolOverride) {
           const creds = getDecryptedProxyCredentials(proxyId);
           if (creds) {
@@ -85,18 +88,21 @@ export async function handleProxiesTest(dto: ProxiesTestInput) {
         }
 
         const testDto: ProxiesTestInput = {
-          protocol: dto.protocol || savedProxy.protocol,
-          host: dto.host || savedProxy.host,
-          port: dto.port ? Number(dto.port) : savedProxy.port,
-          username: dto.username !== undefined ? dto.username : (savedProxy.username || undefined),
+          protocol: validatedDto.protocol || savedProxy.protocol,
+          host: validatedDto.host || savedProxy.host,
+          port: validatedDto.port ? Number(validatedDto.port) : savedProxy.port,
+          username: validatedDto.username !== undefined ? validatedDto.username : (savedProxy.username || undefined),
           password: password || undefined,
-          ...(dto.autoDetectProtocol !== undefined ? { autoDetectProtocol: dto.autoDetectProtocol } : {}),
+          ...(validatedDto.autoDetectProtocol !== undefined
+            ? { autoDetectProtocol: validatedDto.autoDetectProtocol }
+            : {}),
+          ...(validatedDto.probeUdp !== undefined ? { probeUdp: validatedDto.probeUdp } : {}),
         };
 
         return await testProxyConnection(testDto);
       }
     }
-    return await testProxyConnection(dto);
+    return await testProxyConnection(validatedDto);
   } catch (err) {
     return { success: false, latencyMs: 0, errorMessage: sanitizeError(err) };
   }

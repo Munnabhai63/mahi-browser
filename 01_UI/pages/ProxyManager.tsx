@@ -613,7 +613,13 @@ export const ProxyManagerPage: React.FC<ProxyManagerProps> = ({ onNavigate: _onN
                   }`}
                 >
                   {modalTestResult.success
-                    ? `Connected via ${(modalTestResult.detectedProtocol || protocol).toUpperCase()} · ${modalTestResult.ip || host} · ${modalTestResult.latencyMs}ms`
+                    ? `Connected via ${(modalTestResult.detectedProtocol || protocol).toUpperCase()} · ${modalTestResult.ip || host} · ${modalTestResult.latencyMs}ms${
+                        modalTestResult.udpReach
+                          ? modalTestResult.udpReach.supported
+                            ? ` · UDP/QUIC OK (${modalTestResult.udpReach.ms ?? 0}ms)`
+                            : ' · TCP-Only (No UDP)'
+                          : ''
+                      }`
                     : modalTestResult.errorMessage || 'Connection failed'}
                 </div>
               )}

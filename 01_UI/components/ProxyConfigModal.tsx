@@ -507,6 +507,14 @@ export const ProxyConfigModal: React.FC<ProxyConfigModalProps> = ({
                           <span className="font-semibold">ISP / Org:</span> {testResult.isp}
                         </div>
                       )}
+                      {testResult.udpReach && (
+                        <div>
+                          <span className="font-semibold">UDP / QUIC:</span>{' '}
+                          {testResult.udpReach.supported
+                            ? `Supported (${testResult.udpReach.ms ?? 0} ms · ${testResult.udpReach.families.join('/').toUpperCase()})`
+                            : 'TCP-Only (Auto --disable-quic on launch)'}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="text-[11px] text-rose-600 dark:text-rose-400">

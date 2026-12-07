@@ -498,7 +498,13 @@ export const ProxyTab: React.FC<{
                       setCustomTestBanner({
                         success: res.success,
                         message: res.success
-                          ? `Live (${resolvedProto.toUpperCase()}) · ${res.ip || host.trim()} · ${res.latencyMs}ms`
+                          ? `Live (${resolvedProto.toUpperCase()}) · ${res.ip || host.trim()} · ${res.latencyMs}ms${
+                              res.udpReach
+                                ? res.udpReach.supported
+                                  ? ` · UDP/QUIC OK`
+                                  : ' · TCP-Only'
+                                : ''
+                            }`
                           : res.errorMessage || 'Proxy check failed',
                       });
                     } finally {
