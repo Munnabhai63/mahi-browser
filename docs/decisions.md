@@ -1,5 +1,12 @@
 # Decisions Log
 
+## 2026-12-08 - ShardBrowser Priorities #5 (Screen Clamping), #6 (Bookmark Merge), & #3 (Widevine CDM Staging)
+- **Context:** Profiles synced or created at 4K could leak screen sizes larger than a 1366×768 host laptop display, custom bookmark syncing previously overwrote `Default/Bookmarks` blindly, and managed/unbranded Chromium builds lacked local `WidevineCdm` staging before launch.
+- **Decisions:**
+  - **Runtime-Only Desktop Screen & WorkArea Clamping (`fingerprint-coherence.ts`, `electron-bridge.ts`, `chromium-args-builder.ts`, `launch-orchestrator.ts`):** Read `electron.screen.getPrimaryDisplay()` via a headless-safe `resolveHostPrimaryDisplayBounds()` helper (`null` outside Electron) using Electron's logical DIP `size` / `workAreaSize` bounds directly (never dividing Electron DIP dimensions by `scaleFactor`), clamping oversized desktop runtime settings + `--window-size` without mutating stored profile records and skipping Mobile/Android profiles unconditionally.
+  - **`meta_info`-Scoped Non-Destructive Bookmark Merge (`starter-profile-presets.ts`, `chromium-args-builder.ts`):** Tag MAHI-managed bookmarks and folders with Chromium `meta_info.mahi_owned = "1"` + deterministic `mahi_id` so `mergeManagedBookmarksFile()` updates/deduplicates MAHI entries while preserving user-added personal bookmarks (even inside MAHI folders) and respecting profiles where the user deleted all MAHI starter links cleanly.
+  - **Fast Non-Blocking Local Widevine CDM Staging (`widevine-stager.ts`, `launch-orchestrator.ts`):** Prefer atomic copying of the highest-version valid local `WidevineCdm` from `MAHI_WIDEVINE_CACHE_DIR`, engine cache, or host Chrome/Edge installations beside the writable Chromium executable (`engine` scope), falling back cleanly to `<storageDir>/WidevineCdm/<version>` on read-only binary dirs and racing against a 2000ms timeout guard so missing/offline environments never block or throw during launch.
+
 ## 2026-12-08 - ShardBrowser Priority #2: Cross-OS Windows DPAPI `v10` Cookie & Credential Re-Sealing
 - **Context:** While local Windows profiles keep DPAPI `v10` active by default (`--disable-encryption` omitted), syncing profiles across PCs or OSes failed to decrypt Chromium cookies (`Default/Network/Cookies`) and saved passwords (`Login Data`) because `Local State` `os_crypt.encrypted_key` is machine/user-bound, while `cookie-service.ts` also relied on broken sync `sql.js` loading and returned `'[Browser Cookie]'`.
 - **Decisions:**

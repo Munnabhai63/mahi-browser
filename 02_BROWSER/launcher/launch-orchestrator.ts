@@ -1,11 +1,15 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BrowserWindow } from '../../08_SECURITY/electron-bridge.js';
+import { BrowserWindow, screen as electronScreen } from '../../08_SECURITY/electron-bridge.js';
 import type { Profile } from '../../10_CONFIG/shared/types/profile.js';
 import type { ProxyUdpReachability } from '../../10_CONFIG/shared/types/proxy.js';
 import { deriveLocaleFromGeo } from '../../10_CONFIG/shared/constants/defaults.js';
 import { normalizeCustomStartupUrls } from '../../10_CONFIG/shared/utils/launch-arguments.js';
+import {
+  clampDesktopScreenToHostDisplay,
+  type HostDisplayBounds,
+} from '../../10_CONFIG/shared/utils/fingerprint-coherence.js';
 import { logActivity } from '../../07_BACKEND/services/audit-service.js';
 import {
   isManagedEngineInstalled,
@@ -55,6 +59,34 @@ import {
   resolveStealthScriptPayload,
 } from './extension-loader.js';
 import { launchCamoufoxProfile } from './camoufox-launcher.js';
+import { stageWidevineCdmIfMissing } from '../widevine-stager.js';
+
+/**
+ * Safely reads primary host display dimensions inside Electron, returning `null`
+ * in standalone Node / headless environments so desktop clamping skips cleanly.
+ */
+export function resolveHostPrimaryDisplayBounds(): HostDisplayBounds | null {
+  try {
+    const primary = electronScreen?.getPrimaryDisplay?.();
+    const width = Number(primary?.size?.width || 0);
+    const height = Number(primary?.size?.height || 0);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return null;
+    }
+    const workAreaWidth = Number(primary?.workAreaSize?.width || 0) || width;
+    const workAreaHeight = Number(primary?.workAreaSize?.height || 0) || height;
+    const scaleFactor = Number(primary?.scaleFactor || 1) || 1;
+    return {
+      width,
+      height,
+      workAreaWidth,
+      workAreaHeight,
+      scaleFactor,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Launches an isolated browser instance with full error handling and step-by-step logging.
@@ -138,6 +170,18 @@ export async function launchBrowser(
     } else {
       debugLog(`[Launcher Step 3/7] Storage directory exists. Cleaning stale locks from previous sessions...`);
       cleanupStaleLocks(storageDir);
+    }
+
+    const widevineStage = await stageWidevineCdmIfMissing({
+      executablePath,
+      storageDir,
+    });
+    if (widevineStage.status === 'staged') {
+      debugLog(
+        `[Launcher Step 3/7] Widevine CDM v${widevineStage.version} staged (${widevineStage.targetScope}) -> "${widevineStage.targetPath}".`
+      );
+    } else if (widevineStage.status === 'already_staged') {
+      debugLog(`[Launcher Step 3/7] Widevine CDM v${widevineStage.version} ready (${widevineStage.targetScope}).`);
     }
 
     prepareSessionPersistence(
@@ -294,6 +338,14 @@ export async function launchBrowser(
     }
 
     const settings = effectiveSettings;
+    const hostDisplay = resolveHostPrimaryDisplayBounds();
+    const screenClamp = clampDesktopScreenToHostDisplay(settings, hostDisplay);
+    if (screenClamp.clamped) {
+      debugLog(
+        `[Launcher Step 4/7] Host-monitor clamped desktop screen ${screenClamp.originalWidth}x${screenClamp.originalHeight} -> ${screenClamp.clampedWidth}x${screenClamp.clampedHeight}.`
+      );
+    }
+
     // 100% Native C++ Stealth: Inject verified Orbita schema into Default/Preferences (Zero extension footprint)
     injectNativeStealthPreferences(storageDir, profile, settings, cachedHealthResult?.ip, {
       dnsServer: settings?.network?.dnsServer,
@@ -390,6 +442,7 @@ export async function launchBrowser(
       mode: launchOptions?.mode || 'normal',
       isNativeStealth,
       allowCdpDebugPort: exposeCdpPort,
+      hostDisplay,
     });
 
     // Virtual Video Capture Injection (KYC Facial Verification Bypass)

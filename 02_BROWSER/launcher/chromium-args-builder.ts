@@ -6,11 +6,14 @@ import {
   normalizeCustomStartupUrls,
   validateLaunchArguments,
 } from '../../10_CONFIG/shared/utils/launch-arguments.js';
+import type { HostDisplayBounds } from '../../10_CONFIG/shared/utils/fingerprint-coherence.js';
 import {
   STARTER_NTP_CUSTOM_LINKS,
-  buildCustomBookmarksDocument,
-  buildStarterBookmarksDocument,
+  flattenStarterBookmarksToManagedInputs,
   hasExistingBookmarksFileWithEntries,
+  hasMahiOwnedBookmarks,
+  mergeManagedBookmarksFile,
+  normalizeCustomBookmarksToManagedInputs,
 } from './starter-profile-presets.js';
 import {
   log,
@@ -564,23 +567,23 @@ export function prepareCleanProfilePreferences(
       const nowChromeEpoch = String((Date.now() + 11644473600000) * 1000);
       if (Array.isArray(bookmarks) && bookmarks.length > 0) {
         try {
-          fs.writeFileSync(
+          mergeManagedBookmarksFile(
             bookmarksPath,
-            JSON.stringify(buildCustomBookmarksDocument(bookmarks, nowChromeEpoch), null, 2),
-            'utf8'
+            normalizeCustomBookmarksToManagedInputs(bookmarks),
+            nowChromeEpoch
           );
         } catch (bmErr) {
-          debugLog(`[Launcher] Note: Could not write custom Bookmarks: ${bmErr}`);
+          debugLog(`[Launcher] Note: Could not merge custom Bookmarks: ${bmErr}`);
         }
-      } else if (!hasExistingBookmarksFileWithEntries(bookmarksPath)) {
+      } else if (!hasExistingBookmarksFileWithEntries(bookmarksPath) || hasMahiOwnedBookmarks(bookmarksPath)) {
         try {
-          fs.writeFileSync(
+          mergeManagedBookmarksFile(
             bookmarksPath,
-            JSON.stringify(buildStarterBookmarksDocument(nowChromeEpoch), null, 2),
-            'utf8'
+            flattenStarterBookmarksToManagedInputs(),
+            nowChromeEpoch
           );
         } catch (bmErr) {
-          debugLog(`[Launcher] Note: Could not seed starter Bookmarks: ${bmErr}`);
+          debugLog(`[Launcher] Note: Could not merge starter Bookmarks: ${bmErr}`);
         }
       }
     }
@@ -686,6 +689,7 @@ export interface SanitizedLaunchArgsOptions {
   mode?: 'normal' | 'automation';
   isNativeStealth?: boolean;
   allowCdpDebugPort?: boolean;
+  hostDisplay?: HostDisplayBounds | null;
 }
 
 export interface ProxyUdpLaunchDecision {
@@ -787,6 +791,7 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
     mode = 'normal',
     isNativeStealth = false,
     allowCdpDebugPort = false,
+    hostDisplay,
   } = options;
 
   const args: string[] = [`--user-data-dir=${storageDir}`, '--new-window'];
@@ -893,6 +898,16 @@ export function buildSanitizedLaunchArgs(options: SanitizedLaunchArgsOptions): s
   } else {
     w = Math.max(400, Number(w) || 1280);
     h = Math.max(400, Number(h) || 800);
+    if (hostDisplay && hostDisplay.width > 0 && hostDisplay.height > 0) {
+      const boundW = Math.round(
+        hostDisplay.workAreaWidth && hostDisplay.workAreaWidth > 0 ? hostDisplay.workAreaWidth : hostDisplay.width
+      );
+      const boundH = Math.round(
+        hostDisplay.workAreaHeight && hostDisplay.workAreaHeight > 0 ? hostDisplay.workAreaHeight : hostDisplay.height
+      );
+      if (boundW > 0) w = Math.min(w, boundW);
+      if (boundH > 0) h = Math.min(h, boundH);
+    }
   }
   const hasWindowSizeArg = settings?.browser?.additionalArgs?.some((arg: string) => arg.startsWith('--window-size='));
   if (!hasWindowSizeArg) {

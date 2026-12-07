@@ -381,3 +381,128 @@ export function validateAndNormalizeFingerprintCoherence<
     warnings,
   };
 }
+
+export interface HostDisplayBounds {
+  /** Primary monitor screen width in logical CSS px (`electron.screen.getPrimaryDisplay().size.width`). */
+  width: number;
+  /** Primary monitor screen height in logical CSS px (`electron.screen.getPrimaryDisplay().size.height`). */
+  height: number;
+  /** Optional usable taskbar-free width (`workAreaSize.width`). */
+  workAreaWidth?: number;
+  /** Optional usable taskbar-free height (`workAreaSize.height`). */
+  workAreaHeight?: number;
+  /** Display scale factor / DPR (`scaleFactor`). */
+  scaleFactor?: number;
+}
+
+export interface ScreenClampResult {
+  clamped: boolean;
+  originalWidth: number;
+  originalHeight: number;
+  clampedWidth: number;
+  clampedHeight: number;
+  reason: string;
+}
+
+/**
+ * Returns true when profile settings represent an Android / Mobile handset configuration.
+ */
+export function isMobileProfileSettings(
+  settings: PartialProfileSettings | ProfileSettings | CoherentMutableSettings | null | undefined
+): boolean {
+  if (!settings || typeof settings !== 'object') return false;
+  const mutable = settings as Partial<CoherentMutableSettings>;
+  const ua = String(mutable.browser?.userAgent || '');
+  return Boolean(ua.includes('Android') || ua.includes('Mobile') || mutable.mobile?.enable);
+}
+
+/**
+ * Clamps an oversized desktop profile's runtime display dimensions against the physical host monitor
+ * so e.g. a 4K profile launched on a 1366x768 laptop never leaks larger screen dimensions than the monitor.
+ * Mobile/Android profiles keep their handset dimensions untouched.
+ */
+export function clampDesktopScreenToHostDisplay(
+  settings: PartialProfileSettings | ProfileSettings | CoherentMutableSettings | null | undefined,
+  hostDisplay: HostDisplayBounds | null | undefined
+): ScreenClampResult {
+  const mutable = (settings || {}) as Partial<CoherentMutableSettings>;
+  const originalWidth = Number(mutable.display?.screenWidth || 0);
+  const originalHeight = Number(mutable.display?.screenHeight || 0);
+
+  if (!settings || typeof settings !== 'object') {
+    return {
+      clamped: false,
+      originalWidth,
+      originalHeight,
+      clampedWidth: originalWidth,
+      clampedHeight: originalHeight,
+      reason: 'invalid_settings',
+    };
+  }
+
+  if (isMobileProfileSettings(settings)) {
+    return {
+      clamped: false,
+      originalWidth,
+      originalHeight,
+      clampedWidth: originalWidth,
+      clampedHeight: originalHeight,
+      reason: 'mobile_profile_skipped',
+    };
+  }
+
+  if (!hostDisplay || !Number.isFinite(hostDisplay.width) || !Number.isFinite(hostDisplay.height) || hostDisplay.width <= 0 || hostDisplay.height <= 0) {
+    return {
+      clamped: false,
+      originalWidth,
+      originalHeight,
+      clampedWidth: originalWidth,
+      clampedHeight: originalHeight,
+      reason: 'host_display_unavailable',
+    };
+  }
+
+  const maxW = Math.max(1, Math.round(hostDisplay.width));
+  const maxH = Math.max(1, Math.round(hostDisplay.height));
+
+  if (originalWidth <= 0 || originalHeight <= 0) {
+    return {
+      clamped: false,
+      originalWidth,
+      originalHeight,
+      clampedWidth: originalWidth,
+      clampedHeight: originalHeight,
+      reason: 'screen_unconfigured',
+    };
+  }
+
+  if (originalWidth <= maxW && originalHeight <= maxH) {
+    return {
+      clamped: false,
+      originalWidth,
+      originalHeight,
+      clampedWidth: originalWidth,
+      clampedHeight: originalHeight,
+      reason: 'fits_host_display',
+    };
+  }
+
+  const clampedWidth = Math.min(originalWidth, maxW);
+  const clampedHeight = Math.min(originalHeight, maxH);
+
+  mutable.display = mutable.display || {};
+  mutable.display.screenWidth = clampedWidth;
+  mutable.display.screenHeight = clampedHeight;
+  if (typeof hostDisplay.scaleFactor === 'number' && Number.isFinite(hostDisplay.scaleFactor) && hostDisplay.scaleFactor > 0) {
+    mutable.display.deviceScaleFactor = hostDisplay.scaleFactor;
+  }
+
+  return {
+    clamped: true,
+    originalWidth,
+    originalHeight,
+    clampedWidth,
+    clampedHeight,
+    reason: 'clamped_to_host_display',
+  };
+}

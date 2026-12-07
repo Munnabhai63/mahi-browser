@@ -10,6 +10,7 @@ import type {
   BrowserWindow as ElectronBrowserWindow,
   Notification as ElectronNotification,
   SafeStorage,
+  Screen as ElectronScreen,
   Shell,
   Dialog,
   IpcMain,
@@ -29,6 +30,7 @@ type ElectronModuleShape = {
   BrowserWindow: typeof ElectronBrowserWindow;
   Notification: typeof ElectronNotification;
   safeStorage: SafeStorage;
+  screen: ElectronScreen;
   shell: Shell;
   dialog: Dialog;
   ipcMain: IpcMain;
@@ -135,6 +137,8 @@ export const dialog: Dialog = (electronMod?.dialog ?? ({
   showMessageBox: async () => ({ response: 0 }),
 } as unknown as Dialog));
 
+export const screen: ElectronScreen | null = electronMod?.screen ?? null;
+
 export const ipcMain: IpcMain = (electronMod?.ipcMain ?? ({
   handle: () => {},
   on: () => {},
@@ -147,6 +151,7 @@ export const electron: Partial<ElectronModuleShape> = electronMod ?? {
   BrowserWindow,
   Notification,
   safeStorage,
+  ...(screen ? { screen } : {}),
   shell,
   dialog,
   ipcMain,

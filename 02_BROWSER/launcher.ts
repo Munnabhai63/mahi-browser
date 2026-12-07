@@ -45,13 +45,35 @@ export {
 } from './launcher/extension-loader.js';
 
 export {
+  MAHI_BOOKMARK_OWNED_KEY,
+  MAHI_BOOKMARK_ID_KEY,
   STARTER_BOOKMARKS_BAR,
   STARTER_NTP_CUSTOM_LINKS,
   buildStarterBookmarksDocument,
   buildCustomBookmarksDocument,
   hasExistingBookmarksFileWithEntries,
+  hasMahiOwnedBookmarks,
+  isMahiOwnedBookmarkNode,
+  flattenStarterBookmarksToManagedInputs,
+  normalizeCustomBookmarksToManagedInputs,
+  mergeManagedBookmarksIntoDocument,
+  mergeManagedBookmarksFile,
+  type ManagedBookmarkInput,
+  type BookmarkMergeResult,
 } from './launcher/starter-profile-presets.js';
+
+export {
+  discoverLocalWidevineSources,
+  getPlatformWidevineLibNames,
+  hasStagedWidevineCdm,
+  stageWidevineCdmIfMissing,
+  validateWidevineCdmDir,
+  type WidevineCandidateSource,
+  type WidevineStageOptions,
+  type WidevineStageResult,
+  type WidevineValidationResult,
+} from './widevine-stager.js';
 
 export { launchCamoufoxProfile } from './launcher/camoufox-launcher.js';
 
-export { launchBrowser } from './launcher/launch-orchestrator.js';
+export { launchBrowser, resolveHostPrimaryDisplayBounds } from './launcher/launch-orchestrator.js';
