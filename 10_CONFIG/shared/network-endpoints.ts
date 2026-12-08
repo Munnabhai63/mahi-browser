@@ -7,6 +7,13 @@ export const DEFAULT_LOCAL_DAEMON_PORT = 32123;
 export const DEFAULT_CLOUD_GATEWAY_PORT = 8989;
 export const PRODUCTION_COMMERCIAL_API_URL = 'https://api.mahibrowser.com';
 export const DEFAULT_PROXY_UDP_TIMEOUT_MS = 1800;
+export const WIDEVINE_COMPONENT_APP_ID = 'oimompecagnajdejgnnjijobebaeigek';
+export const DEFAULT_WIDEVINE_UPDATE_URL = 'https://update.googleapis.com/service/update2/json';
+
+export function getWidevineUpdateUrl(): string {
+  const raw = getEnv('MAHI_WIDEVINE_UPDATE_URL', DEFAULT_WIDEVINE_UPDATE_URL).trim();
+  return raw || DEFAULT_WIDEVINE_UPDATE_URL;
+}
 
 export interface StunEndpoint {
   host: string;

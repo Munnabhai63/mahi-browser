@@ -63,14 +63,18 @@ export {
 } from './launcher/starter-profile-presets.js';
 
 export {
+  buildWidevineUpdateRequestBody,
   discoverLocalWidevineSources,
   getPlatformWidevineLibNames,
   hasStagedWidevineCdm,
+  parseWidevineUpdateOffer,
   stageWidevineCdmIfMissing,
   validateWidevineCdmDir,
+  verifyAndExtractCrx3ZipBuffer,
   type WidevineCandidateSource,
   type WidevineStageOptions,
   type WidevineStageResult,
+  type WidevineUpdateOffer,
   type WidevineValidationResult,
 } from './widevine-stager.js';
 

@@ -3,9 +3,11 @@ import { HeaderGenerator } from 'header-generator';
 import type { ProfileSettings, StatisticalProfileOptions } from '../10_CONFIG/shared/types/profile.js';
 import { CHROMIUM_PRODUCTION_VERSION } from '../10_CONFIG/engine-config.js';
 import {
-  validateAndNormalizeFingerprintCoherence,
+  VALID_WINDOWS_PLATFORM_VERSIONS,
   getDeterministicGreaseTriplet,
   getDeterministicSeed,
+  settleClientHintPlatformVersion,
+  validateAndNormalizeFingerprintCoherence,
 } from '../10_CONFIG/shared/utils/fingerprint-coherence.js';
 
 export type { StatisticalProfileOptions };
@@ -401,11 +403,25 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
         seenFv.add(b.brand);
         return true;
       });
+      const defaultPlatformVer = isMobile
+        ? '14.0.0'
+        : isWindows
+          ? VALID_WINDOWS_PLATFORM_VERSIONS[seedNum % VALID_WINDOWS_PLATFORM_VERSIONS.length]
+          : isMac
+            ? settleClientHintPlatformVersion('macos', isMacM1 ? '15.8.2' : '14.8.9', {
+                webglRenderer: bayesianFp?.videoCard?.renderer,
+              })
+            : '';
+      const resolvedPlatformVer = isWindows || isMac || isLinux
+        ? settleClientHintPlatformVersion(isWindows ? 'windows' : isMac ? 'macos' : 'linux', uaData.platformVersion || defaultPlatformVer, {
+            webglRenderer: bayesianFp?.videoCard?.renderer,
+          })
+        : defaultPlatformVer;
       clientHints = {
         brands,
         mobile: isMobile,
         platform: uaData.platform || (isWindows ? 'Windows' : (isMac ? 'macOS' : (isLinux ? 'Linux' : 'Android'))),
-        platformVersion: uaData.platformVersion || (isMobile ? '14.0.0' : (isWindows ? '15.0.0' : (isMac ? '14.5.0' : '6.5.0'))),
+        platformVersion: resolvedPlatformVer,
         architecture: uaData.architecture || (isMobile ? 'arm' : (isMacM1 ? 'arm' : 'x86')),
         model: uaData.model || (isMobile ? 'Pixel 8' : ''),
         bitness: uaData.bitness || '64',
@@ -429,7 +445,13 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
         brands,
         mobile: isMobile,
         platform: isWindows ? 'Windows' : (isMac ? 'macOS' : (isLinux ? 'Linux' : 'Android')),
-        platformVersion: isMobile ? '14.0.0' : (isWindows ? '15.0.0' : (isMac ? '14.5.0' : '6.5.0')),
+        platformVersion: isMobile
+          ? '14.0.0'
+          : isWindows
+            ? VALID_WINDOWS_PLATFORM_VERSIONS[seedNum % VALID_WINDOWS_PLATFORM_VERSIONS.length]
+            : isMac
+              ? (isMacM1 ? '15.8.2' : '14.8.9')
+              : '',
         architecture: isMobile ? 'arm' : (isMacM1 ? 'arm' : 'x86'),
         model: isMobile ? 'Pixel 8' : '',
         bitness: '64',
@@ -448,8 +470,8 @@ type BayesianHeaders = ReturnType<HeaderGenerator['getHeaders']>;
       engine,
       version: engine === 'camoufox' ? '135.0' : CHROMIUM_PRODUCTION_VERSION,
       userAgent,
-      startupUrl: 'about:blank',
-      homepage: 'about:blank',
+      startupUrl: '',
+      homepage: '',
       additionalArgs: [],
       enableExtensions: engine !== 'camoufox',
       hardwareAcceleration: true,

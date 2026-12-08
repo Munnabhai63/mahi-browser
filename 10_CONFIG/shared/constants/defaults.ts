@@ -474,7 +474,7 @@ export function generateConsistentEnvironmentSettings(options: StatisticalProfil
       brands,
       mobile: isMobile,
       platform: isWindows ? 'Windows' : (isMac ? 'macOS' : (isLinux ? 'Linux' : 'Android')),
-      platformVersion: isMobile ? '14.0.0' : (isWindows ? '15.0.0' : (isMac ? '14.5.0' : '6.5.0')),
+      platformVersion: isMobile ? '14.0.0' : (isWindows ? '15.0.0' : (isMac ? '15.8.2' : '')),
       architecture: isMobile ? 'arm' : (isMacM1 ? 'arm' : 'x86'),
       model: isMobile ? 'Pixel 8' : '',
       bitness: '64',

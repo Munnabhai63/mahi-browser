@@ -1,13 +1,39 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
 import crypto from 'node:crypto';
+import {
+  CHROMIUM_PRODUCTION_VERSION,
+} from '../10_CONFIG/engine-config.js';
+import {
+  WIDEVINE_COMPONENT_APP_ID,
+  getWidevineUpdateUrl,
+} from '../10_CONFIG/shared/network-endpoints.js';
 import { getEnginesBaseDir } from './managed-engine.js';
 import { detectSystemBrowsers } from './detector.js';
+import { extractSafeZipBuffer } from './services/extension-service.js';
 import { createLogger } from '../07_BACKEND/utils/logger.js';
 
 const log = createLogger('widevine-stager');
 
-const DEFAULT_WIDEVINE_STAGE_TIMEOUT_MS = 2000;
+const DEFAULT_WIDEVINE_STAGE_TIMEOUT_MS = 2500;
+const WIDEVINE_MAX_PACKAGE_BYTES = 64 * 1024 * 1024;
+const WIDEVINE_CRX3_MAX_HEADER_BYTES = 1024 * 1024;
+const WIDEVINE_RECHECK_MS = 5 * 3600 * 1000;
+const CRX3_ZIP_SMUGGLE_MARKERS = [
+  Buffer.from([0x50, 0x4b, 0x05, 0x06]),
+  Buffer.from([0x50, 0x4b, 0x06, 0x07]),
+  Buffer.from([0x50, 0x4b, 0x06, 0x06]),
+];
+
+export interface WidevineUpdateOffer {
+  version: string;
+  urls: string[];
+  sha256: string;
+  size: number;
+}
 
 export interface WidevineValidationResult {
   valid: boolean;
@@ -29,6 +55,11 @@ export interface WidevineStageOptions {
   skipSystemScan?: boolean;
   preferProfileFallback?: boolean;
   timeoutMs?: number;
+  allowRemoteDownload?: boolean;
+  chromeVersion?: string;
+  remoteCacheDir?: string;
+  updateUrl?: string;
+  allowLoopbackTestUrls?: boolean;
 }
 
 export interface WidevineStageResult {
@@ -326,6 +357,371 @@ async function copyWidevineAtomic(sourceDir: string, targetDir: string): Promise
   }
 }
 
+export function buildWidevineUpdateRequestBody(opts?: {
+  chromeVersion?: string;
+  installedVersion?: string;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  osVersion?: string;
+  background?: boolean;
+}): {
+  request: {
+    '@os': string;
+    '@updater': string;
+    acceptformat: string;
+    apps: Array<Record<string, unknown>>;
+    arch: string;
+    dedup: string;
+    ismachine: boolean;
+    os: { arch: string; platform: string; version: string };
+    prodchannel: string;
+    prodversion: string;
+    protocol: string;
+    requestid: string;
+    sessionid: string;
+    updaterchannel: string;
+    updaterversion: string;
+  };
+} {
+  const plat = opts?.platform ?? process.platform;
+  const arch = opts?.arch ?? process.arch;
+  const chrome = (opts?.chromeVersion || CHROMIUM_PRODUCTION_VERSION).trim();
+  const isArm = arch === 'arm64' || arch === 'aarch64';
+
+  const osMap =
+    plat === 'darwin'
+      ? { tag: 'mac', name: 'Mac OS X', cpu: isArm ? 'arm64' : 'x64', osArch: isArm ? 'arm64' : 'x86_64' }
+      : plat === 'linux'
+        ? { tag: 'linux', name: 'Linux', cpu: isArm ? 'arm64' : 'x64', osArch: isArm ? 'aarch64' : 'x86_64' }
+        : { tag: 'win', name: 'Windows', cpu: isArm ? 'arm64' : 'x64', osArch: isArm ? 'arm64' : 'x86_64' };
+
+  const rawOsVer = (opts?.osVersion || os.release() || '10.0.19045').trim();
+  const osVer = /^\d+(?:\.\d+)*$/.test(rawOsVer) ? rawOsVer : '10.0.19045';
+
+  return {
+    request: {
+      '@os': osMap.tag,
+      '@updater': 'chrome',
+      acceptformat: 'crx3,download,puff,run,xz,zucc',
+      apps: [
+        {
+          appid: WIDEVINE_COMPONENT_APP_ID,
+          enabled: true,
+          installsource: opts?.background ? '' : 'ondemand',
+          ping: { r: -2 },
+          updatecheck: {},
+          version: opts?.installedVersion || '0.0.0.0',
+        },
+      ],
+      arch: osMap.cpu,
+      dedup: 'cr',
+      ismachine: false,
+      os: { arch: osMap.osArch, platform: osMap.name, version: osVer },
+      prodchannel: 'stable',
+      prodversion: chrome,
+      protocol: '4.0',
+      requestid: `{${crypto.randomUUID()}}`,
+      sessionid: `{${crypto.randomUUID()}}`,
+      updaterchannel: 'stable',
+      updaterversion: chrome,
+    },
+  };
+}
+
+function isAllowedWidevineDownloadUrl(rawUrl: string, allowLoopbackTestUrls = false): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:') return true;
+    if (
+      allowLoopbackTestUrls &&
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === '::1' || parsed.hostname === 'localhost')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function parseWidevineUpdateOffer(
+  rawResponseText: string,
+  options?: { allowLoopbackTestUrls?: boolean }
+): WidevineUpdateOffer | null {
+  const cleaned = rawResponseText.replace(/^\)\]\}'\s*/, '').trim();
+  if (!cleaned) {
+    throw new Error('Widevine update server returned empty body');
+  }
+  const parsed = JSON.parse(cleaned) as {
+    response?: {
+      apps?: Array<{
+        status?: string;
+        updatecheck?: {
+          status?: string;
+          nextversion?: string;
+          pipelines?: Array<{
+            operations?: Array<{
+              type?: string;
+              size?: number;
+              out?: { sha256?: string };
+              urls?: Array<{ url?: string }>;
+            }>;
+          }>;
+        };
+      }>;
+    };
+  };
+
+  const appEntry = parsed?.response?.apps?.[0];
+  const check = appEntry?.updatecheck;
+  if (check?.status === 'noupdate') {
+    return null;
+  }
+  if (check?.status !== 'ok') {
+    throw new Error(`Widevine update status invalid: ${String(check?.status || appEntry?.status || 'unknown')}`);
+  }
+
+  const version = typeof check.nextversion === 'string' ? check.nextversion.trim() : '';
+  const ops = check.pipelines?.[0]?.operations;
+  const dl = Array.isArray(ops) ? ops.find((op) => op.type === 'download') : undefined;
+  if (!version || !dl) {
+    throw new Error('Widevine update offer missing nextversion or download operation');
+  }
+
+  const sha256 = typeof dl.out?.sha256 === 'string' ? dl.out.sha256.trim() : '';
+  const size = typeof dl.size === 'number' ? dl.size : 0;
+  const allowLoopback = Boolean(options?.allowLoopbackTestUrls);
+  const urls = Array.isArray(dl.urls)
+    ? dl.urls
+        .map((u) => (typeof u.url === 'string' ? u.url.trim() : ''))
+        .filter((u) => u.length > 0 && isAllowedWidevineDownloadUrl(u, allowLoopback))
+    : [];
+
+  if (!sha256 || size <= 0 || urls.length === 0) {
+    throw new Error('Widevine update offer missing valid hash, size, or download URLs');
+  }
+
+  return { version, urls, sha256, size };
+}
+
+/**
+ * Verifies CRX3 header structure, SHA-256 digest, size, and extracts the ZIP payload offset.
+ */
+export function verifyAndExtractCrx3ZipBuffer(
+  crxBuffer: Buffer,
+  expectedSha256?: string,
+  expectedSize?: number
+): Buffer {
+  if (typeof expectedSize === 'number' && crxBuffer.length !== expectedSize) {
+    throw new Error(`CRX3 size mismatch: expected ${expectedSize} bytes, got ${crxBuffer.length}`);
+  }
+
+  if (expectedSha256) {
+    const actualSha = crypto.createHash('sha256').update(crxBuffer).digest('hex');
+    if (actualSha.toLowerCase() !== expectedSha256.trim().toLowerCase()) {
+      throw new Error(`CRX3 SHA-256 hash mismatch: expected ${expectedSha256}, got ${actualSha}`);
+    }
+  }
+
+  if (
+    crxBuffer.length < 12 ||
+    crxBuffer.subarray(0, 4).toString('ascii') !== 'Cr24' ||
+    crxBuffer.readUInt32LE(4) !== 3
+  ) {
+    throw new Error('Invalid CRX3 container header magic or version');
+  }
+
+  const headerSize = crxBuffer.readUInt32LE(8);
+  if (headerSize > WIDEVINE_CRX3_MAX_HEADER_BYTES || 12 + headerSize >= crxBuffer.length) {
+    throw new Error(`Invalid CRX3 header size: ${headerSize}`);
+  }
+
+  const headerSlice = crxBuffer.subarray(12, 12 + headerSize);
+  for (const marker of CRX3_ZIP_SMUGGLE_MARKERS) {
+    if (headerSlice.includes(marker)) {
+      throw new Error('CRX3 header contains forbidden ZIP marker');
+    }
+  }
+
+  const zipPayload = crxBuffer.subarray(12 + headerSize);
+  if (zipPayload.length < 4 || zipPayload[0] !== 0x50 || zipPayload[1] !== 0x4b || zipPayload[2] !== 0x03 || zipPayload[3] !== 0x04) {
+    throw new Error('CRX3 payload does not begin with a ZIP archive signature');
+  }
+
+  return zipPayload;
+}
+
+function httpRequestBuffer(
+  method: 'GET' | 'POST',
+  urlStr: string,
+  opts?: { body?: string; headers?: Record<string, string>; timeoutMs?: number; maxRedirects?: number; allowLoopbackTestUrls?: boolean }
+): Promise<{ statusCode: number; body: Buffer }> {
+  const maxRedirects = opts?.maxRedirects ?? 4;
+  const timeoutMs = opts?.timeoutMs ?? 8000;
+  return new Promise((resolve, reject) => {
+    if (maxRedirects < 0) {
+      reject(new Error('Too many redirects fetching Widevine package'));
+      return;
+    }
+    if (!isAllowedWidevineDownloadUrl(urlStr, Boolean(opts?.allowLoopbackTestUrls))) {
+      reject(new Error(`Blocked non-HTTPS Widevine URL: ${urlStr}`));
+      return;
+    }
+
+    const parsed = new URL(urlStr);
+    const client = parsed.protocol === 'https:' ? https : http;
+    const req = client.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || undefined,
+        path: parsed.pathname + parsed.search,
+        method,
+        headers: opts?.headers,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, urlStr).toString();
+          httpRequestBuffer('GET', nextUrl, {
+            ...opts,
+            body: undefined,
+            maxRedirects: maxRedirects - 1,
+          })
+            .then(resolve)
+            .catch(reject);
+          return;
+        }
+
+        const contentLen = Number.parseInt(String(res.headers['content-length'] || '0'), 10);
+        if (contentLen > WIDEVINE_MAX_PACKAGE_BYTES) {
+          res.destroy();
+          reject(new Error(`Widevine package exceeds size limit (${contentLen} bytes)`));
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let received = 0;
+        res.on('data', (chunk: Buffer) => {
+          received += chunk.length;
+          if (received > WIDEVINE_MAX_PACKAGE_BYTES) {
+            res.destroy(new Error('Widevine response exceeded maximum package size'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => resolve({ statusCode: status, body: Buffer.concat(chunks) }));
+        res.on('error', reject);
+      }
+    );
+
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`Widevine request timed out after ${timeoutMs}ms`));
+    });
+    req.on('error', reject);
+    if (opts?.body) {
+      req.write(opts.body);
+    }
+    req.end();
+  });
+}
+
+async function fetchRemoteWidevineToCache(options: {
+  cacheDir: string;
+  chromeVersion?: string;
+  platform: NodeJS.Platform;
+  updateUrl?: string;
+  allowLoopbackTestUrls?: boolean;
+  timeoutMs?: number;
+}): Promise<string | null> {
+  const checkedStamp = `${options.cacheDir}.checked`;
+  const existing = validateWidevineCdmDir(options.cacheDir, options.platform);
+  if (existing.valid && fs.existsSync(checkedStamp)) {
+    try {
+      const ageMs = Date.now() - fs.statSync(checkedStamp).mtimeMs;
+      if (ageMs < WIDEVINE_RECHECK_MS) {
+        return existing.version || null;
+      }
+    } catch {
+      // ignore stat failure
+    }
+  }
+
+  const updateUrl = (options.updateUrl || getWidevineUpdateUrl()).trim();
+  const chromeVer = (options.chromeVersion || CHROMIUM_PRODUCTION_VERSION).trim();
+  const reqBody = JSON.stringify(
+    buildWidevineUpdateRequestBody({
+      chromeVersion: chromeVer,
+      installedVersion: existing.valid ? existing.version : undefined,
+      platform: options.platform,
+      background: Boolean(existing.valid),
+    })
+  );
+
+  const major = chromeVer.split('.')[0] || '138';
+  const checkRes = await httpRequestBuffer('POST', updateUrl, {
+    body: reqBody,
+    timeoutMs: options.timeoutMs ?? 8000,
+    allowLoopbackTestUrls: options.allowLoopbackTestUrls,
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': `Mozilla/5.0 Chrome/${major}.0.0.0`,
+      'X-Goog-Update-AppId': WIDEVINE_COMPONENT_APP_ID,
+      'X-Goog-Update-Interactivity': existing.valid ? 'bg' : 'fg',
+      'X-Goog-Update-Updater': `chrome-${chromeVer}`,
+    },
+  });
+
+  if (checkRes.statusCode !== 200) {
+    throw new Error(`Widevine update check failed with HTTP ${checkRes.statusCode}`);
+  }
+
+  const offer = parseWidevineUpdateOffer(checkRes.body.toString('utf8'), {
+    allowLoopbackTestUrls: options.allowLoopbackTestUrls,
+  });
+  if (!offer || offer.size > WIDEVINE_MAX_PACKAGE_BYTES) {
+    return null;
+  }
+
+  for (const dlUrl of offer.urls) {
+    try {
+      const pkgRes = await httpRequestBuffer('GET', dlUrl, {
+        timeoutMs: options.timeoutMs ?? 12000,
+        allowLoopbackTestUrls: options.allowLoopbackTestUrls,
+        headers: { 'User-Agent': `Mozilla/5.0 Chrome/${major}.0.0.0` },
+      });
+      if (pkgRes.statusCode !== 200) continue;
+
+      const zipBuf = verifyAndExtractCrx3ZipBuffer(pkgRes.body, offer.sha256, offer.size);
+      const stagingDir = `${options.cacheDir}.incoming.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+      try {
+        extractSafeZipBuffer(zipBuf, stagingDir);
+        const validated = validateWidevineCdmDir(stagingDir, options.platform);
+        if (!validated.valid || validated.version !== offer.version) {
+          throw new Error(`Unpacked Widevine CDM validation/version mismatch (got ${validated.version})`);
+        }
+        await fs.promises.rm(options.cacheDir, { recursive: true, force: true });
+        await fs.promises.mkdir(path.dirname(options.cacheDir), { recursive: true });
+        await fs.promises.rename(stagingDir, options.cacheDir);
+        await fs.promises.writeFile(checkedStamp, String(Date.now()), 'utf8');
+        return offer.version;
+      } catch (unpackErr) {
+        await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+        throw unpackErr;
+      }
+    } catch (attemptErr) {
+      log.debug('Widevine CRX3 download attempt failed, trying next mirror if available', {
+        dlUrl,
+        err: attemptErr instanceof Error ? attemptErr.message : String(attemptErr),
+      });
+    }
+  }
+
+  return null;
+}
+
 async function stageWidevineCore(options: WidevineStageOptions): Promise<WidevineStageResult> {
   const platform = options.platform ?? process.platform;
   const existing = hasStagedWidevineCdm(options.executablePath, options.storageDir, platform);
@@ -338,11 +734,42 @@ async function stageWidevineCore(options: WidevineStageOptions): Promise<Widevin
     };
   }
 
-  const sources = discoverLocalWidevineSources({
+  const searchDirs = [...(options.extraSearchDirs || [])];
+  if (options.remoteCacheDir) {
+    searchDirs.push(options.remoteCacheDir);
+  }
+
+  let sources = discoverLocalWidevineSources({
     platform,
-    extraSearchDirs: options.extraSearchDirs,
+    extraSearchDirs: searchDirs,
     skipSystemScan: options.skipSystemScan,
   });
+
+  if (sources.length === 0 && options.allowRemoteDownload) {
+    const cacheDir = options.remoteCacheDir || path.join(getEnginesBaseDir(), 'widevine-cdm-cache');
+    try {
+      const downloadedVer = await fetchRemoteWidevineToCache({
+        cacheDir,
+        chromeVersion: options.chromeVersion,
+        platform,
+        updateUrl: options.updateUrl,
+        allowLoopbackTestUrls: options.allowLoopbackTestUrls,
+        timeoutMs: options.timeoutMs,
+      });
+      if (downloadedVer) {
+        searchDirs.push(cacheDir);
+        sources = discoverLocalWidevineSources({
+          platform,
+          extraSearchDirs: searchDirs,
+          skipSystemScan: options.skipSystemScan,
+        });
+      }
+    } catch (remoteErr) {
+      log.debug('Remote Widevine CDM fetch fell back gracefully', {
+        err: remoteErr instanceof Error ? remoteErr.message : String(remoteErr),
+      });
+    }
+  }
 
   if (sources.length === 0) {
     return {

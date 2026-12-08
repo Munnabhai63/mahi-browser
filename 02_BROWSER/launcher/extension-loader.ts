@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   getDeterministicGreaseTriplet,
   getDeterministicWebglLimits,
+  settleClientHintPlatformVersion,
 } from '../../10_CONFIG/shared/utils/fingerprint-coherence.js';
 import { CHROMIUM_PRODUCTION_VERSION } from '../../10_CONFIG/engine-config.js';
 import {
@@ -74,10 +75,21 @@ function resolveStealthContext(
   const clientHintsPlatformVersion = isMobile
     ? mobileOsVersion
     : isMac
-      ? '14.5.0'
+      ? settleClientHintPlatformVersion(
+          'macos',
+          typeof fp.clientHints?.platformVersion === 'string' && fp.clientHints.platformVersion !== '14.5.0'
+            ? fp.clientHints.platformVersion
+            : '15.8.2',
+          { webglRenderer: fp.webglRenderer }
+        )
       : isLinux
-        ? '6.5.0'
-        : explicitWinPlatformVer || resolveDynamicWindowsPlatformVersion();
+        ? settleClientHintPlatformVersion(
+            'linux',
+            typeof fp.clientHints?.platformVersion === 'string' ? fp.clientHints.platformVersion : ''
+          )
+        : explicitWinPlatformVer
+          ? settleClientHintPlatformVersion('windows', explicitWinPlatformVer)
+          : resolveDynamicWindowsPlatformVersion();
   const clientHintsArch = isMobile ? 'arm' : isMac ? (isMacArm ? 'arm' : 'x86') : isLinux ? 'x86_64' : 'x86';
   const chromeVerMatch = ua.match(/Chrome\/([0-9.]+)/i);
   const rawUaVersion = chromeVerMatch?.[1] || '';

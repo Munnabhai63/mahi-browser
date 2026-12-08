@@ -20,7 +20,9 @@ import {
   CHROMIUM_PRODUCTION_SHA256,
   CHROMIUM_PRODUCTION_DOWNLOAD_URL,
   DEFAULT_MAHI_ENGINE_MANIFEST,
+  getEngineManifestUrl,
   type MahiEngineManifest,
+  type RemoteEngineManifest,
 } from '../10_CONFIG/engine-config.js';
 import { getWritableUserDataDir } from '../07_BACKEND/utils/runtime-paths.js';
 import { getDatabase } from '../06_DATABASE/connection.js';
@@ -1343,5 +1345,213 @@ export function resolveChromiumBinaryVersion(executablePath?: string | null): st
   return cacheAndReturn(CHROMIUM_PRODUCTION_VERSION);
 }
 
+export interface EngineManifestUpdateCheckResult {
+  status: 'up_to_date' | 'update_available' | 'unconfigured' | 'offline_or_timeout';
+  updateAvailable: boolean;
+  etag?: string;
+  remoteManifest?: RemoteEngineManifest;
+  reason?: string;
+}
+
+export interface EngineSwapResult {
+  swapped: boolean;
+  reason?: 'profiles_running' | 'invalid_staging' | 'swap_failed';
+  error?: string;
+}
+
+const DEFAULT_MANIFEST_CHECK_TIMEOUT_MS = 4000;
+
+interface CachedManifestState {
+  etag?: string;
+  chromiumVersion?: string;
+  checkedAt?: string;
+}
+
+function readCachedManifestState(stateFilePath?: string): CachedManifestState {
+  if (!stateFilePath || !fs.existsSync(stateFilePath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(stateFilePath, 'utf8')) as CachedManifestState;
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedManifestState(stateFilePath: string | undefined, state: CachedManifestState): void {
+  if (!stateFilePath) return;
+  try {
+    const dir = path.dirname(stateFilePath);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(stateFilePath, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    log.debug('Failed persisting engine manifest ETag state', {
+      stateFilePath,
+      err: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+function fetchManifestWithEtag(
+  manifestUrl: string,
+  ifNoneMatch: string | undefined,
+  timeoutMs: number
+): Promise<{ statusCode: number; etag?: string; body: string }> {
+  return new Promise((resolve, reject) => {
+    const client = manifestUrl.startsWith('https://') ? https : http;
+    const req = client.get(
+      manifestUrl,
+      {
+        headers: {
+          Accept: 'application/json',
+          ...(ifNoneMatch ? { 'If-None-Match': ifNoneMatch } : {}),
+        },
+      },
+      (res) => {
+        const statusCode = res.statusCode || 0;
+        const etagHeader = res.headers.etag;
+        const etag = Array.isArray(etagHeader) ? etagHeader[0] : etagHeader;
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => resolve({ statusCode, etag, body: Buffer.concat(chunks).toString('utf8') }));
+        res.on('error', reject);
+      }
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`Engine manifest check timed out (${timeoutMs}ms)`)));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Performs a bounded single-JSON HTTP GET with `If-None-Match` ETag validation so offline/captive networks
+ * never block app startup while discovering new Chromium engine updates cleanly.
+ */
+export async function checkEngineManifestUpdate(options?: {
+  manifestUrl?: string;
+  currentVersion?: string;
+  stateFilePath?: string;
+  timeoutMs?: number;
+}): Promise<EngineManifestUpdateCheckResult> {
+  const url = (options?.manifestUrl ?? getEngineManifestUrl()).trim();
+  if (!url) {
+    return { status: 'unconfigured', updateAvailable: false, reason: 'manifest_url_empty' };
+  }
+
+  const currentVersion = (options?.currentVersion || CHROMIUM_PRODUCTION_VERSION).trim();
+  const stateFilePath =
+    options?.stateFilePath || path.join(getEnginesBaseDir(), 'engine-manifest-state.json');
+  const timeoutMs =
+    typeof options?.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_MANIFEST_CHECK_TIMEOUT_MS;
+  const cached = readCachedManifestState(stateFilePath);
+
+  try {
+    const res = await fetchManifestWithEtag(url, cached.etag, timeoutMs);
+    if (res.statusCode === 304) {
+      writeCachedManifestState(stateFilePath, {
+        ...cached,
+        checkedAt: new Date().toISOString(),
+      });
+      const cachedNewer = Boolean(
+        cached.chromiumVersion && compareSemverDesc(cached.chromiumVersion, currentVersion) < 0
+      );
+      return {
+        status: cachedNewer ? 'update_available' : 'up_to_date',
+        updateAvailable: cachedNewer,
+        etag: cached.etag,
+        reason: 'etag_not_modified',
+      };
+    }
+
+    if (res.statusCode !== 200) {
+      return {
+        status: 'offline_or_timeout',
+        updateAvailable: false,
+        reason: `http_${res.statusCode}`,
+      };
+    }
+
+    const remote = JSON.parse(res.body) as RemoteEngineManifest;
+    const remoteVer = typeof remote?.chromiumVersion === 'string' ? remote.chromiumVersion.trim() : '';
+    const nextEtag = res.etag || remote?.etag || cached.etag;
+
+    writeCachedManifestState(stateFilePath, {
+      etag: nextEtag,
+      chromiumVersion: remoteVer || cached.chromiumVersion,
+      checkedAt: new Date().toISOString(),
+    });
+
+    const isNewer = Boolean(remoteVer && compareSemverDesc(remoteVer, currentVersion) < 0);
+    return {
+      status: isNewer ? 'update_available' : 'up_to_date',
+      updateAvailable: isNewer,
+      etag: nextEtag,
+      remoteManifest: remote,
+    };
+  } catch (err) {
+    return {
+      status: 'offline_or_timeout',
+      updateAvailable: false,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/**
+ * Atomically swaps a staged Chromium engine tree into `targetDir` with two renames and rollback protection,
+ * deferring safely if any browser profiles are currently running.
+ */
+export function swapStagedEngineDirectory(options: {
+  stagingDir: string;
+  targetDir: string;
+  executableRelativePath?: string;
+  hasRunningProcessesFn?: () => boolean;
+}): EngineSwapResult {
+  const { stagingDir, targetDir, executableRelativePath, hasRunningProcessesFn } = options;
+  if (hasRunningProcessesFn?.()) {
+    return { swapped: false, reason: 'profiles_running' };
+  }
+
+  if (!fs.existsSync(stagingDir)) {
+    return { swapped: false, reason: 'invalid_staging', error: 'Staging directory missing' };
+  }
+  if (executableRelativePath && !fs.existsSync(path.join(stagingDir, executableRelativePath))) {
+    return { swapped: false, reason: 'invalid_staging', error: 'Staged executable missing' };
+  }
+
+  const backupDir = `${targetDir}.old.${process.pid}.${crypto.randomBytes(3).toString('hex')}`;
+  let movedTargetToBackup = false;
+
+  try {
+    if (fs.existsSync(targetDir)) {
+      fs.renameSync(targetDir, backupDir);
+      movedTargetToBackup = true;
+    }
+    fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+    fs.renameSync(stagingDir, targetDir);
+
+    if (movedTargetToBackup && fs.existsSync(backupDir)) {
+      try {
+        fs.rmSync(backupDir, { recursive: true, force: true });
+      } catch {
+        // leave backup cleanup for next engine GC pass if locked temporarily
+      }
+    }
+    return { swapped: true };
+  } catch (err) {
+    if (movedTargetToBackup && !fs.existsSync(targetDir) && fs.existsSync(backupDir)) {
+      try {
+        fs.renameSync(backupDir, targetDir);
+      } catch {
+        // best-effort rollback
+      }
+    }
+    return {
+      swapped: false,
+      reason: 'swap_failed',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export { DEFAULT_MAHI_ENGINE_MANIFEST };
-export type { MahiEngineManifest };
+export type { MahiEngineManifest, RemoteEngineManifest };

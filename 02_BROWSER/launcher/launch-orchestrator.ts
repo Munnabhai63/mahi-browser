@@ -175,6 +175,8 @@ export async function launchBrowser(
     const widevineStage = await stageWidevineCdmIfMissing({
       executablePath,
       storageDir,
+      chromeVersion: resolvedBinaryVersion,
+      allowRemoteDownload: process.env.NODE_ENV !== 'test' && !process.env.VITEST,
     });
     if (widevineStage.status === 'staged') {
       debugLog(

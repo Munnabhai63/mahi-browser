@@ -230,6 +230,13 @@ export function validateAndNormalizeFingerprintCoherence<
       fp.isM1 = false;
       fp.architecture = 'x86_64';
     }
+    if (fp.clientHints?.platformVersion) {
+      const settledWin = settleClientHintPlatformVersion('windows', fp.clientHints.platformVersion);
+      if (settledWin !== fp.clientHints.platformVersion) {
+        warnings.push(`ClientHints platformVersion "${fp.clientHints.platformVersion}" is not a valid Windows Chrome API value. Settled to "${settledWin}".`);
+        fp.clientHints.platformVersion = settledWin;
+      }
+    }
     if (fp.webglRenderer && (fp.webglRenderer.includes('Apple') || fp.webglRenderer.includes('Mali') || fp.webglRenderer.includes('Adreno'))) {
       warnings.push(`WebGL renderer "${fp.webglRenderer}" contradicts Windows platform. Normalized to Direct3D11 NVIDIA.`);
       fp.webglVendor = 'Google Inc. (NVIDIA)';
@@ -240,6 +247,13 @@ export function validateAndNormalizeFingerprintCoherence<
       warnings.push(`Platform "${fp.platform}" contradicts macOS User-Agent. Normalized to "MacIntel".`);
       fp.platform = 'MacIntel';
     }
+    if (fp.clientHints?.platformVersion) {
+      const settledMac = settleClientHintPlatformVersion('macos', fp.clientHints.platformVersion, { webglRenderer: fp.webglRenderer });
+      if (settledMac !== fp.clientHints.platformVersion) {
+        warnings.push(`ClientHints platformVersion "${fp.clientHints.platformVersion}" adjusted for macOS Chrome / Apple Silicon coherence to "${settledMac}".`);
+        fp.clientHints.platformVersion = settledMac;
+      }
+    }
     if (fp.webglRenderer && (fp.webglRenderer.includes('Direct3D') || fp.webglRenderer.includes('Mali') || fp.webglRenderer.includes('Adreno'))) {
       warnings.push(`WebGL renderer "${fp.webglRenderer}" contradicts macOS. Normalized to Apple Metal.`);
       fp.webglVendor = 'Google Inc. (Apple)';
@@ -249,6 +263,9 @@ export function validateAndNormalizeFingerprintCoherence<
     if (fp.platform && fp.platform !== 'Linux x86_64') {
       warnings.push(`Platform "${fp.platform}" contradicts Linux User-Agent. Normalized to "Linux x86_64".`);
       fp.platform = 'Linux x86_64';
+    }
+    if (fp.clientHints?.platformVersion && fp.clientHints.platformVersion === '6.5.0') {
+      fp.clientHints.platformVersion = '';
     }
     if (fp.isM1 || fp.architecture === 'arm64') {
       warnings.push('Apple Silicon / ARM64 flag contradicts Linux x86_64 User-Agent. Cleared isM1.');
@@ -505,4 +522,87 @@ export function clampDesktopScreenToHostDisplay(
     clampedHeight,
     reason: 'clamped_to_host_display',
   };
+}
+
+export const VALID_WINDOWS_PLATFORM_VERSIONS = ['10.0.0', '14.0.0', '15.0.0', '19.0.0'] as const;
+export const VALID_MACOS_PLATFORM_VERSIONS = [
+  '14.8.8',
+  '14.8.9',
+  '15.7.9',
+  '15.8.1',
+  '15.8.2',
+  '26.6.2',
+  '26.7.2',
+] as const;
+
+const WINDOWS_PLATFORM_VERSION_SET = new Set<string>(VALID_WINDOWS_PLATFORM_VERSIONS);
+const DEFAULT_MACOS_SETTLED = '15.8.2';
+const DEFAULT_MACOS_M5_SETTLED = '26.7.2';
+
+function extractAppleChipGeneration(webglRenderer?: string): number {
+  if (!webglRenderer) return 0;
+  const match = webglRenderer.match(/Apple\s+M(\d+)/i);
+  return match?.[1] ? Number.parseInt(match[1], 10) || 0 : 0;
+}
+
+/**
+ * Normalizes `Sec-CH-UA-Platform-Version` / `userAgentData.platformVersion` values to match
+ * authentic Chromium OS reports (Win10/11 API contract, 3-part chip-coherent macOS releases,
+ * empty Chrome Linux string, or `<major>.0.0` Android version).
+ */
+export function settleClientHintPlatformVersion(
+  osKind: 'windows' | 'macos' | 'linux' | 'android',
+  rawVersion?: string | null,
+  options?: { webglRenderer?: string; ua?: string }
+): string {
+  const cleaned = typeof rawVersion === 'string' ? rawVersion.trim() : '';
+
+  if (osKind === 'linux') {
+    if (!cleaned || cleaned === '6.5.0') return '';
+    return cleaned;
+  }
+
+  if (osKind === 'android') {
+    const androidMatch = options?.ua?.match(/Android\s+([0-9]+)(?:\.[0-9]+)?/i);
+    if (androidMatch?.[1]) {
+      return `${androidMatch[1]}.0.0`;
+    }
+    if (/^(1[0-9])\.0\.0$/.test(cleaned)) {
+      return cleaned;
+    }
+    return '14.0.0';
+  }
+
+  if (osKind === 'windows') {
+    if (WINDOWS_PLATFORM_VERSION_SET.has(cleaned)) {
+      return cleaned;
+    }
+    const major = Number.parseInt(cleaned.split('.')[0] || '', 10);
+    if (Number.isFinite(major) && major > 0 && major < 13) {
+      return '10.0.0';
+    }
+    return '19.0.0';
+  }
+
+  // macOS: Chrome enforces 3 parts (`major.minor.patch`) >= 12 and Apple Silicon chip release floor
+  const gen = extractAppleChipGeneration(options?.webglRenderer);
+  const minMajor = gen >= 5 ? 26 : gen === 4 ? 15 : 12;
+  const fallbackMac = minMajor >= 26 ? DEFAULT_MACOS_M5_SETTLED : DEFAULT_MACOS_SETTLED;
+
+  if (!cleaned) {
+    return fallbackMac;
+  }
+  const rawParts = cleaned.split('.');
+  if (rawParts.length < 1 || rawParts.length > 3) {
+    return fallbackMac;
+  }
+  const numericParts = rawParts.map((p) => Number.parseInt(p, 10));
+  if (numericParts.some((n) => !Number.isFinite(n) || n < 0 || !/^\d+$/.test(rawParts[numericParts.indexOf(n)] || ''))) {
+    return fallbackMac;
+  }
+  const [maj, min = 0, pat = 0] = numericParts;
+  if (maj < 12 || maj < minMajor) {
+    return fallbackMac;
+  }
+  return `${maj}.${min}.${pat}`;
 }

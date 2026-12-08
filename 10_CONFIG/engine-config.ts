@@ -207,3 +207,25 @@ export function getPlatformEngineConfig(
   const key = resolveEnginePlatformKey(platform, arch);
   return MANAGED_ENGINE_PLATFORMS[key];
 }
+
+export interface RemoteEngineManifest {
+  chromiumVersion: string;
+  engineBuild?: string;
+  archiveUrl: string;
+  sha256: string;
+  sizeBytes?: number;
+  minLauncherVersion?: string;
+  etag?: string;
+}
+
+/**
+ * Returns optional env-configured single-manifest URL (`MAHI_ENGINE_MANIFEST_URL`)
+ * for atomic ETag engine version checks without polling multi-archive heads.
+ */
+export function getEngineManifestUrl(): string {
+  try {
+    return typeof process !== 'undefined' ? String(process.env?.MAHI_ENGINE_MANIFEST_URL || '').trim() : '';
+  } catch {
+    return '';
+  }
+}

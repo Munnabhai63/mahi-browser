@@ -1,5 +1,12 @@
 # Decisions Log
 
+## 2026-12-08 - ShardBrowser Remaining TypeScript Parity (`PlatformVersion`, Remote Widevine CRX3 & Priority #7 ETag Engine Swap)
+- **Context:** Closing out every remaining TypeScript-level item from the ShardBrowser audit before `v1.8.0`: fresh machines without Chrome/Edge lacked online Widevine CDM fallback, `managed-engine.ts` lacked single-manifest ETag polling and busy-profile atomic swaps, and `fingerprint-generator-service.ts`/`extension-loader.ts` still emitted static `'14.5.0'`/`'6.5.0'`/`'15.0.0'` ClientHint `platformVersion` defaults and `'about:blank'` seed URLs.
+- **Decisions:**
+  - **Chrome API Contract `platformVersion` Settlement (`fingerprint-coherence.ts`, `fingerprint-generator-service.ts`, `defaults.ts`, `extension-loader.ts`):** Normalize desktop Windows `Sec-CH-UA-Platform-Version` to Chrome's official release contract (`10.0.0`/`14.0.0`/`15.0.0`/`19.0.0`), macOS to 3-part versions gated by Apple Silicon M-series generation, and desktop Linux to `""`, eliminating synthetic `'6.5.0'` kernel strings and legacy `'about:blank'` generator defaults.
+  - **Verified Google CRX3 Component Fallback (`widevine-stager.ts`, `extension-service.ts`, `network-endpoints.ts`):** When no local Chrome/Edge/cached Widevine CDM exists in live runtime, query Google's protocol `4.0` endpoint (env-configurable `MAHI_WIDEVINE_UPDATE_URL`), validate SHA-256 + byte size + `Cr24` CRX3 header (blocking embedded ZIP smuggling markers), extract safely through shared `extractSafeZipBuffer()`, and cache in `engines/widevine-cdm-cache` with a 5-hour `.checked` cooldown.
+  - **ETag Single-Manifest Check & Safe Two-Rename Engine Swap (`managed-engine.ts`, `engine-config.ts`):** Added `checkEngineManifestUpdate()` (`If-None-Match`, 4s default timeout, `MAHI_ENGINE_MANIFEST_URL` opt-in) and `swapStagedEngineDirectory()` (`profiles_running` guard + `.old` rollback swap without circular dependency on `process-manager.ts`).
+
 ## 2026-12-08 - ShardBrowser Priorities #5 (Screen Clamping), #6 (Bookmark Merge), & #3 (Widevine CDM Staging)
 - **Context:** Profiles synced or created at 4K could leak screen sizes larger than a 1366×768 host laptop display, custom bookmark syncing previously overwrote `Default/Bookmarks` blindly, and managed/unbranded Chromium builds lacked local `WidevineCdm` staging before launch.
 - **Decisions:**

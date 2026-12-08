@@ -10,7 +10,7 @@ import { logActivity } from '../../07_BACKEND/services/audit-service.js';
 import { createLogger } from '../../07_BACKEND/utils/logger.js';
 const log = createLogger('extension-service');
 
-function assertSafeZipBuffer(zipBuffer: Buffer, targetDir: string): void {
+export function assertSafeZipBuffer(zipBuffer: Buffer, targetDir: string): void {
   const minEocdLen = 22;
   const maxCommentLen = 65535;
   const searchStart = Math.max(0, zipBuffer.length - minEocdLen - maxCommentLen);
@@ -146,6 +146,37 @@ export function resolveLocalizedText(extDir: string, text: string | undefined): 
 }
 
 /**
+ * Safely validates and extracts an in-memory ZIP buffer into `targetDir` with symlink & path-traversal checks.
+ */
+export function extractSafeZipBuffer(zipBuffer: Buffer, targetDir: string): void {
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
+  }
+  assertSafeZipBuffer(zipBuffer, targetDir);
+
+  const tempZipPath = path.join(targetDir, `__temp_pkg_${process.pid}_${crypto.randomBytes(4).toString('hex')}.zip`);
+  fs.writeFileSync(tempZipPath, zipBuffer);
+
+  try {
+    try {
+      execFileSync('tar', ['-xf', tempZipPath, '-C', targetDir], { stdio: 'ignore' });
+    } catch {
+      if (process.platform === 'win32') {
+        const psScript = `Expand-Archive -LiteralPath '${tempZipPath.replace(/'/g, "''")}' -DestinationPath '${targetDir.replace(/'/g, "''")}' -Force`;
+        const encodedPs = Buffer.from(psScript, 'utf16le').toString('base64');
+        execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedPs], { stdio: 'ignore' });
+      } else {
+        execFileSync('unzip', ['-q', '-o', tempZipPath, '-d', targetDir], { stdio: 'ignore' });
+      }
+    }
+  } finally {
+    if (fs.existsSync(tempZipPath)) {
+      fs.rmSync(tempZipPath, { force: true });
+    }
+  }
+}
+
+/**
  * Downloads official CRX package from Google Web Store CDN and extracts pure ZIP payload
  */
 export async function downloadAndExtractCrx(extensionStoreId: string, targetDir: string): Promise<boolean> {
@@ -167,30 +198,7 @@ export async function downloadAndExtractCrx(extensionStoreId: string, targetDir:
       if (pkIndex < 0) continue;
 
       const zipBuffer = crxBuffer.subarray(pkIndex);
-      if (!fs.existsSync(targetDir)) {
-        fs.mkdirSync(targetDir, { recursive: true });
-      }
-
-      assertSafeZipBuffer(zipBuffer, targetDir);
-
-      const tempZipPath = path.join(targetDir, '__temp_pkg.zip');
-      fs.writeFileSync(tempZipPath, zipBuffer);
-
-      try {
-        execFileSync('tar', ['-xf', tempZipPath, '-C', targetDir], { stdio: 'ignore' });
-      } catch {
-        if (process.platform === 'win32') {
-          const psScript = `Expand-Archive -LiteralPath '${tempZipPath.replace(/'/g, "''")}' -DestinationPath '${targetDir.replace(/'/g, "''")}' -Force`;
-          const encodedPs = Buffer.from(psScript, 'utf16le').toString('base64');
-          execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedPs], { stdio: 'ignore' });
-        } else {
-          execFileSync('unzip', ['-q', '-o', tempZipPath, '-d', targetDir], { stdio: 'ignore' });
-        }
-      } finally {
-        if (fs.existsSync(tempZipPath)) {
-          fs.rmSync(tempZipPath, { force: true });
-        }
-      }
+      extractSafeZipBuffer(zipBuffer, targetDir);
 
       // Crucial for Chromium: Remove reserved _metadata directory and update_url from manifest
       const metaDir = path.join(targetDir, '_metadata');
