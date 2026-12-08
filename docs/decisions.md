@@ -1,5 +1,9 @@
 # Decisions Log
 
+## 2026-12-08 - Desktop Release v1.8.0 (ShardBrowser Parity Upgrades, Cross-OS DPAPI Sync & Widevine CDM)
+- **Context:** Consolidated all completed and verified ShardBrowser TypeScript parity modules from `v1.7.4` into production release `v1.8.0` alongside version/manifest synchronization across desktop and landing portal surfaces.
+- **Decision:** Cut `v1.8.0` shipping Priority #1 (`proxy-udp-probe.ts` QUIC/MASQUE), Priority #2 (`chromium-os-crypt.ts` cross-OS DPAPI `v10` sync & real async cookie export), Priority #3 (`widevine-stager.ts` local + Google CRX3 Widevine staging), Priority #5 (`clampDesktopScreenToHostDisplay()`), Priority #6 (`meta_info` bookmark merge), Priority #7 (`checkEngineManifestUpdate()` + `swapStagedEngineDirectory()`), and Chrome-realistic `settleClientHintPlatformVersion()`.
+
 ## 2026-12-08 - ShardBrowser Remaining TypeScript Parity (`PlatformVersion`, Remote Widevine CRX3 & Priority #7 ETag Engine Swap)
 - **Context:** Closing out every remaining TypeScript-level item from the ShardBrowser audit before `v1.8.0`: fresh machines without Chrome/Edge lacked online Widevine CDM fallback, `managed-engine.ts` lacked single-manifest ETag polling and busy-profile atomic swaps, and `fingerprint-generator-service.ts`/`extension-loader.ts` still emitted static `'14.5.0'`/`'6.5.0'`/`'15.0.0'` ClientHint `platformVersion` defaults and `'about:blank'` seed URLs.
 - **Decisions:**

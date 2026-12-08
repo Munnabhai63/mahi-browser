@@ -2,6 +2,19 @@
 
 All notable releases and engineering upgrades to **MAHI Browser** are documented in this file.
 
+## [v1.8.0] — 2026-12-08
+
+### Added
+- Added SOCKS5 `UDP_ASSOCIATE` + STUN and HTTP/HTTPS MASQUE `CONNECT-UDP-BIND` QUIC reachability probing (`proxy-udp-probe.ts`, `proxy-test-service.ts`), dynamic runtime `--enable-quic` / `--disable-quic` switching, automatic `disable_non_proxied_udp` WebRTC tightening on TCP-only proxies/relays, and live `UDP/QUIC` status badges across proxy and profile views.
+- Added Cross-OS / Cross-PC Windows DPAPI `v10` cookie and credential re-sealing (`chromium-os-crypt.ts`) for Cloud Sync archives and delta sync (`mahi-portable-secrets.json` inside encrypted payloads, stripped `os_crypt` in memory on export and re-sealed on target restore while leaving `v20` App-Bound rows untouched), plus real async cookie decryption/export (`cookie-service.ts`).
+- Added non-blocking Widevine CDM runtime staging (`widevine-stager.ts`) from local Chrome/Edge/cache directories with verified Google Omaha v4 CRX3 fallback (`Cr24` validation, SHA-256 verification, and 5-hour `.checked` cooldown).
+- Added Desktop Host-Monitor Screen Clamping (`clampDesktopScreenToHostDisplay()`) so oversized spoofed desktop resolutions fit the physical host display cleanly without altering stored profile records or touching Mobile/Android profiles.
+- Added Chromium `meta_info`-tagged (`mahi_owned`, `mahi_id`) non-destructive starter bookmark merging (`starter-profile-presets.ts`) preserving user personal bookmarks and deletions across launches.
+- Added ETag (`If-None-Match`) single-manifest engine update polling (`checkEngineManifestUpdate()`) with atomic `.old` rollback swaps (`swapStagedEngineDirectory()`).
+
+### Changed
+- Aligned Desktop Windows/macOS/Linux `Sec-CH-UA-Platform-Version` generation with Chrome's official release contract (`settleClientHintPlatformVersion()`) and cleaned legacy `'about:blank'` fingerprint generator defaults.
+
 ## [v1.7.4] — 2026-12-07
 
 ### Fixed

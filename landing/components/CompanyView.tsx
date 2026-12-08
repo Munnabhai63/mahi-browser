@@ -191,7 +191,7 @@ export default function CompanyView() {
             href="/blog"
             className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-1.5 text-xs sm:text-[13px] font-medium text-white backdrop-blur-md transition-all hover:bg-white/20 mb-8"
           >
-            <span>MAHI Browser v1.7.4 Released • Dual-Engine Architecture</span>
+            <span>MAHI Browser v1.8.0 Released • Dual-Engine Architecture</span>
             <span className="text-zinc-400">→</span>
           </Link>
 
